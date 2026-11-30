@@ -10,7 +10,7 @@
   const viewHistory = [], detailHistory = [];
   let searching = false, sidebarLibraryRegion = '', sidebarLibraryRequest = 0;
   let runtimeReady = false, pendingCatalog = null;
-  let signOutPending = false;
+  let signOutPending = false, reloadHomeOnSignIn = false;
   const sessionNames = { checking: '正在恢复会话', needs_login: '未登录', authenticating: '正在登录', needs_2fa: '等待验证码', needs_interaction: '等待账户验证交互', authenticated: '已验证登录', unverified: '会话暂未验证', runtime_unavailable: '本机服务不可用' };
   const statusNames = { queued: '排队中', running: '下载中', cancelling: '正在取消', succeeded: '完成', partial: '部分完成', failed: '失败', cancelled: '已取消', interrupted: '已中断', skipped: '已跳过', unavailable: '不可用' };
   const notice = text => { $('notice').textContent = text; motion?.feedback($('notice'),text); };
@@ -33,7 +33,14 @@
     if(state.session==='authenticated' && sidebarLibraryRegion!==$('region').value)void loadSidebarLibrary();
     for (const control of document.querySelectorAll('[data-download]')) control.disabled = !state.canDownload || control.dataset.available !== 'true';
     if(session?.region) void gate();
-    if(state.session==='authenticated'&&previousSession!=='authenticated'){jobNameAttempts.clear();if(state.view==='tasks')void resolveJobNames();}
+    if (state.session === 'authenticated' && previousSession !== 'authenticated') {
+      jobNameAttempts.clear();
+      if (state.view === 'tasks') void resolveJobNames();
+      if (reloadHomeOnSignIn) {
+        reloadHomeOnSignIn = false;
+        if (state.feed === 'home' && !state.detail && !searching) resetHomeCatalog();
+      }
+    }
     resumeCatalog();
   }
   async function gate(){const generation=++state.gateGeneration;let ready=false;try{const caps=await api('/api/v1/capabilities');ready=state.session==='authenticated'&&caps.queue?.state==='ready'&&caps.jobExecutorConfigured===true&&caps.qualities?.[$('quality').value]?.available===true;}catch{}if(generation!==state.gateGeneration)return;state.canDownload=ready;$('session-light').dataset.state=ready?'authenticated':state.session==='authenticated'?'unverified':state.session;$('session-light').title=ready?'可提交当前音质的下载任务 · 不保证单曲最终成功':'当前尚不可提交下载 · 打开设置与状态';for(const control of document.querySelectorAll('[data-download]'))control.disabled=!ready||control.dataset.available!=='true';}
@@ -56,12 +63,9 @@
       if (session?.state !== 'needs_login') throw new Error('native_sign_out_failed');
       observe(session);
       void stopPlayback();
-      nextCatalogGeneration();
-      prefetched.clear();
-      discardDetail();
-      $('catalog-content').replaceChildren();
-      $('catalog-more').hidden = true;
-      if (state.view === 'browse') void feed('home');
+      reloadHomeOnSignIn = true;
+      resetHomeCatalog();
+      resumeCatalog();
       feedback.textContent = '已退出登录，下载记录和文件已保留。';
     } catch (error) {
       feedback.classList.add('error');
@@ -318,6 +322,21 @@
     if (pendingCatalog?.groupMore) pendingCatalog.groupMore.disabled = false;
     pendingCatalog = null;
     return ++state.generation;
+  }
+  function resetHomeCatalog() {
+    const generation = nextCatalogGeneration();
+    prefetched.clear();
+    searching = false;
+    state.feed = 'home';
+    discardDetail();
+    const content = $('catalog-content');
+    motion?.cancelTree(content);
+    content.replaceChildren();
+    $('catalog-more').hidden = true;
+    $('refresh-catalog').removeAttribute('aria-busy');
+    state.catalogPath = feedPath('home');
+    // Settings keeps focus; returning to browse consumes the replacement request.
+    pendingCatalog = { path: state.catalogPath, append: false, generation, retried: false };
   }
   function resumeCatalog() {
     if (state.view !== 'browse' || !pendingCatalog || pendingCatalog.generation !== state.generation) return;
