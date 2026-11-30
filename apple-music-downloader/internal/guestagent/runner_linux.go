@@ -72,6 +72,31 @@ func (r *LiteRunner) Stop(ctx context.Context) error {
 	defer r.mu.Unlock()
 	return r.stopLocked(ctx)
 }
+
+func (r *LiteRunner) ClearSession(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.stopLocked(ctx); err != nil {
+		return err
+	}
+	// Only the pinned Lite token caches; preserve device identity and guest data.
+	var result error
+	for _, name := range []string{"MUSIC_TOKEN", "token_cache.json", "DEV_TOKEN", "STOREFRONT_ID"} {
+		path := filepath.Join(r.base, name)
+		info, err := os.Lstat(path)
+		if err == nil {
+			if info.IsDir() {
+				err = nativeauth.ErrUnverified
+			} else {
+				err = os.Remove(path)
+			}
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = nativeauth.ErrUnverified
+		}
+	}
+	return result
+}
 func (r *LiteRunner) StartService(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

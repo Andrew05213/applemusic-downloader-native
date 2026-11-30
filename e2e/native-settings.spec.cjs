@@ -7,6 +7,7 @@ async function install(page,overrides={}){
   const f=window.settingsFixture={preferences:{...defaults,...overrides},concurrency:3,calls:[],changes:[]};
   document.addEventListener('change',e=>{if(e.target.matches('#settings-view select'))f.changes.push({id:e.target.id,key:e.target.dataset.preference,value:e.target.value});});
   window.nativeDesktop={getState:async()=>({state:'authenticated',region:'us',runtimeReady:true}),onSession(){},openLogin:async()=>{},
+   signOut:async()=>{f.signOutCalls=(f.signOutCalls||0)+1; if(f.signOutError)throw new Error(f.signOutError); await new Promise(resolve=>{f.finishSignOut=resolve;}); return{state:'needs_login',runtimeReady:true};},
    cacheInfo:async()=>({available:true,usedBytes:0,limitMB:500,entries:0}),
    api:async(target,options={})=>{f.calls.push({target,...options});const u=new URL(target,'http://fixture');
     if(target==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true},'aac-lc':{available:true},atmos:{available:true},flac:{available:true},mp3:{available:true}}};
@@ -23,6 +24,29 @@ async function install(page,overrides={}){
  await expect(page.getByLabel('ALAC 采样率上限')).toHaveValue(String(overrides.alacMax||defaults.alacMax));
  await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
 }
+
+test('one click signs out, disables duplicate requests, and shows the signed-out state',async({page})=>{
+ await install(page);
+ const signOut=page.getByRole('button',{name:'退出登录',exact:true});
+ await signOut.click();
+ await expect(page.getByRole('button',{name:'正在退出…',exact:true})).toBeDisabled();
+ await page.locator('#sign-out').evaluate(button=>button.onclick());
+ expect(await page.evaluate(()=>window.settingsFixture.signOutCalls)).toBe(1);
+ await page.evaluate(()=>window.settingsFixture.finishSignOut());
+ await expect(page.locator('#account-state')).toHaveText('未登录');
+ await expect(signOut).toBeHidden();
+ await expect(page.locator('#sign-out-feedback')).toHaveText('已退出登录，下载记录和文件已保留。');
+});
+
+test('active downloads block sign out without changing the account state',async({page})=>{
+ await install(page);
+ await page.evaluate(()=>{window.settingsFixture.signOutError='job_active';});
+ const signOut=page.getByRole('button',{name:'退出登录',exact:true});
+ await signOut.click();
+ await expect(page.locator('#sign-out-feedback')).toContainText('请先完成或取消队列中的下载任务');
+ await expect(page.locator('#account-state')).toHaveText('已验证登录');
+ await expect(signOut).toBeEnabled();
+});
 
 test('all settings dropdowns share native custom styling, including the open picker',async({page},info)=>{
  await page.setViewportSize({width:1280,height:900});await install(page);

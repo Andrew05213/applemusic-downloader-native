@@ -144,6 +144,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, s.session.Snapshot())
+	case r.URL.Path == "/session/sign-out" && r.Method == http.MethodPost:
+		if err := s.session.SignOut(r.Context()); err != nil {
+			if errors.Is(err, nativeauth.ErrBusy) {
+				failure(w, 409, "native_auth_busy")
+			} else {
+				failure(w, 503, "native_sign_out_failed")
+			}
+			return
+		}
+		respond(w, 200, s.session.Snapshot())
 	case r.URL.Path == "/session/credentials" && r.Method == http.MethodGet:
 		tokens, err := s.session.Ensure(r.Context())
 		if err != nil {

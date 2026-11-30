@@ -440,6 +440,24 @@ func (m *JobManager) Health(ctx context.Context) error {
 	return m.store.Health(ctx)
 }
 
+// withIdleQueue keeps queue admission and worker claims blocked for a bounded
+// account operation. It never stops a worker or changes durable task state.
+func (m *JobManager) withIdleQueue(ctx context.Context, action func() error) error {
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
+	if m.maintenance {
+		return ErrServiceMaintenance
+	}
+	count, err := m.store.ActiveJobCount(ctx)
+	if err != nil {
+		return err
+	}
+	if count != 0 {
+		return errJobActive
+	}
+	return action()
+}
+
 // BeginMaintenance closes the queue admission/claim gate and confirms that
 // no durable work is active while that gate is still held. A failed drain
 // reopens the gate immediately; a successful drain remains in force until the
