@@ -64,6 +64,30 @@ test('friendly labels preserve the original API values and numeric sampling rate
  await page.getByRole('button',{name:'恢复默认',exact:true}).click();await expect(page.getByLabel('ALAC 采样率上限').locator('option:checked')).toHaveText('192 kHz');await expect(page.getByLabel('下载地区').locator('option:checked')).toHaveText('自动');
 });
 
+test('Taiwan and Korea are selectable in the catalog and all region preferences',async({page})=>{
+ await install(page);
+ const catalog=page.getByLabel('目录地区');
+ const settings=['下载地区','元数据匹配地区','歌词地区'].map(label=>page.getByLabel(label));
+ const catalogValues=await catalog.locator('option').evaluateAll(options=>options.map(option=>option.value));
+ for(const control of settings){
+  expect(await control.locator('option').evaluateAll(options=>options.map(option=>option.value))).toEqual(['',...catalogValues]);
+ }
+ await expect(settings[0].locator('option:checked')).toHaveText('自动');
+ await expect(settings[1].locator('option:checked')).toHaveText('自动 · 跟随账号地区');
+ await expect(settings[2].locator('option:checked')).toHaveText('自动');
+ for(const [value,text] of [['tw','台湾'],['kr','韩国']]){
+  for(const control of [catalog,...settings]){
+   await control.selectOption(value);
+   await expect(control.locator('option:checked')).toHaveText(text);
+  }
+  await page.evaluate(()=>{window.settingsFixture.calls.length=0;});
+  await page.getByRole('button',{name:'保存设置',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.settingsFixture.calls.find(c=>c.target==='/api/v1/settings/download'&&c.method==='PUT')?.body)).toEqual({
+   ...defaults,downloadRegion:value,metadataRegion:value,lyricsRegion:value,
+  });
+ }
+});
+
 test('existing custom values survive rendering, refresh and save',async({page})=>{
  await install(page,{language:'fr-CA',alacMax:88200,coverSize:'2000x2000'});
  await expect(page.getByLabel('元数据语言').locator('option:checked')).toHaveText('fr-CA');
