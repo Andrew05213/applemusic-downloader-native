@@ -1,8 +1,8 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');
-test('native preview retains audio-tool packaging and only creates CI attachments',()=>{
- const version=require('../../package.json').version;
+test('the historical beta.6 workflow retains audio-tool packaging and only creates CI attachments',()=>{
+ const version='1.0.5-beta.6'; // This fixed preview workflow does not track the current stable version.
  const text=fs.readFileSync(path.join(root,'.github/workflows/preview-105-beta6.yml'),'utf8');
  assert.ok(text.includes("branches: ['codex/preview-"+version+"', 'codex/lite-processing-diagnostics']"));
  assert.ok(text.includes("if: github.ref == 'refs/heads/codex/preview-"+version+"'"));
