@@ -23,7 +23,7 @@
     {
       "package": "glob",
       "version": "7.2.3",
-      "unmodifiedVersions": ["14.0.3"],
+      "unmodifiedVersions": ["14.0.6"],
       "file": "glob.js",
       "beforeSHA256": "b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1",
       "afterSHA256": "4caeca5af34b662a1598d6975bf6541a478443e6e79765095cf24479c3dbcaa4",
@@ -35,7 +35,7 @@
     {
       "package": "glob",
       "version": "7.2.3",
-      "unmodifiedVersions": ["14.0.3"],
+      "unmodifiedVersions": ["14.0.6"],
       "file": "sync.js",
       "beforeSHA256": "0f61227f4b55297f1ad16798c53e6a6dd55d633856f153133716413b7c5f61ad",
       "afterSHA256": "fea0ef6613ef0bcb7d103a37383cecb80f12797539e4c76604d57d5e15bce7a5",

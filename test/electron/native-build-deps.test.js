@@ -43,13 +43,21 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   assert.deepEqual(prepare(root, {checkOnly:true}), {prepared:true,changed:0});
   assert.equal(modules('minimatch').length, 1);
   for (const [relative, entry] of modules('minimatch')) {
-    assert.equal(entry.version, '11.0.3');
+    assert.equal(entry.version, '11.0.5');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/minimatch\/-\/minimatch-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.3');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.5');
   }
-  for (const [,entry] of modules('glob')) assert.ok(['7.2.3','14.0.3'].includes(entry.version));
-  assert.ok(modules('glob').some(([,e]) => e.version === '14.0.3'));
+  for (const [,entry] of modules('glob')) assert.ok(['7.2.3','14.0.6'].includes(entry.version));
+  assert.ok(modules('glob').some(([,e]) => e.version === '14.0.6'));
+  const spawn = modules('cross-spawn');
+  assert.ok(spawn.length > 0);
+  for (const [relative, entry] of spawn) {
+    assert.equal(entry.version, '7.1.0');
+    assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/cross-spawn\/-\/cross-spawn-/);
+    assert.match(entry.integrity, /^sha512-/);
+    assert.equal(require(path.join(root,relative,'package.json')).version, '7.1.0');
+  }
 });
 
 test('compatibility preparation is idempotent and rejects unknown bytes before any write', t => {
@@ -82,8 +90,10 @@ test('preparation refuses a shared node_modules junction and mismatched installe
 
 test('minimatch optimization cannot amplify globparts beyond the requested budget', () => {
   const script = `const assert=require('node:assert/strict');const {Minimatch}=require('minimatch');
-    const mm=new Minimatch('root/'+('**/../part/leaf/').repeat(18)+'end',{optimizationLevel:2,braceExpandMax:128});
-    assert.ok(mm.globParts.length<=128);assert.ok(mm.match('root/end')===false);`;
+    const options={optimizationLevel:2,braceExpandMax:128};
+    assert.ok(new Minimatch('root/**/*.txt',options).match('root/sub/file.txt'));
+    assert.throws(()=>new Minimatch('root/'+('**/../part/leaf/').repeat(18)+'end',options),
+      {name:'RangeError',message:/too many patterns/});`;
   const result = spawnSync(process.execPath,['--max-old-space-size=128','-e',script],{cwd:root,shell:false,windowsHide:true,timeout:5000,encoding:'utf8'});
   assert.equal(result.error,undefined);assert.equal(result.status,0,result.stderr);
 });
