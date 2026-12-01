@@ -4,12 +4,14 @@ const renderer=pathToFileURL(path.resolve(__dirname,'../src/renderer/native-inde
 const defaults={downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}'};
 async function install(page,overrides={}){
  await page.addInitScript(({defaults,overrides})=>{
-  const f=window.settingsFixture={preferences:{...defaults,...overrides},concurrency:3,calls:[],changes:[]};
+  const f=window.settingsFixture={preferences:{...defaults,...overrides},concurrency:3,calls:[],changes:[],homeTitle:'原账号推荐'};
   document.addEventListener('change',e=>{if(e.target.matches('#settings-view select'))f.changes.push({id:e.target.id,key:e.target.dataset.preference,value:e.target.value});});
-  window.nativeDesktop={getState:async()=>({state:'authenticated',region:'us',runtimeReady:true}),onSession(){},openLogin:async()=>{},
+  window.nativeDesktop={getState:async()=>({state:'authenticated',region:'us',runtimeReady:true}),onSession(listener){f.setSession=listener;},openLogin:async()=>{},
+   signOut:async()=>{f.signOutCalls=(f.signOutCalls||0)+1; if(f.signOutError)throw new Error(f.signOutError); await new Promise(resolve=>{f.finishSignOut=resolve;}); f.homeTitle='未登录推荐'; return{state:'needs_login',runtimeReady:true};},
    cacheInfo:async()=>({available:true,usedBytes:0,limitMB:500,entries:0}),
    api:async(target,options={})=>{f.calls.push({target,...options});const u=new URL(target,'http://fixture');
     if(target==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true},'aac-lc':{available:true},atmos:{available:true},flac:{available:true},mp3:{available:true}}};
+    if(u.pathname==='/api/v1/catalog/home')return {groups:[{type:'albums',title:f.homeTitle,items:[]}]};
     if(u.pathname.startsWith('/api/v1/catalog/'))return {groups:[]};
     if(u.pathname==='/api/v1/jobs')return {jobs:[]};
     if(target==='/api/native/state')return {runtime:{phase:'ready'},downloadDirectory:'D:\\Music'};
@@ -23,6 +25,51 @@ async function install(page,overrides={}){
  await expect(page.getByLabel('ALAC 采样率上限')).toHaveValue(String(overrides.alacMax||defaults.alacMax));
  await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
 }
+
+test('one click signs out, disables duplicate requests, and shows the signed-out state',async({page})=>{
+ await install(page);
+ const signOut=page.getByRole('button',{name:'退出登录',exact:true});
+ await signOut.click();
+ await expect(page.getByRole('button',{name:'正在退出…',exact:true})).toBeDisabled();
+ await page.locator('#sign-out').evaluate(button=>button.onclick());
+ expect(await page.evaluate(()=>window.settingsFixture.signOutCalls)).toBe(1);
+ await page.evaluate(()=>window.settingsFixture.finishSignOut());
+ await expect(page.locator('#account-state')).toHaveText('未登录');
+ await expect(signOut).toBeHidden();
+ await expect(page.locator('#sign-out-feedback')).toHaveText('已退出登录，下载记录和文件已保留。');
+});
+
+test('active downloads block sign out without changing the account state',async({page})=>{
+ await install(page);
+ await page.evaluate(()=>{window.settingsFixture.signOutError='job_active';});
+ const signOut=page.getByRole('button',{name:'退出登录',exact:true});
+ await signOut.click();
+ await expect(page.locator('#sign-out-feedback')).toContainText('请先完成或取消队列中的下载任务');
+ await expect(page.locator('#account-state')).toHaveText('已验证登录');
+ await expect(signOut).toBeEnabled();
+});
+
+test('returning from settings after logout reloads home, then another login refreshes it again',async({page})=>{
+ await install(page);
+ await expect(page.getByRole('heading',{name:'原账号推荐',includeHidden:true})).toHaveCount(1);
+ await page.getByRole('button',{name:'退出登录',exact:true}).click();
+ await page.evaluate(()=>window.settingsFixture.finishSignOut());
+ await expect(page.locator('#sign-out-feedback')).toContainText('已退出登录');
+ await expect(page.getByRole('heading',{name:'原账号推荐',includeHidden:true})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.settingsFixture.calls.filter(call=>call.target.startsWith('/api/v1/catalog/home?')).length)).toBe(1);
+ await page.getByRole('button',{name:'返回上一页',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'未登录推荐'})).toBeVisible();
+ await page.evaluate(()=>{
+  const f=window.settingsFixture;
+  f.homeTitle='新账号推荐';
+  f.setSession({state:'authenticated',region:'jp',runtimeReady:true});
+ });
+ await expect(page.getByRole('heading',{name:'新账号推荐'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'未登录推荐'})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.settingsFixture.calls
+  .filter(call=>call.target.startsWith('/api/v1/catalog/home?'))
+  .map(call=>new URL(call.target,'http://fixture').searchParams.get('region')))).toEqual(['us','us','jp']);
+});
 
 test('all settings dropdowns share native custom styling, including the open picker',async({page},info)=>{
  await page.setViewportSize({width:1280,height:900});await install(page);

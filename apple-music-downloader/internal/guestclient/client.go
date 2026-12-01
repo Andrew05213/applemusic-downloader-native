@@ -347,6 +347,9 @@ func (c *Client) SubmitInteraction(ctx context.Context, input nativeauth.Interac
 func (c *Client) Recheck(ctx context.Context) (nativeauth.Snapshot, error) {
 	return c.sessionAction(ctx, "/session/recheck", struct{}{})
 }
+func (c *Client) SignOut(ctx context.Context) (nativeauth.Snapshot, error) {
+	return c.sessionAction(ctx, "/session/sign-out", struct{}{})
+}
 func (c *Client) Shutdown(ctx context.Context) error {
 	raw, err := c.request(ctx, "POST", "/shutdown", nil, "", 4096)
 	if err != nil {

@@ -12,9 +12,11 @@ async function install(page) {
       jobs: ['one','two'].map(id => ({id, url:'https://music.apple.com/us/album/' + id,
         status:'succeeded', total:1, succeeded:1, failed:0, skipped:0, unavailable:0,
         items:[{sourceId:id, name:'Fixture ' + id, status:'succeeded'}]})),
-      calls:[], details:{}, holdDelete:false, holdList:false, pendingDeletes:[], pendingLists:[], deleteError:'', failList:false,
+      calls:[], details:{}, holdDelete:false, holdList:false, pendingDeletes:[], pendingLists:[], pendingRechecks:[],
+      holdRecheck:false, recheckState:'authenticated', deleteError:'', failList:false,
       releaseDeletes(){this.pendingDeletes.splice(0).forEach(resolve=>resolve());},
-      releaseLists(){this.pendingLists.splice(0).forEach(resolve=>resolve());}
+      releaseLists(){this.pendingLists.splice(0).forEach(resolve=>resolve());},
+      releaseRechecks(){this.pendingRechecks.splice(0).forEach(resolve=>resolve());}
     };
     window.nativeDesktop = {
       getState:async()=>({state:'needs_login',runtimeReady:true}), onSession(){}, openLogin:async()=>{},
@@ -27,6 +29,18 @@ async function install(page) {
           if(f.holdList)await new Promise(resolve=>f.pendingLists.push(resolve));
           if(f.failList)throw new Error('native_api_failed');
           return{jobs:snapshot};
+        }
+        if(target==='/api/native/recheck' && options.method==='POST'){
+          if(f.holdRecheck)await new Promise(resolve=>f.pendingRechecks.push(resolve));
+          return{state:f.recheckState};
+        }
+        if(target==='/api/v1/jobs/one/retry' && options.method==='POST'){
+          const job=f.jobs[0];
+          job.status='queued';
+          for(const item of job.items){
+            if(['failed','interrupted'].includes(item.status))Object.assign(item,{status:'queued',errorCode:''});
+          }
+          return{job};
         }
         if(options.method==='DELETE'){
           if(f.holdDelete)await new Promise(resolve=>f.pendingDeletes.push(resolve));
@@ -58,6 +72,7 @@ test('paused session leaves successful tracks visible and resumes without a manu
   await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
   await expect(card(page).getByText('恢复后自动续跑未完成的曲目。',{exact:false})).toBeVisible();
   await expect(card(page).getByRole('button',{name:'取消',exact:true})).toBeEnabled();
+  await expect(card(page).getByRole('button',{name:'继续',exact:true})).toBeEnabled();
   await expect(card(page).getByRole('button',{name:'重试失败项'})).toHaveCount(0);
   await page.evaluate(()=>{
     const job=window.jobFixture.jobs[0];
@@ -67,6 +82,55 @@ test('paused session leaves successful tracks visible and resumes without a manu
   await page.clock.fastForward(3000);
   await expect(card(page).locator('.job-summary')).toHaveText(/完成.*成功 2.*失败 0/);
   await expect(card(page).getByText('等待会话恢复',{exact:false})).toHaveCount(0);
+  await expect(card(page).getByRole('button',{name:'继续',exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>window.jobFixture.calls.some(call=>call.method==='POST'))).toBe(false);
+});
+
+test('Continue rechecks a paused session without retrying or duplicating the job',async({page})=>{
+  await install(page);
+  await page.evaluate(()=>{
+    const f=window.jobFixture,job=f.jobs[0];
+    f.holdRecheck=true; f.recheckState='unverified';
+    Object.assign(job,{status:'running',total:2});
+  });
+  await page.clock.fastForward(3000);
+  await expect(card(page).locator('.job-summary')).toHaveText(/下载中/);
+  await expect(card(page).getByRole('button',{name:'继续',exact:true})).toHaveCount(0);
+  await page.evaluate(()=>window.jobFixture.jobs[0].items.push({
+    sourceId:'pending',name:'Remaining track',status:'interrupted',errorCode:'session_verification_pending'
+  }));
+  await page.clock.fastForward(3000);
+  const resume=card(page).getByRole('button',{name:'继续',exact:true});
+  await resume.click();
+  const pending=card(page).locator('[data-job-action="recheck"]');
+  await expect(pending).toBeDisabled();
+  await pending.evaluate(button=>button.onclick());
+  await page.clock.fastForward(3000);
+  expect(await page.evaluate(()=>window.jobFixture.calls.filter(call=>call.method==='POST'))).toEqual([
+    {target:'/api/native/recheck',method:'POST'}
+  ]);
+  await page.evaluate(()=>{const f=window.jobFixture;f.holdRecheck=false;f.releaseRechecks();});
+  await expect(card(page).locator('.job-feedback')).toHaveText('会话尚未恢复，恢复后任务会自动继续。');
+  await expect(resume).toBeEnabled();
+  await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
+});
+
+test('Continue requeues an interrupted job and leaves completed tracks visible',async({page})=>{
+  await install(page);
+  await page.evaluate(()=>{
+    const job=window.jobFixture.jobs[0];
+    Object.assign(job,{status:'interrupted',total:2});
+    job.items.push({sourceId:'pending',name:'Remaining track',status:'interrupted'});
+  });
+  await page.clock.fastForward(3000);
+  await card(page).getByRole('button',{name:'继续',exact:true}).click();
+  await expect(card(page).locator('.job-summary')).toHaveText(/排队中.*成功 1/);
+  await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
+  await expect(card(page).getByText('Remaining track · 排队中')).toBeVisible();
+  await expect(card(page).getByRole('button',{name:'继续',exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>window.jobFixture.calls.filter(call=>call.method==='POST'))).toEqual([
+    {target:'/api/v1/jobs/one/retry',method:'POST'}
+  ]);
 });
 
 test('polling preserves a pressed delete button through pointer-up',async({page})=>{

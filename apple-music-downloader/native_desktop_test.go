@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,33 @@ func TestNativeRecoveredDownloadWaitsForSessionAndHonorsCancel(t *testing.T) {
 	_, err := n.downloadCredentials(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("restoration failed instead of waiting: %v", err)
+	}
+}
+
+func TestNativeSignOutRejectsQueuedJobs(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	created, err := store.Create(ctx, CreateJobsRequest{
+		URLs: []string{"https://music.apple.com/us/song/example/123"}, Quality: QualityALAC, ExistingPolicy: ExistingPolicySkip,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &nativeDesktop{manager: &JobManager{store: store}, playback: newNativePlayer(ctx)}
+	capability := strings.Repeat("a", 64)
+	req := httptest.NewRequest(http.MethodPost, "/api/native/sign-out", nil)
+	req.Header.Set("Authorization", "Bearer "+capability)
+	out := httptest.NewRecorder()
+	n.routes(capability).ServeHTTP(out, req)
+	if out.Code != http.StatusConflict || !strings.Contains(out.Body.String(), "job_active") {
+		t.Fatalf("logout was not blocked by a queued job: %d %s", out.Code, out.Body.String())
+	}
+	if job, err := store.Get(ctx, created[0].ID); err != nil || job.Status != JobStatusQueued {
+		t.Fatalf("queued job changed: %v %v", job.Status, err)
 	}
 }
 

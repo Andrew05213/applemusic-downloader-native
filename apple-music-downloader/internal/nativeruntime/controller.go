@@ -490,6 +490,13 @@ func (c *Controller) RecheckSession(ctx context.Context) (nativeauth.Snapshot, e
 	}
 	return agent.Recheck(ctx)
 }
+func (c *Controller) SignOut(ctx context.Context) (nativeauth.Snapshot, error) {
+	agent, err := c.Agent()
+	if err != nil {
+		return nativeauth.Snapshot{}, err
+	}
+	return agent.SignOut(ctx)
+}
 func (c *Controller) CancelLogin(ctx context.Context) (nativeauth.Snapshot, error) {
 	agent, err := c.Agent()
 	if err != nil {

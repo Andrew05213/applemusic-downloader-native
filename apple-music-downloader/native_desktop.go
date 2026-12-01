@@ -250,6 +250,26 @@ func (n *nativeDesktop) routes(capability string) *mux.Router {
 		writeJSON(w, 202, map[string]bool{"accepted": true})
 	}).Methods(http.MethodPost)
 	router.HandleFunc("/api/native/jobs/{id}/location", n.jobLocation).Methods(http.MethodGet)
+	router.HandleFunc("/api/native/sign-out", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		var state nativeauth.Snapshot
+		err := n.manager.withIdleQueue(ctx, func() error {
+			var err error
+			state, err = n.control.SignOut(ctx)
+			return err
+		})
+		if errors.Is(err, errJobActive) {
+			writeAPIError(w, 409, "job_active", "请先完成或取消下载任务", "下载任务")
+			return
+		}
+		if err != nil || state.State != "needs_login" {
+			writeAPIError(w, 503, "native_sign_out_failed", "暂时无法退出登录", "请稍后重试")
+			return
+		}
+		n.playback.stop()
+		writeJSON(w, 200, state)
+	}).Methods(http.MethodPost)
 	for _, action := range []string{"login", "two-factor", "cancel-login", "recheck", "retry"} {
 		action := action
 		router.HandleFunc("/api/native/"+action, func(w http.ResponseWriter, r *http.Request) {

@@ -46,6 +46,9 @@ type Runner interface {
 	Login(context.Context, Credentials, <-chan string, func()) error
 }
 type Verifier func(context.Context, Tokens) (string, error)
+
+const signOutFailedCode = "native_sign_out_failed"
+
 type Manager struct {
 	mu                 sync.Mutex
 	runner             Runner
@@ -60,6 +63,7 @@ type Manager struct {
 	retryFailures      uint8
 	generation         uint64
 	busy               bool
+	signingOut         bool
 	cancel             context.CancelFunc
 	codes              chan string
 	done               chan struct{}
@@ -159,6 +163,7 @@ func (m *Manager) finish(generation uint64) {
 		m.cancel()
 	}
 	m.busy = false
+	m.signingOut = false
 	m.cancel = nil
 	m.codes = nil
 	m.pendingInteraction = nil
@@ -244,6 +249,37 @@ func (m *Manager) Restore(parent context.Context) error {
 	m.restore(ctx, generation)
 	return nil
 }
+
+// SignOut clears only the local session. An active authentication operation
+// keeps ownership; a logout must never race its credential writes.
+func (m *Manager) SignOut(parent context.Context) error {
+	if parent != nil && parent.Err() != nil {
+		return parent.Err()
+	}
+	runner, ok := m.runner.(interface{ ClearSession(context.Context) error })
+	if !ok {
+		return ErrUnverified
+	}
+	m.mu.Lock()
+	ctx, generation, err := m.operationLocked(parent, "needs_login", 12*time.Second)
+	if err == nil {
+		m.signingOut = true
+		m.retryAfter = time.Time{}
+		m.retryFailures = 0
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer m.finish(generation)
+	if err := runner.ClearSession(ctx); err != nil {
+		// Do not automatically restore a partially cleared session.
+		m.publish(generation, Snapshot{State: "unverified", Code: signOutFailedCode}, Tokens{})
+		return ErrUnverified
+	}
+	m.publish(generation, Snapshot{State: "needs_login"}, Tokens{})
+	return nil
+}
 func (m *Manager) restore(ctx context.Context, generation uint64) {
 	ctx = WithReporter(ctx, func(e StageEvent) { m.record(generation, e) })
 	Report(ctx, "restore_session", "begin", "", 0)
@@ -265,7 +301,7 @@ func (m *Manager) Refresh(parent context.Context) Snapshot {
 	}
 	m.mu.Lock()
 	state := m.snapshotLocked()
-	if parent.Err() != nil || m.closed || m.busy || state.State != "unverified" || state.Code == ErrCancelled.Error() || m.now().Before(m.retryAfter) {
+	if parent.Err() != nil || m.closed || m.busy || state.State != "unverified" || state.Code == ErrCancelled.Error() || state.Code == signOutFailedCode || m.now().Before(m.retryAfter) {
 		m.mu.Unlock()
 		return state
 	}
@@ -304,6 +340,10 @@ func (m *Manager) Ensure(ctx context.Context) (Tokens, error) {
 		if state == "needs_login" || state == "needs_2fa" || state == "needs_interaction" || state == "authenticating" {
 			m.mu.Unlock()
 			return Tokens{}, ErrAuthRequired
+		}
+		if m.state.Code == signOutFailedCode {
+			m.mu.Unlock()
+			return Tokens{}, ErrUnverified
 		}
 		done := m.done
 		if done == nil && m.now().Before(m.retryAfter) {
@@ -420,6 +460,10 @@ func (m *Manager) SubmitCode(code string) error {
 }
 func (m *Manager) Cancel() {
 	m.mu.Lock()
+	if m.signingOut || (!m.busy && m.state.Code == signOutFailedCode) {
+		m.mu.Unlock()
+		return
+	}
 	if m.generation > 0 && m.busy {
 		m.recordLocked(m.generation, StageEvent{Stage: "login_cancel", Outcome: "cancelled", Code: ErrCancelled.Error()})
 	}

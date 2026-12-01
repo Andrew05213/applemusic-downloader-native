@@ -26,6 +26,7 @@ function startupFailed() {
 
 let owner; let login; let service; let timer; let closing = false; let polling = false;
 let state = { state: 'checking' };
+let signingOut = false, sessionRevision = 0;
 let runtimeReady = false;
 const desktopState = () => ({ ...state, runtimeReady });
 let journal;
@@ -71,12 +72,13 @@ function observe(input) {
   if (owner && !owner.isDestroyed()) owner.webContents.send('native:session-state', desktopState());
 }
 async function refresh() {
-  if (polling || closing || !service || service === retiringService || service.failed || service.closed) return;
+  if (polling || signingOut || closing || !service || service === retiringService || service.failed || service.closed) return;
   const currentService = service;
+  const revision = sessionRevision;
   polling = true;
   try {
     const current = await currentService.api('/api/native/state');
-    if (closing || service !== currentService || currentService === retiringService || currentService.closed) return;
+    if (closing || revision !== sessionRevision || service !== currentService || currentService === retiringService || currentService.closed) return;
     const runtime = safeRuntime(current.runtime);
     if (!runtime || (!current.session && runtime.phase !== 'failed')) throw new Error('native_api_response_invalid');
     runtimeReady = runtime.phase === 'ready';
@@ -84,7 +86,7 @@ async function refresh() {
     else { trackRuntime(runtime); observe(current.session); }
   }
   catch (error) {
-    if (!closing && service === currentService && currentService !== retiringService && !currentService.closed) runtimeFailed({stage:'desktop_api',code:error?.message});
+    if (!closing && revision === sessionRevision && service === currentService && currentService !== retiringService && !currentService.closed) runtimeFailed({stage:'desktop_api',code:error?.message});
   }
   finally { polling = false; }
 }
@@ -150,6 +152,7 @@ function bindIPC() {
   handle('native:playback-cancel',(event,base)=>{if(!owns(event,owner,nativeURL)||typeof base!=='string'||!/^\/api\/native\/playback\/[a-f0-9]{32}$/.test(base))throw Error('native_sender_rejected');service.cancelPlaybackChunks(base);return true;});
   handle('native:open-login', () => { login.open(); return true; });
   handle('native:api', (event, target, options = {}) => {
+    if (typeof target === 'string' && target.split('?')[0] === '/api/native/sign-out') throw new Error('native_api_rejected');
     if (!owns(event, owner, nativeURL) || !allowedAPI(options.method || 'GET', target) || JSON.stringify(options.body || {}).length > 32768 || target.startsWith('/api/native/processing') || target.startsWith('/api/native/interaction') || target.startsWith('/api/native/login') || target.startsWith('/api/native/two-factor') || target.startsWith('/api/native/download-directory') || /^\/api\/native\/jobs\//.test(target)) throw new Error('native_api_rejected');
     const request = { method: options.method, body: options.body };
     if (options.catalogScope === 'sidebar') request.catalogScope = 'sidebar';
@@ -200,6 +203,21 @@ function bindIPC() {
     finally{for(const v of body.values)v.value='';}
   });
   handle('native:cancel-login', async () => { try { observe(await service.api('/api/native/cancel-login', { method: 'POST' })); } catch {} if (login.window && !login.window.isDestroyed()) login.window.close(); return true; });
+  handle('native:sign-out', async event => {
+    if (!owns(event, owner, nativeURL)) throw new Error('native_sender_rejected');
+    if (signingOut) throw new Error('native_auth_busy');
+    signingOut = true;
+    ++sessionRevision;
+    try {
+      const next = await service.api('/api/native/sign-out', { method: 'POST' }, 18000);
+      if (next?.state !== 'needs_login') throw new Error('native_sign_out_failed');
+      await cache?.clear('personal').catch(() => {});
+      observe(next);
+      return desktopState();
+    } finally {
+      signingOut = false;
+    }
+  });
   let rechecking;
   handle('native:recheck', () => {
     if (rechecking) return rechecking;

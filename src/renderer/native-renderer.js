@@ -10,6 +10,7 @@
   const viewHistory = [], detailHistory = [];
   let searching = false, sidebarLibraryRegion = '', sidebarLibraryRequest = 0;
   let runtimeReady = false, pendingCatalog = null;
+  let signOutPending = false, reloadHomeOnSignIn = false;
   const sessionNames = { checking: '正在恢复会话', needs_login: '未登录', authenticating: '正在登录', needs_2fa: '等待验证码', needs_interaction: '等待账户验证交互', authenticated: '已验证登录', unverified: '会话暂未验证', runtime_unavailable: '本机服务不可用' };
   const statusNames = { queued: '排队中', running: '下载中', cancelling: '正在取消', succeeded: '完成', partial: '部分完成', failed: '失败', cancelled: '已取消', interrupted: '已中断', skipped: '已跳过', unavailable: '不可用' };
   const notice = text => { $('notice').textContent = text; motion?.feedback($('notice'),text); };
@@ -24,6 +25,7 @@
     $('session-light').title = sessionNames[state.session] + ' · 打开登录与状态';
     $('sidebar-session').textContent = sessionNames[state.session];
     if (state.session === 'needs_login' && previousSession !== 'needs_login') { sidebarLibraryRegion=''; ++sidebarLibraryRequest; $('sidebar-playlists').replaceChildren(); }
+    syncSignOut();
     if (session?.region && /^[a-z]{2}$/.test(session.region) && !$('region').dataset.selected) {
       if (![...$('region').options].some(option => option.value === session.region)) { const option = node('option', session.region.toUpperCase()); option.value = session.region; $('region').append(option); }
       $('region').value = session.region;
@@ -31,10 +33,48 @@
     if(state.session==='authenticated' && sidebarLibraryRegion!==$('region').value)void loadSidebarLibrary();
     for (const control of document.querySelectorAll('[data-download]')) control.disabled = !state.canDownload || control.dataset.available !== 'true';
     if(session?.region) void gate();
-    if(state.session==='authenticated'&&previousSession!=='authenticated'){jobNameAttempts.clear();if(state.view==='tasks')void resolveJobNames();}
+    if (state.session === 'authenticated' && previousSession !== 'authenticated') {
+      jobNameAttempts.clear();
+      if (state.view === 'tasks') void resolveJobNames();
+      if (reloadHomeOnSignIn) {
+        reloadHomeOnSignIn = false;
+        if (state.feed === 'home' && !state.detail && !searching) resetHomeCatalog();
+      }
+    }
     resumeCatalog();
   }
   async function gate(){const generation=++state.gateGeneration;let ready=false;try{const caps=await api('/api/v1/capabilities');ready=state.session==='authenticated'&&caps.queue?.state==='ready'&&caps.jobExecutorConfigured===true&&caps.qualities?.[$('quality').value]?.available===true;}catch{}if(generation!==state.gateGeneration)return;state.canDownload=ready;$('session-light').dataset.state=ready?'authenticated':state.session==='authenticated'?'unverified':state.session;$('session-light').title=ready?'可提交当前音质的下载任务 · 不保证单曲最终成功':'当前尚不可提交下载 · 打开设置与状态';for(const control of document.querySelectorAll('[data-download]'))control.disabled=!ready||control.dataset.available!=='true';}
+  function syncSignOut() {
+    const control = $('sign-out');
+    control.hidden = !signOutPending && (!desktop.signOut || !['authenticated', 'unverified'].includes(state.session));
+    control.disabled = signOutPending || !runtimeReady;
+    control.textContent = signOutPending ? '正在退出…' : '退出登录';
+  }
+  async function signOut() {
+    if (signOutPending || $('sign-out').hidden || $('sign-out').disabled) return;
+    const feedback = $('sign-out-feedback');
+    signOutPending = true;
+    syncSignOut();
+    feedback.hidden = false;
+    feedback.classList.remove('error');
+    feedback.textContent = '正在退出登录…';
+    try {
+      const session = await desktop.signOut();
+      if (session?.state !== 'needs_login') throw new Error('native_sign_out_failed');
+      observe(session);
+      void stopPlayback();
+      reloadHomeOnSignIn = true;
+      resetHomeCatalog();
+      resumeCatalog();
+      feedback.textContent = '已退出登录，下载记录和文件已保留。';
+    } catch (error) {
+      feedback.classList.add('error');
+      feedback.textContent = /\bjob_active\b/.test(error?.message || '') ? '请先完成或取消队列中的下载任务，再退出登录。' : '暂时无法退出登录，请稍后重试。';
+    } finally {
+      signOutPending = false;
+      syncSignOut();
+    }
+  }
   function updateNavigation() {
     document.querySelector('.native-toolbar').hidden = state.view==='browse'&&!!state.detail;
     $('browse-back').disabled = !((state.view==='browse' && (state.detail || searching)) || viewHistory.length);
@@ -282,6 +322,21 @@
     if (pendingCatalog?.groupMore) pendingCatalog.groupMore.disabled = false;
     pendingCatalog = null;
     return ++state.generation;
+  }
+  function resetHomeCatalog() {
+    const generation = nextCatalogGeneration();
+    prefetched.clear();
+    searching = false;
+    state.feed = 'home';
+    discardDetail();
+    const content = $('catalog-content');
+    motion?.cancelTree(content);
+    content.replaceChildren();
+    $('catalog-more').hidden = true;
+    $('refresh-catalog').removeAttribute('aria-busy');
+    state.catalogPath = feedPath('home');
+    // Settings keeps focus; returning to browse consumes the replacement request.
+    pendingCatalog = { path: state.catalogPath, append: false, generation, retried: false };
   }
   function resumeCatalog() {
     if (state.view !== 'browse' || !pendingCatalog || pendingCatalog.generation !== state.generation) return;
@@ -580,6 +635,7 @@
     file_changed: '文件已被修改，为避免误删已保留。可选择“仅删除任务”保留文件。',
     file_delete_failed: '部分文件未能删除，任务记录已保留。请检查文件占用和权限后重试，也可仅删除任务。',
     job_active: '任务仍在运行，请先取消，等待结束后再删除。',
+    native_auth_required: '请先完成登录与会话验证，再继续任务。',
     service_maintenance: '服务正在停止或更新，请稍后重试。'
   };
   function jobError(error) {
@@ -601,27 +657,38 @@
     if (jobRefresh) await jobRefresh;
     if (state.view === 'tasks') await jobs();
   }
+  const jobWaitingForSession = job => job.status === 'running' &&
+    (job.items || []).some(item => item.status === 'interrupted' && item.errorCode === 'session_verification_pending');
+
   async function jobAction(id, action) {
     if (jobOperations.has(id) || removedJobs.has(id)) return;
     const deleting = action === 'record' || action === 'files';
     if (action === 'files' && !confirm('删除此任务及其拥有的下载文件？')) return;
     const card = jobCards.get(id);
     if (!card) return;
+    if (action === 'recheck' && !jobWaitingForSession(card.job)) return;
+    if (action === 'continue' && card.job.status !== 'interrupted') return;
     jobOperations.set(id, { action, deleting }); ++jobListVersion; removalAcknowledged = false;
     const feedback = card.querySelector('.job-feedback');
-    feedback.textContent = deleting ? '正在删除，请稍候…' : '正在处理…'; feedback.classList.remove('error');motion?.feedback(feedback,feedback.textContent);
+    feedback.textContent = deleting ? '正在删除，请稍候…' : action === 'recheck' ? '正在重新验证会话…' : '正在处理…'; feedback.classList.remove('error');motion?.feedback(feedback,feedback.textContent);
     syncJobOperation(card);
-    const suffix = { record: '/record', files: '', cancel: '/cancel', retry: '/retry' }[action];
+    const suffix = { record: '/record', files: '', cancel: '/cancel', retry: '/retry', continue: '/retry' }[action];
     try {
+      if (action === 'recheck') {
+        const session = await api('/api/native/recheck', 'POST');
+        feedback.textContent = session?.state === 'authenticated' ? '会话已验证，任务将继续下载未完成的曲目。' :
+          session?.state === 'needs_login' ? '需要重新登录，请打开登录与状态。' : '会话尚未恢复，恢复后任务会自动继续。';
+        return;
+      }
       try { await api('/api/v1/jobs/' + id + suffix, deleting ? 'DELETE' : 'POST'); }
       catch (error) { if (!deleting || !/\bnot_found\b/.test(String(error?.message || error))) throw error; }
       ++jobListVersion;
       if (deleting) {
         removedJobs.add(id); jobCards.delete(id); motion?.cancelTree(card);card.remove(); removalAcknowledged = true;
         $('jobs-status').textContent = action === 'record' ? '任务已删除，下载文件已保留。' : '任务及其拥有的文件已删除。';
-      } else { feedback.textContent = action === 'cancel' ? '已请求取消。' : '已请求重试。'; }
+      } else { feedback.textContent = action === 'cancel' ? '已请求取消。' : action === 'continue' ? '任务已重新排队，将继续下载未完成的曲目。' : '已请求重试。'; }
     } catch (error) {
-      feedback.textContent = jobError(error); feedback.classList.add('error');
+      feedback.textContent = action === 'recheck' ? '暂时无法重新验证，任务将在会话恢复后自动继续。' : jobError(error); feedback.classList.add('error');
       motion?.feedback(feedback,feedback.textContent);
     } finally {
       jobOperations.delete(id); syncJobOperation(card);
@@ -641,7 +708,7 @@
     }
     card.job=job;card.querySelector('h3').textContent = jobHeading(job);card.querySelector('h3').title=job.url;drawJobTransfer(card);
     if(card.jobStatus!==undefined&&card.jobStatus!==job.status)motion?.enter(card.querySelector('.job-summary'),'feedback');card.jobStatus=job.status;
-    const waitingForSession=job.status==='running'&&(job.items||[]).some(item=>item.status==='interrupted'&&item.errorCode==='session_verification_pending');
+    const waitingForSession=jobWaitingForSession(job);
     card.querySelector('.job-summary').textContent = (waitingForSession?'等待会话恢复':statusNames[job.status] || job.status) + ' · 成功 ' + job.succeeded + ' · 失败 ' + job.failed + ' · 跳过 ' + job.skipped + ' · 不可用 ' + job.unavailable;
     const items = card.querySelector('ul'), signature = JSON.stringify([waitingForSession,job.items || []]);
     const failedItems=(job.items||[]).filter(item=>item.status==='failed'||item.status==='unavailable');
@@ -653,15 +720,20 @@
     }
     // Preserve the actual button nodes across polling, including pointer-down
     // to pointer-up. Do not rebuild a pending action even if its status changes.
-    if (card.actionStatus !== job.status && !jobOperations.has(job.id)) {
+    const actionStatus = waitingForSession ? 'waiting-for-session' : job.status;
+    if (card.actionStatus !== actionStatus && !jobOperations.has(job.id)) {
       const actions = card.querySelector('.job-actions'); actions.replaceChildren();
       const add = (label, action) => { const control = button(label, () => jobAction(job.id, action)); control.dataset.jobAction = action; control.dataset.label = label; actions.append(control); };
-      if (['queued', 'running', 'cancelling'].includes(job.status)) add('取消', 'cancel');
+      if (['queued', 'running', 'cancelling'].includes(job.status)) {
+        if (waitingForSession) add('继续', 'recheck');
+        add('取消', 'cancel');
+      }
       else {
-        if (['failed', 'partial', 'interrupted', 'cancelled'].includes(job.status)) add('重试失败项', 'retry');
+        if (job.status === 'interrupted') add('继续', 'continue');
+        else if (['failed', 'partial', 'cancelled'].includes(job.status)) add('重试失败项', 'retry');
         add('仅删除任务', 'record'); add('删除任务与文件', 'files');
       }
-      card.actionStatus = job.status;
+      card.actionStatus = actionStatus;
     }
     syncJobOperation(card);
     return card;
@@ -746,6 +818,7 @@
   for(const control of document.querySelectorAll('[data-feed]'))preloadOnIntent(control,()=>feedPath(control.dataset.feed));
   $('quality').onchange=()=>gate();
   $('session-light').onclick = () => { view('settings'); if(state.session !== 'authenticated') void desktop.openLogin().catch(()=>notice('登录窗口暂不可用。')); }; $('open-login').onclick = () => desktop.openLogin().catch(()=>notice('登录窗口暂不可用。')); $('recheck').onclick = () => desktop.recheck().catch(() => notice('验证暂不可用，请检查网络。'));
+  $('sign-out').onclick = signOut;
   $('export-log').onclick = () => desktop.exportDiagnostics().catch(()=>notice('诊断导出未完成。')); $('browse-back').onclick = goBack;
   $('download-monitor').onclick=()=>view('tasks');
   document.addEventListener('keydown', event => { if(event.key==='Escape'&&!event.defaultPrevented&&state.view==='browse'&&state.detail){event.preventDefault();closeDetail();} });

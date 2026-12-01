@@ -30,7 +30,7 @@ func (m *Manager) ReserveMediaWindow(ctx, renewalParent context.Context, window 
 			m.mu.Unlock()
 			return 0, nil, ErrAuthRequired
 		}
-		if m.state.Code == ErrCancelled.Error() {
+		if m.state.Code == ErrCancelled.Error() || m.state.Code == signOutFailedCode {
 			m.mu.Unlock()
 			return 0, nil, ErrUnverified
 		}

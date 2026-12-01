@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('nativeDesktop', Object.freeze({
   getInteraction: () => ipcRenderer.invoke('native:get-auth-interaction'),
   answerInteraction: value => ipcRenderer.invoke('native:answer-auth-interaction', value),
   cancelLogin: () => ipcRenderer.invoke('native:cancel-login'),
+  signOut: () => ipcRenderer.invoke('native:sign-out'),
   recheck: () => ipcRenderer.invoke('native:recheck'),
   getState: () => ipcRenderer.invoke('native:state'),
   exportDiagnostics: () => ipcRenderer.invoke('native:export-diagnostics'),
