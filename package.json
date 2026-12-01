@@ -52,8 +52,9 @@
     "electron-builder": "26.18.0"
   },
   "overrides": {
-    "minimatch": "11.0.3",
-    "glob@>=9.0.0 <14.0.2": "14.0.3"
+    "minimatch": "11.0.5",
+    "glob@>=9.0.0 <14.0.6": "14.0.6",
+    "cross-spawn@>=7.0.0 <7.1.0": "7.1.0"
   },
   "build": {
     "extends": "./electron-builder.native.cjs"

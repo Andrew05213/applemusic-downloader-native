@@ -22,7 +22,7 @@ function prepare(root = ROOT, { checkOnly = false } = {}) {
   for (const [relative, entry] of Object.entries(lock.packages)) {
     const name = relative.endsWith('/minimatch') ? 'minimatch' : relative.endsWith('/glob') ? 'glob' : '';
     if (!name) continue;
-    const expected = name === 'minimatch' ? '11.0.3' : Number(entry.version?.split('.')[0]) >= 9 ? '14.0.3' : '7.2.3';
+    const expected = name === 'minimatch' ? '11.0.5' : Number(entry.version?.split('.')[0]) >= 9 ? '14.0.6' : '7.2.3';
     const file = path.resolve(root, relative, 'package.json');
     if (!within(canonical, fs.realpathSync(file))) throw Error('native_build_compat_path_invalid');
     const installed = JSON.parse(fs.readFileSync(file, 'utf8'));
