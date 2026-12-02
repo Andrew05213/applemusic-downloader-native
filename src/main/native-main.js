@@ -44,6 +44,7 @@ const startupURL = pathToFileURL(path.join(renderer, 'native-startup.html')).hre
 const owns = (event, win, url) => !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === url;
 function trusted(event) { return owns(event, owner, nativeURL) || owns(event, login?.window, loginURL); }
 function isolated(win, expected) {
+  if (process.platform !== 'darwin') win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event, target) => { if (target !== expected) event.preventDefault(); });
   win.webContents.on('will-redirect', (event) => event.preventDefault());
@@ -109,7 +110,6 @@ async function start() {
   const args = process.argv; const index = args.indexOf('--native-manifest');
   const manifest = index >= 0 ? path.resolve(args[index + 1] || '') : path.join(process.resourcesPath, 'native-runtime/bundle.json');
   const data = path.join(app.getPath('userData'), 'native-v2');
-  const executable = app.isPackaged ? path.join(process.resourcesPath, 'bin/amdl-service.exe') : path.join(__dirname, '../../electron/bin/amdl-service.exe');
   const toolDirectory = app.isPackaged ? path.join(process.resourcesPath, 'bin') : path.join(__dirname, '../../electron/bin');
   runtimeReady = false;
   trackRuntime({phase:'starting',stage:'desktop_service'});
@@ -121,7 +121,7 @@ async function start() {
     const output = path.join(music, 'Apple Music Downloads 2.0 Test');
     const guestPort = await unusedPort().catch(() => { throw Error('native_api_unavailable'); });
     if (closing) return;
-    service = started = new NativeService({ executable, manifest, dataDirectory: data, outputDirectory: output, guestPort, toolDirectory });
+    service = started = new NativeService({ manifest, dataDirectory: data, outputDirectory: output, guestPort, toolDirectory });
     started.on('closed', processExitCode => {
       if (!closing && service === started && started !== retiringService && started.origin) runtimeFailed({stage:'desktop_service',code:'native_service_closed',processExitCode});
     });
@@ -162,7 +162,9 @@ function bindIPC() {
   handle('native:choose-download-directory',async event=>{
     if(!owns(event,owner,nativeURL))throw new Error('native_sender_rejected');
     if(directoryPickerPending)throw new Error('native_directory_busy');directoryPickerPending=true;
-    try{const current=await service.api('/api/native/state');const result=await dialog.showOpenDialog(owner,{title:'选择下载目录',defaultPath:current.downloadDirectory,properties:['openDirectory','createDirectory','dontAddToRecent']});
+    try{const current=await service.api('/api/native/state');const properties=['openDirectory','createDirectory'];
+      if(process.platform==='win32')properties.push('dontAddToRecent');
+      const result=await dialog.showOpenDialog(owner,{title:'选择下载目录',defaultPath:current.downloadDirectory,properties});
       if(result.canceled||!result.filePaths?.length)return {canceled:true};
       const saved=await service.api('/api/native/download-directory',{method:'PUT',body:{directory:result.filePaths[0]}});return {canceled:false,directory:saved.directory};
     }finally{directoryPickerPending=false;}
@@ -270,7 +272,7 @@ async function exportDiagnostics(window) {
 }
 app.whenReady().then(async () => {
   app.setName('Apple Music Downloader Native');
-  app.setAppUserModelId('io.github.andrew05213.applemusicdownloader.v2test');
+  if (process.platform === 'win32') app.setAppUserModelId('io.github.andrew05213.applemusicdownloader.v2test');
   const profileIndex=process.argv.indexOf('--native-fixture-profile');
   if(profileIndex>=0){const fixtureProfile=process.argv[profileIndex+1];const selected=process.argv.indexOf('--native-manifest');const bundle=selected>=0?JSON.parse(fs.readFileSync(process.argv[selected+1],'utf8')):null;if(!path.isAbsolute(fixtureProfile||'')||!fs.existsSync(path.join(fixtureProfile,'.native-fixture'))||bundle?.isolated!==true||bundle.controlProtocol!==1)throw new Error('native_fixture_profile_invalid');app.setPath('userData',fixtureProfile);}
   // Compatibility identity: keep beta sessions, task bindings and preferences.
@@ -289,11 +291,11 @@ app.whenReady().then(async () => {
   bootTrace.mark('windows');
   owner = new BrowserWindow({ icon:appIcon, show: false, width: 1440, height: 900, minWidth: 760, minHeight: 560, ...(process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{color:'#29292b',symbolColor:'#c1c1ca',height:60}}:{}), backgroundColor: '#202020', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
   owner.setTitle('Apple Music Downloader Native · '+VERSION);
-  owner.setMenuBarVisibility(false); isolated(owner, nativeURL);
+  isolated(owner, nativeURL);
   const ownerID = owner.webContents.id;
   login = new NativeLoginCoordinator({ createWindow: () => {
     const win = new BrowserWindow({ icon:appIcon, parent: owner, width: 460, height: 560, resizable: false, title: '登录 Apple Music', backgroundColor: '#202024', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
-    win.setMenuBarVisibility(false); isolated(win, loginURL); win.webContents.once('did-finish-load', () => login.deliver()); void win.loadURL(loginURL); return win;
+    isolated(win, loginURL); win.webContents.once('did-finish-load', () => login.deliver()); void win.loadURL(loginURL); return win;
   }, onDismiss: () => service?.api('/api/native/cancel-login', { method: 'POST' }).then(observe).catch(() => {}) });
   uiSession.webRequest.onBeforeSendHeaders((details, callback) => callback({ requestHeaders: service?.mediaHeaders(details, ownerID) || details.requestHeaders }));
   startup = new NativeStartupCoordinator({
@@ -302,7 +304,7 @@ app.whenReady().then(async () => {
   });
   startupWindow = new BrowserWindow({ icon:appIcon, show: false, width: 1100, height: 720, minWidth: 760, minHeight: 560, center: true, fullscreen: false, frame: true, title: 'Music 下载器', backgroundColor: '#1c1c1e', webPreferences: { preload: path.join(__dirname, '../preload/native-startup-preload.js'), session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const boot = startupWindow;
-  boot.setMenuBarVisibility(false); isolated(boot, startupURL);
+  isolated(boot, startupURL);
   boot.once('closed', () => { if (startupWindow !== boot) return; startupWindow = null; if (!mainRevealed && !closing) app.quit(); });
   bindIPC();
   bootTrace.mark('load_pages');

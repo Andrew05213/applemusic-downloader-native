@@ -124,12 +124,13 @@ func TestNativeControlReceiptPrecedesPayloadValidationAndFailsClosed(t *testing.
 	root := t.TempDir()
 	manifest := filepath.Join(root, "bundle.json")
 	files := map[string]nativeruntime.FileIdentity{}
-	for _, name := range []string{"qemu/qemu-system-x86_64.exe", "qemu/firmware/bios-256k.bin", "guest/kernel", "guest/initrd", "guest/blank.img"} {
+	qemu := "qemu/" + nativeruntime.QEMUExecutableName()
+	for _, name := range []string{qemu, "qemu/firmware/bios-256k.bin", "guest/kernel", "guest/initrd", "guest/blank.img"} {
 		files[name] = nativeruntime.FileIdentity{SHA256: strings.Repeat("a", 64), Size: 1}
 	}
 	// Metadata is valid, but no payload exists: publishing the local control
 	// endpoint must not be mistaken for permission to execute or authenticate.
-	raw, _ := json.Marshal(nativeruntime.Bundle{SchemaVersion: 1, WrapperCommit: nativeruntime.WrapperCommit, ControlProtocol: 1, Isolated: true, QEMU: "qemu/qemu-system-x86_64.exe", Firmware: "qemu/firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", DataTemplate: "guest/blank.img", Files: files})
+	raw, _ := json.Marshal(nativeruntime.Bundle{SchemaVersion: 1, WrapperCommit: nativeruntime.WrapperCommit, ControlProtocol: 1, Isolated: true, QEMU: qemu, Firmware: "qemu/firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", DataTemplate: "guest/blank.img", Files: files})
 	if err := os.WriteFile(manifest, raw, 0600); err != nil {
 		t.Fatal(err)
 	}

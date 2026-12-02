@@ -25,7 +25,7 @@ func (t audioExport) validatePayload(ctx context.Context, path string, channels 
 		return err
 	}
 	var count pcmByteCount
-	cmd := t.command(ctx, "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "file", "-f", t.format, "-i", path, "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1")
+	cmd := t.command(ctx, ffmpegExecutable, "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "file", "-f", t.format, "-i", path, "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1")
 	cmd.Stdout = &count
 	err = cmd.Run()
 	if ctx.Err() != nil {

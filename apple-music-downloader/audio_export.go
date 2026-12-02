@@ -11,6 +11,11 @@ import (
 	"strings"
 )
 
+const (
+	ffmpegExecutable  = "ffmpeg" + audioToolSuffix
+	ffprobeExecutable = "ffprobe" + audioToolSuffix
+)
+
 type audioExportKey struct{}
 
 // Formatting tokens describe the exported file, not the ALAC intermediate.
@@ -53,7 +58,7 @@ func audioExportBeside(exe, format string) (audioExport, error) {
 		return audioExport{}, errAudioTools
 	}
 	t := audioExport{format, filepath.Join(filepath.Dir(exe), "audio-tools")}
-	for _, name := range []string{"ffmpeg.exe", "ffprobe.exe"} {
+	for _, name := range []string{ffmpegExecutable, ffprobeExecutable} {
 		st, err := os.Lstat(filepath.Join(t.dir, name))
 		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 			return audioExport{}, errAudioTools
@@ -74,7 +79,7 @@ func (t audioExport) probe(ctx context.Context, file string) (audioStream, error
 	if err != nil {
 		return audioStream{}, err
 	}
-	out, err := t.command(ctx, "ffprobe.exe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,bits_per_raw_sample,channels,bit_rate", "-of", "json", input).Output()
+	out, err := t.command(ctx, ffprobeExecutable, "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,bits_per_raw_sample,channels,bit_rate", "-of", "json", input).Output()
 	if ctx.Err() != nil {
 		return audioStream{}, ctx.Err()
 	}
@@ -144,7 +149,7 @@ func (t audioExport) convert(ctx context.Context, src, dst string) error {
 		return errors.New("unsupported audio export")
 	}
 	args = append(args, "-f", t.format, dst)
-	if err := t.command(ctx, "ffmpeg.exe", args...).Run(); err != nil {
+	if err := t.command(ctx, ffmpegExecutable, args...).Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

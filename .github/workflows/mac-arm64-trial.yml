@@ -1,0 +1,41 @@
+name: macOS ARM64 experimental DMG
+on:
+  push:
+    branches: [codex/mac-arm64-trial-20261202]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: '0'
+      GOTOOLCHAIN: local
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare ARM64 build tools
+        run: |
+          test "$(uname -m)" = arm64
+          npm ci --no-audit
+          brew install --force-bottle qemu ffmpeg
+      - name: Build, sign, mount and launch the experimental DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/mac-trial/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: AppleMusicDownloader-macOS-arm64-trial
+          path: .artifacts/mac-trial/delivery/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

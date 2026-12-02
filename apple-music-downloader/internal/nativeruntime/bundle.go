@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,15 @@ import (
 )
 
 const WrapperCommit = "a8fb29e78e078b4d73c07995af62410b1802fd31"
+
+// QEMUExecutableName is the host program that boots the fixed x86_64 guest.
+// Non-Darwin verification hosts continue to validate the Windows bundle.
+func QEMUExecutableName() string {
+	if runtime.GOOS == "darwin" {
+		return "qemu-system-x86_64"
+	}
+	return "qemu-system-x86_64.exe"
+}
 
 var (
 	ErrBundleMissing  = errors.New("native_bundle_missing")
@@ -166,7 +176,7 @@ func readBundleManifest(ctx context.Context, manifestPath string) (*Bundle, erro
 			return nil, ErrBundleInvalid
 		}
 	}
-	if path.Base(b.QEMU) != "qemu-system-x86_64.exe" {
+	if path.Base(b.QEMU) != QEMUExecutableName() {
 		return nil, ErrBundleInvalid
 	}
 	if _, ok := b.Files[b.Firmware+"/bios-256k.bin"]; !ok {

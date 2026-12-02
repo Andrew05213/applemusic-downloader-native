@@ -4,7 +4,22 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { NativeService, allowedAPI } = require('../../electron/native-service');
+const { NativeService, allowedAPI, serviceHost } = require('../../electron/native-service');
+
+test('bundled service selects the host binary and only its required environment', () => {
+  const env = {
+    HOME: '/Users/listener', TMPDIR: '/private/tmp/session',
+    SystemRoot: 'C:/Windows', WINDIR: 'C:/Windows', TEMP: 'C:/Temp', TMP: 'C:/Temp',
+    PATH: '/untrusted', DYLD_INSERT_LIBRARIES: '/untrusted/library', APPLE_TOKEN: 'private',
+  };
+  assert.deepEqual(serviceHost('darwin', env), {
+    name: 'amdl-service', environment: { HOME: env.HOME, TMPDIR: env.TMPDIR },
+  });
+  assert.deepEqual(serviceHost('win32', env), {
+    name: 'amdl-service.exe',
+    environment: { SystemRoot: env.SystemRoot, WINDIR: env.WINDIR, TEMP: env.TEMP, TMP: env.TMP },
+  });
+});
 
 function pendingService() {
   const child = new EventEmitter();
@@ -115,8 +130,10 @@ test('native service uses fixed argv, stdin capability, private headers and comp
   const child = new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.stdin=new PassThrough();child.kill=()=>child.emit('close',1);
   child.stdin.once('data',raw=>{token=JSON.parse(raw).apiAccessToken;queueMicrotask(()=>child.stdout.write(JSON.stringify({nativeServer:true,version:require('../../package.json').version,port:server.address().port})+'\n'));});
   child.stdin.once('finish',()=>child.emit('close',0));
-  const service=new NativeService({executable:'fixed.exe',manifest:'bundle.json',dataDirectory:'own-data',outputDirectory:'output',guestPort:12340,toolDirectory:'own-tools',spawnChild:(...args)=>{call=args;return child;}});
+  const service=new NativeService({manifest:'bundle.json',dataDirectory:'own-data',outputDirectory:'output',guestPort:12340,toolDirectory:'own-tools',spawnChild:(...args)=>{call=args;return child;}});
   t.after(()=>service.close());await service.ready;
+  assert.equal(call[0],require('node:path').join('own-tools',process.platform==='win32'?'amdl-service.exe':'amdl-service'));
+  assert.equal(call[2].env.PATH,'own-tools');
   assert.equal(call[2].shell,false);assert.equal(call[2].windowsHide,true);assert.deepEqual(call[1],['__native-desktop','--manifest','bundle.json','--data-dir','own-data','--output-dir','output','--guest-port','12340']);
   assert.equal(call[1].includes(token),false);assert.equal(Object.values(call[2].env).includes(token),false);assert.equal(token.length,64);
   assert.equal((await service.api('/api/native/state')).session.state,'needs_login');

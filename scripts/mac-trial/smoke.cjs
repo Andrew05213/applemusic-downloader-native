@@ -1,0 +1,156 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { _electron: electron } = require('playwright');
+const root = path.resolve(__dirname, '../..');
+
+function makeAAC(directory) {
+  // Generate one second of mono 440 Hz PCM, then encode it with macOS Core Audio.
+  const rate = 44100;
+  const wav = Buffer.alloc(44 + rate * 2);
+  wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(rate * 2, 40);
+  for (let i = 0; i < rate; i++) wav.writeInt16LE(Math.round(8192 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+  const source = path.join(directory, 'tone.wav');
+  const target = path.join(directory, 'tone.m4a');
+  fs.writeFileSync(source, wav);
+  execFileSync('/usr/bin/afconvert', ['-f', 'm4af', '-d', 'aac', source, target], { timeout: 30000 });
+  return fs.readFileSync(target).toString('base64');
+}
+
+async function playLocalTone(page, data) {
+  return page.evaluate(async base64 => {
+    const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+    const audio = document.createElement('audio');
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mp4' }));
+    audio.muted = true;
+    audio.src = url;
+    document.body.append(audio);
+    let timeout;
+    try {
+      const ended = new Promise((resolve, reject) => {
+        audio.onended = resolve;
+        audio.onerror = () => reject(Error('synthetic_aac_decode_failed'));
+        timeout = setTimeout(() => reject(Error('synthetic_aac_playback_timeout')), 20000);
+      });
+      await Promise.all([ended, audio.play()]);
+      return { ended: audio.ended, seconds: audio.currentTime, mseSupported: MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"') };
+    } finally {
+      clearTimeout(timeout);
+      audio.pause(); audio.removeAttribute('src'); audio.load(); audio.remove();
+      URL.revokeObjectURL(url);
+    }
+  }, data);
+}
+
+async function windowForPage(app, name) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const page = app.windows().find(candidate => candidate.url().endsWith('/' + name));
+    if (page) return page;
+    await delay(100);
+  }
+  throw Error('Packaged window did not open: ' + name);
+}
+
+async function smoke(executable, manifestArgument, evidencePath) {
+  assert.equal(process.platform, 'darwin', 'smoke requires macOS');
+  assert.equal(process.arch, 'arm64', 'smoke requires a native Apple Silicon runner');
+  const executablePath = fs.realpathSync(executable);
+  const contents = path.dirname(path.dirname(executablePath));
+  assert.equal(path.basename(path.dirname(executablePath)), 'MacOS');
+  assert.equal(path.basename(contents), 'Contents');
+  const defaultBundle = manifestArgument === '-';
+  const manifest = defaultBundle ? path.join(contents, 'Resources/native-runtime/bundle.json') : fs.realpathSync(manifestArgument);
+  const bundle = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  assert.equal(bundle.controlProtocol, 1);
+  const scratch = path.join(root, '.tmp-v2-native');
+  fs.mkdirSync(scratch, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(scratch, 'mac-smoke-'));
+  const args = [];
+  let expectedProfile;
+  if (defaultBundle) {
+    assert.equal(process.env.GITHUB_ACTIONS, 'true');
+    assert.equal(process.env.RUNNER_OS, 'macOS');
+    assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'default-profile smoke requires an ephemeral GitHub-hosted machine');
+    expectedProfile = path.join(os.homedir(), 'Library/Application Support/AppleMusicDownloader-v2-test');
+    assert.equal(fs.existsSync(expectedProfile), false, 'default profile already exists');
+  } else {
+    assert.equal(bundle.isolated, true, 'explicit fixture must use an isolated guest');
+    expectedProfile = path.join(directory, 'profile');
+    fs.mkdirSync(expectedProfile);
+    fs.writeFileSync(path.join(expectedProfile, '.native-fixture'), 'synthetic-only\n');
+    args.push('--native-manifest', manifest, '--native-fixture-profile', expectedProfile);
+  }
+  const evidence = { passed: false, defaultBundle, isolatedGuest: bundle.isolated, realAccountsUsed: 0, stage: 'launch' };
+  let app;
+  let child;
+  try {
+    const env = { HOME: os.homedir(), TMPDIR: os.tmpdir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+    const start = Date.now();
+    app = await electron.launch({ executablePath, args, env, timeout: 60000 });
+    child = app.process();
+    const owner = await windowForPage(app, 'native-index.html');
+    const identity = await app.evaluate(({ app }) => ({
+      packaged: app.isPackaged, name: app.getName(), version: app.getVersion(), arch: process.arch,
+      executable: process.execPath, profile: app.getPath('userData'), appPath: app.getAppPath(),
+    }));
+    assert.equal(identity.packaged, true);
+    assert.equal(identity.arch, 'arm64');
+    assert.equal(fs.realpathSync(identity.executable), executablePath);
+    assert.equal(fs.realpathSync(identity.profile), fs.realpathSync(expectedProfile));
+    assert.equal(fs.realpathSync(identity.appPath), fs.realpathSync(path.join(contents, 'Resources/app.asar')));
+    assert.equal(identity.version, require('../../package.json').version);
+    evidence.packaged = true;
+    evidence.version = identity.version;
+    evidence.stage = 'guest';
+    const ready = await owner.waitForFunction(async () => {
+      if (!window.nativeDesktop) return false;
+      const state = await window.nativeDesktop.getState();
+      if (state.state === 'runtime_unavailable') throw Error('runtime_unavailable: ' + (state.code || 'unknown'));
+      return state.runtimeReady && state.state === 'needs_login';
+    }, null, { timeout: 180000, polling: 300 });
+    await ready.dispose();
+    const runtime = await owner.evaluate(async () => (await window.nativeDesktop.api('/api/native/state')).runtime);
+    assert.equal(runtime.phase, 'ready');
+    evidence.guestReadyMs = Date.now() - start;
+    evidence.accelerator = runtime.accelerator;
+    evidence.stage = 'login';
+    const login = await windowForPage(app, 'native-login.html');
+    await login.locator('#login-email').waitFor({ state: 'visible' });
+    assert.equal(await login.locator('#login-email').inputValue(), '');
+    assert.equal(await login.locator('#login-password').inputValue(), '');
+    evidence.session = 'needs_login';
+    evidence.stage = 'aac';
+    evidence.syntheticAAC = await playLocalTone(owner, makeAAC(directory));
+    assert.equal(evidence.syntheticAAC.ended, true);
+    assert.ok(evidence.syntheticAAC.seconds >= 0.9);
+    assert.equal(evidence.syntheticAAC.mseSupported, true);
+    evidence.stage = 'quit';
+    await app.close();
+    assert.equal(child.exitCode, 0, 'packaged application did not exit cleanly');
+    app = undefined;
+    evidence.exitCode = child.exitCode;
+    evidence.stage = 'complete';
+    evidence.passed = true;
+  } finally {
+    try { if (app && child?.exitCode == null && !child?.signalCode) await app.close(); }
+    finally {
+      fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
+      fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + '\n');
+    }
+  }
+}
+
+const [executable, manifest, evidence] = process.argv.slice(2);
+if (!executable || !manifest || !evidence) throw Error('Usage: node smoke.cjs APP_EXECUTABLE MANIFEST_OR_DASH EVIDENCE_JSON');
+smoke(executable, manifest, path.resolve(evidence)).catch(error => { console.error(error); process.exitCode = 1; });

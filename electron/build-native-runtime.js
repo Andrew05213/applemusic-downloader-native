@@ -24,6 +24,7 @@ function verifyFile(file, algorithm, expected) {
 }
 
 function makeManifest(root,options={}) {
+  const qemu = options.hostPlatform === 'darwin' ? 'qemu/qemu-system-x86_64' : 'qemu/qemu-system-x86_64.exe';
   const files = {};
   function walk(directory) {
     for (const name of fs.readdirSync(directory).sort()) {
@@ -36,11 +37,11 @@ function makeManifest(root,options={}) {
     }
   }
   try { for (const name of ['guest', 'notices', 'qemu']) walk(path.join(root, name)); } catch { throw new Error('native_bundle_incomplete'); }
-  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.gz', 'guest/data.img']) {
+  for (const name of [qemu, 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.gz', 'guest/data.img']) {
     if (!files[name]) throw new Error('native_bundle_incomplete');
   }
   return { schemaVersion: 1, wrapperCommit: lock.wrapper.commit, isolated: options.isolated!==false, controlProtocol: 1,
-    qemu: 'qemu/qemu-system-x86_64.exe', firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.gz', dataTemplate: 'guest/data.img',
+    qemu, firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.gz', dataTemplate: 'guest/data.img',
     files: Object.fromEntries(Object.keys(files).sort().map((name) => [name, files[name]])) };
 }
 

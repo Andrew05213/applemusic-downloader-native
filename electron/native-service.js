@@ -1,6 +1,7 @@
 'use strict';
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { VERSION } = require('./native-version');
 const startupFailureCodes = new Set('native_server_failed native_arguments_invalid native_parent_required native_parent_invalid native_parent_unavailable native_bundle_missing native_bundle_invalid native_directory_unavailable native_job_store_unavailable native_queue_unavailable native_queue_in_use native_api_unavailable'.split(' '));
@@ -15,12 +16,23 @@ function allowedAPI(method, target) {
   if (method === 'DELETE') return path === '/api/native/playback' || /^\/api\/v1\/(?:jobs\/[a-f0-9-]+(?:\/record)?|settings\/download(?:-concurrency)?)$/.test(path);
   return false;
 }
+function serviceHost(platform, env) {
+  if (platform === 'win32') {
+    return {
+      name: 'amdl-service.exe',
+      environment: { SystemRoot: env.SystemRoot, WINDIR: env.WINDIR, TEMP: env.TEMP, TMP: env.TMP },
+    };
+  }
+  return { name: 'amdl-service', environment: { HOME: env.HOME, TMPDIR: env.TMPDIR } };
+}
+
 class NativeService extends EventEmitter {
   constructor({ executable, manifest, dataDirectory, outputDirectory, guestPort, toolDirectory, spawnChild = spawn }) {
     super(); this.token = crypto.randomBytes(32).toString('hex'); this.origin = ''; this.closed = false; this.failed = false; this.buffer = ''; this.requests = new Set(); this.catalog = null;this.playbackRequests=new Map();
-    this.child = spawnChild(executable, ['__native-desktop', '--manifest', manifest, '--data-dir', dataDirectory, '--output-dir', outputDirectory, '--guest-port', String(guestPort)], {
+    const host = serviceHost(process.platform, process.env);
+    this.child = spawnChild(executable || path.join(toolDirectory, host.name), ['__native-desktop', '--manifest', manifest, '--data-dir', dataDirectory, '--output-dir', outputDirectory, '--guest-port', String(guestPort)], {
       shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, TEMP: process.env.TEMP, TMP: process.env.TMP, PATH: toolDirectory || '',
+      env: { ...host.environment, PATH: toolDirectory || '',
         ...(process.env.AMDL_EXPERIMENTAL_LITE_BATCH === '1' ? { AMDL_EXPERIMENTAL_LITE_BATCH: '1' } : {}) },
     });
     this.child.stderr.resume(); this.child.stdin.on('error', () => {});
@@ -121,4 +133,4 @@ class NativeService extends EventEmitter {
     try { await this.completion; } finally { clearTimeout(fallback); }
   }
 }
-module.exports = { NativeService, allowedAPI };
+module.exports = { NativeService, allowedAPI, serviceHost };

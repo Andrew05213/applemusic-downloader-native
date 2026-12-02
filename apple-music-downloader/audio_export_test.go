@@ -14,7 +14,7 @@ import (
 
 func TestAudioExportDoesNotDiscoverSystemTools(t *testing.T) {
 	dir := t.TempDir()
-	for _, tool := range []string{"ffmpeg.exe", "ffprobe.exe"} {
+	for _, tool := range []string{ffmpegExecutable, ffprobeExecutable} {
 		if err := os.WriteFile(filepath.Join(dir, tool), []byte("not a bundled tool"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -26,13 +26,28 @@ func TestAudioExportDoesNotDiscoverSystemTools(t *testing.T) {
 	if _, err := audioExportBeside("service.exe", QualityFLAC); !errors.Is(err, errAudioTools) {
 		t.Fatal(err)
 	}
+	bin := filepath.Join(dir, "audio-tools")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ffprobe", "ffmpeg"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("bundled fixture"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := audioExportBeside(filepath.Join(dir, "service"), QualityMP3); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestBundledAudioExportRoundTrip(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows x64 distribution")
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("requires bundled desktop audio tools")
 	}
-	service, err := filepath.Abs("../electron/bin/amdl-service.exe")
+	service, err := filepath.Abs("../electron/bin/amdl-service" + audioToolSuffix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +62,7 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	run := func(args ...string) []byte {
 		t.Helper()
-		out, err := tool.command(ctx, "ffmpeg.exe", args...).Output()
+		out, err := tool.command(ctx, ffmpegExecutable, args...).Output()
 		if err != nil {
 			t.Fatalf("ffmpeg: %v", err)
 		}
@@ -77,7 +92,7 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 				result := pcm(out)
-				tag, err := copy.command(ctx, "ffprobe.exe", "-v", "error", "-show_entries", "format_tags=title", "-of", "default=nw=1:nk=1", out).Output()
+				tag, err := copy.command(ctx, ffprobeExecutable, "-v", "error", "-show_entries", "format_tags=title", "-of", "default=nw=1:nk=1", out).Output()
 				if err != nil || string(bytes.TrimSpace(tag)) != "fixture" {
 					t.Fatal("title lost in export")
 				}
@@ -86,7 +101,7 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 				}
 				// Cut both at a real frame boundary (a decodable prefix) and in a
 				// frame. ffprobe can still identify the codec of either broken file.
-				index, err := copy.command(ctx, "ffprobe.exe", "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pos", "-of", "json", out).Output()
+				index, err := copy.command(ctx, ffprobeExecutable, "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pos", "-of", "json", out).Output()
 				var packets struct{ Packets []struct{ Pos string } }
 				if err != nil || json.Unmarshal(index, &packets) != nil || len(packets.Packets) < 4 {
 					t.Fatalf("missing packet index: %v", err)

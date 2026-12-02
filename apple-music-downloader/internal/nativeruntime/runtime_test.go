@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,7 +22,11 @@ func testBundle(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]FileIdentity{}
-	for _, name := range []string{"bin/qemu-system-x86_64.exe", "firmware/bios-256k.bin", "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/blank.img"} {
+	qemu := "bin/qemu-system-x86_64.exe"
+	if runtime.GOOS == "darwin" {
+		qemu = "bin/qemu-system-x86_64"
+	}
+	for _, name := range []string{qemu, "firmware/bios-256k.bin", "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/blank.img"} {
 		content := []byte("synthetic fixture " + name)
 		sum := sha256.Sum256(content)
 		files[name] = FileIdentity{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(content))}
@@ -33,7 +38,7 @@ func testBundle(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	b := Bundle{SchemaVersion: 1, WrapperCommit: WrapperCommit, QEMU: "bin/qemu-system-x86_64.exe", Firmware: "firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", DataTemplate: "guest/blank.img", Files: files}
+	b := Bundle{SchemaVersion: 1, WrapperCommit: WrapperCommit, QEMU: qemu, Firmware: "firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", DataTemplate: "guest/blank.img", Files: files}
 	raw, _ := json.Marshal(b)
 	manifest := filepath.Join(root, "bundle.json")
 	if err := os.WriteFile(manifest, raw, 0600); err != nil {
@@ -103,6 +108,11 @@ func TestBundleRejectsInvalidSchemaAndPaths(t *testing.T) {
 	}{
 		{"wrong-commit", func(b *Bundle) { b.WrapperCommit = strings.Repeat("a", 40) }},
 		{"escape", func(b *Bundle) { b.QEMU = "../outside.exe" }},
+		{"wrong-guest-architecture", func(b *Bundle) {
+			wrong := strings.Replace(b.QEMU, "x86_64", "aarch64", 1)
+			b.Files[wrong] = b.Files[b.QEMU]
+			b.QEMU = wrong
+		}},
 		{"absolute", func(b *Bundle) { b.Kernel = "C:/outside" }},
 		{"missing-role", func(b *Bundle) { delete(b.Files, b.Initramfs) }},
 		{"same-role", func(b *Bundle) { b.Initramfs = b.Kernel }},
@@ -148,7 +158,7 @@ func TestCommandAndStateImage(t *testing.T) {
 		t.Fatalf("second owner: %v", err)
 	}
 	cmd := b.command(state, 12340, 0, acceleratorTCG)
-	if cmd.Path != filepath.Join(filepath.Dir(manifest), "bin", "qemu-system-x86_64.exe") {
+	if cmd.Path != filepath.Join(b.root, "bin", QEMUExecutableName()) {
 		t.Fatal("unexpected executable")
 	}
 	joined := strings.Join(cmd.Args, " ")
