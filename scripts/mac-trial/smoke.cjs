@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { _electron: electron } = require('playwright');
+const { safeRuntime } = require('../../electron/native-diagnostics');
 const root = path.resolve(__dirname, '../..');
 
 function makeAAC(directory) {
@@ -120,6 +121,31 @@ async function closePackagedApp(app) {
   } finally { clearTimeout(timeout); }
 }
 
+function runtimeDiagnostic(runtime) {
+  const safe = safeRuntime(runtime) || {};
+  const fields = ['stage', 'code', 'guestBootEvent', 'guestMachine', 'accelerator', 'acceleratorFallback', 'processExitCode'];
+  return Object.fromEntries(fields.filter(key => safe[key] !== undefined).map(key => [key, safe[key]]));
+}
+
+async function diagnoseGuest(page, lastRuntime, uiState) {
+  const journal = uiState?.diagnostics?.lastFailure;
+  const known = {
+    ...runtimeDiagnostic({ ...journal, phase: 'failed' }),
+    ...runtimeDiagnostic({ stage: uiState?.stage, code: uiState?.code, phase: 'failed' }),
+    ...runtimeDiagnostic(lastRuntime),
+  };
+  let timeout;
+  try {
+    const runtime = await Promise.race([
+      page.evaluate(async () => (await window.nativeDesktop.api('/api/native/state')).runtime),
+      new Promise(resolve => { timeout = setTimeout(resolve, 3000); }),
+    ]);
+    return { ...known, ...runtimeDiagnostic(runtime) };
+  } catch {
+    return known;
+  } finally { clearTimeout(timeout); }
+}
+
 async function smoke(executable, manifestArgument, evidencePath) {
   assert.equal(process.platform, 'darwin', 'smoke requires macOS');
   assert.equal(process.arch, 'arm64', 'smoke requires a native Apple Silicon runner');
@@ -153,12 +179,13 @@ async function smoke(executable, manifestArgument, evidencePath) {
   const evidence = { passed: false, defaultBundle, isolatedGuest: bundle.isolated, bundleGuestArch: bundle.guestArch, realAccountsUsed: 0, stage: 'launch' };
   let app;
   let child;
+  let owner, runtime, state;
   try {
     const env = { HOME: os.homedir(), TMPDIR: os.tmpdir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
     const start = Date.now();
     app = await electron.launch({ executablePath, args, env, timeout: 60000 });
     child = app.process();
-    const owner = await windowForPage(app, 'native-index.html');
+    owner = await windowForPage(app, 'native-index.html');
     owner.setDefaultTimeout(20000);
     const identity = await app.evaluate(({ app }) => ({
       packaged: app.isPackaged, name: app.getName(), version: app.getVersion(), arch: process.arch,
@@ -174,8 +201,6 @@ async function smoke(executable, manifestArgument, evidencePath) {
     evidence.version = identity.version;
     evidence.stage = 'guest';
     await owner.waitForFunction(() => typeof window.nativeDesktop?.getState === 'function');
-    let runtime;
-    let state;
     const deadline = Date.now() + 180000;
     do {
       state = await owner.evaluate(() => window.nativeDesktop.getState());
@@ -188,13 +213,15 @@ async function smoke(executable, manifestArgument, evidencePath) {
     } while (Date.now() < deadline);
     assert.equal(runtime?.phase, 'ready', 'Fresh guest did not reach login. Last UI state: ' + state?.state);
     evidence.guestReadyMs = Date.now() - start;
-    evidence.guestMachine = runtime.guestMachine;
-    evidence.accelerator = runtime.accelerator;
-    evidence.acceleratorFallback = runtime.acceleratorFallback || null;
     assert.equal(runtime.guestMachine, 'aarch64', 'running guest must report its ARM64 machine');
     assert.ok(['hvf', 'tcg'].includes(runtime.accelerator), 'unexpected macOS guest accelerator');
+    const verified = runtimeDiagnostic(runtime);
+    evidence.guestMachine = verified.guestMachine;
+    evidence.accelerator = verified.accelerator;
+    evidence.acceleratorFallback = verified.acceleratorFallback || null;
     evidence.stage = 'login';
     const login = await windowForPage(app, 'native-login.html');
+    login.setDefaultTimeout(20000);
     await login.locator('#login-email').waitFor({ state: 'visible' });
     assert.equal(await login.locator('#login-email').inputValue(), '');
     assert.equal(await login.locator('#login-password').inputValue(), '');
@@ -215,8 +242,15 @@ async function smoke(executable, manifestArgument, evidencePath) {
     evidence.exitCode = child.exitCode;
     evidence.stage = 'complete';
     evidence.passed = true;
+  } catch (error) {
+    if (!owner || (evidence.stage !== 'guest' && evidence.stage !== 'login')) throw error;
+    evidence.runtimeFailure = await diagnoseGuest(owner, runtime, state);
+    const failure = new Error('Packaged ' + evidence.stage + ' check failed: ' + JSON.stringify(evidence.runtimeFailure));
+    failure.code = 'SMOKE_GUEST_FAILURE';
+    throw failure;
   } finally {
     try { if (app && child?.exitCode == null && !child?.signalCode) await closePackagedApp(app); }
+    catch (error) { if (!evidence.runtimeFailure) throw error; }
     finally {
       fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
       fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + '\n');
@@ -226,4 +260,7 @@ async function smoke(executable, manifestArgument, evidencePath) {
 
 const [executable, manifest, evidence] = process.argv.slice(2);
 if (!executable || !manifest || !evidence) throw Error('Usage: node smoke.cjs APP_EXECUTABLE MANIFEST_OR_DASH EVIDENCE_JSON');
-smoke(executable, manifest, path.resolve(evidence)).catch(error => { console.error(error); process.exitCode = 1; });
+smoke(executable, manifest, path.resolve(evidence)).catch(error => {
+  console.error(error.code === 'SMOKE_GUEST_FAILURE' ? error.message : error);
+  process.exitCode = 1;
+});
