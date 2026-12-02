@@ -412,7 +412,7 @@ func (s *JobStore) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(9, ?)`, time.Now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("record service settings schema version: %w", err)
 	}
-	return nil
+	return s.migrateItemStats(ctx)
 }
 
 // pruneSupersededJobFileOwnership removes legacy duplicate ownership rows at
@@ -685,14 +685,21 @@ func (s *JobStore) Create(ctx context.Context, request CreateJobsRequest) ([]Job
 }
 
 func (s *JobStore) Get(ctx context.Context, id string) (Job, error) {
-	job, err := scanJob(s.db.QueryRowContext(ctx, jobSelect+` WHERE id = ? AND deleted_at IS NULL`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Job{}, ErrJobNotFound
-	}
+	job, err := s.getJobHeader(ctx, id)
 	if err != nil {
 		return Job{}, err
 	}
 	return s.hydrateJobItems(ctx, job)
+}
+
+// Lookups that need only a visible job or its immutable output root must not
+// read and unmarshal every track in a large playlist.
+func (s *JobStore) getJobHeader(ctx context.Context, id string) (Job, error) {
+	job, err := scanJob(s.db.QueryRowContext(ctx, jobSelect+` WHERE id = ? AND deleted_at IS NULL`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, ErrJobNotFound
+	}
+	return job, err
 }
 
 func (s *JobStore) List(ctx context.Context, limit int) ([]Job, error) {
@@ -777,11 +784,9 @@ func (s *JobStore) ClaimNext(ctx context.Context) (*Job, error) {
 		return nil, err
 	}
 	retryItemIDs := make([]string, 0)
-	for index := range items {
-		if items[index].Status == JobItemStatusQueued {
-			retryItemIDs = append(retryItemIDs, items[index].ID)
-			items[index].Status = JobItemStatusRunning
-			items[index].UpdatedAt = now
+	for _, item := range items {
+		if item.Status == JobItemStatusQueued {
+			retryItemIDs = append(retryItemIDs, item.ID)
 		}
 	}
 	if len(retryItemIDs) > 0 {
@@ -792,14 +797,14 @@ func (s *JobStore) ClaimNext(ctx context.Context) (*Job, error) {
 	if err := appendEventTx(ctx, tx, job.ID, EventTypeState, map[string]any{"status": JobStatusRunning}); err != nil {
 		return nil, err
 	}
-	for _, itemID := range retryItemIDs {
-		for _, item := range items {
-			if item.ID == itemID {
-				if err := appendEventTx(ctx, tx, job.ID, EventTypeItem, item); err != nil {
-					return nil, err
-				}
-				break
-			}
+	for index := range items {
+		item := &items[index]
+		if item.Status != JobItemStatusQueued {
+			continue
+		}
+		item.Status, item.UpdatedAt = JobItemStatusRunning, now
+		if err := appendEventTx(ctx, tx, job.ID, EventTypeItem, *item); err != nil {
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -831,7 +836,7 @@ func (s *JobStore) AppendEvent(ctx context.Context, jobID string, input JobEvent
 }
 
 func (s *JobStore) EventsAfter(ctx context.Context, jobID string, afterID int64) ([]JobEvent, error) {
-	if _, err := s.Get(ctx, jobID); err != nil {
+	if _, err := s.getJobHeader(ctx, jobID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, job_id, type, data, created_at FROM job_events WHERE job_id = ? AND id > ? ORDER BY id LIMIT ?`, jobID, afterID, maxEventsPerJob)
@@ -1252,7 +1257,7 @@ func registerJobOutputTx(ctx context.Context, tx *sql.Tx, jobID string, input Jo
 // stable. The synchronous transaction makes a completed artifact recoverable
 // even if the parent download process exits before JobStore.Complete.
 func (s *JobStore) RegisterOutput(ctx context.Context, jobID string, input JobFileInput) (JobFile, error) {
-	job, err := s.Get(ctx, jobID)
+	job, err := s.getJobHeader(ctx, jobID)
 	if err != nil {
 		return JobFile{}, err
 	}
@@ -1445,7 +1450,7 @@ func mayRecoverSucceededItemOutputTx(ctx context.Context, tx *sql.Tx, jobID, rel
 }
 
 func (s *JobStore) ListFiles(ctx context.Context, jobID string) ([]JobFile, error) {
-	if _, err := s.Get(ctx, jobID); err != nil {
+	if _, err := s.getJobHeader(ctx, jobID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT current.id, current.job_id, current.name, current.size, current.content_type, current.created_at
@@ -1473,7 +1478,7 @@ func (s *JobStore) ListFiles(ctx context.Context, jobID string) ([]JobFile, erro
 // more than one registration for an overwritten path; only the most recently
 // inserted registration owns the current on-disk file.
 func (s *JobStore) ListStoredFiles(ctx context.Context, jobID string) ([]storedJobFile, error) {
-	if _, err := s.Get(ctx, jobID); err != nil {
+	if _, err := s.getJobHeader(ctx, jobID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT current.id, current.job_id, current.relative_path, current.name, current.size, current.content_type,
@@ -1737,7 +1742,7 @@ func (s *JobStore) UpsertItem(ctx context.Context, jobID string, input JobItemIn
 	}
 	var output *JobFileInput
 	if normalized.Status == JobItemStatusSucceeded && normalized.RelativePath != "" {
-		job, err := s.Get(ctx, jobID)
+		job, err := s.getJobHeader(ctx, jobID)
 		if err != nil {
 			return JobItem{}, err
 		}
@@ -1771,11 +1776,12 @@ func (s *JobStore) UpsertItem(ctx context.Context, jobID string, input JobItemIn
 			return JobItem{}, err
 		}
 	}
-	items, err := loadJobItems(ctx, tx, jobID)
-	if err != nil {
-		return JobItem{}, err
-	}
-	if err := updateJobItemSummaryTx(ctx, tx, jobID, summarizeJobItems(items), now); err != nil {
+	// The item triggers maintain a per-job count of actual item rows, including
+	// the just-written transition. Do not add to jobs.total: legacy executors
+	// can publish aggregate totals without recording any corresponding items.
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET (total, succeeded, failed, skipped, unavailable) =
+		(SELECT item_count, succeeded, failed, skipped, unavailable FROM job_item_stats WHERE job_id = ?),
+		updated_at = ? WHERE id = ?`, jobID, unixNano(now), jobID); err != nil {
 		return JobItem{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1906,13 +1912,6 @@ func summarizeJobItems(items []JobItem) jobItemSummary {
 	return summary
 }
 
-func updateJobItemSummaryTx(ctx context.Context, tx *sql.Tx, jobID string, summary jobItemSummary, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE jobs SET
-		total = ?, succeeded = ?, failed = ?, skipped = ?, unavailable = ?, updated_at = ? WHERE id = ?`,
-		summary.Total, summary.Succeeded, summary.Failed, summary.Skipped, summary.Unavailable, unixNano(now), jobID)
-	return err
-}
-
 func terminalItemStatus(status JobStatus) (JobItemStatus, bool) {
 	switch status {
 	case JobStatusSucceeded:
@@ -1974,18 +1973,19 @@ func encodeTiming(item JobItem) string {
 
 type rowScanner interface{ Scan(...any) error }
 
-func scanJob(scanner rowScanner) (Job, error) {
+func scanJob(scanner rowScanner, extra ...any) (Job, error) {
 	var job Job
 	var existingPolicy string
 	var status string
 	var createdAt, updatedAt int64
 	var startedAt, finishedAt sql.NullInt64
-	err := scanner.Scan(
+	columns := []any{
 		&job.ID, &job.URL, &job.Quality, &existingPolicy, &status, &job.Attempt,
 		&job.Total, &job.Succeeded, &job.Failed, &job.Skipped, &job.Unavailable,
 		&job.ErrorCode, &job.ErrorMessage, &createdAt, &updatedAt, &startedAt, &finishedAt,
 		&job.Title, &job.OutputDirectory,
-	)
+	}
+	err := scanner.Scan(append(columns, extra...)...)
 	if err != nil {
 		return Job{}, err
 	}

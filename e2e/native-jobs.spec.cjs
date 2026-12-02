@@ -14,21 +14,40 @@ async function install(page) {
         items:[{sourceId:id, name:'Fixture ' + id, status:'succeeded'}]})),
       calls:[], details:{}, holdDelete:false, holdList:false, pendingDeletes:[], pendingLists:[], pendingRechecks:[],
       holdRecheck:false, recheckState:'authenticated', deleteError:'', failList:false,
+      pendingPages:[],holdPage:false,failPage:false,
       releaseDeletes(){this.pendingDeletes.splice(0).forEach(resolve=>resolve());},
       releaseLists(){this.pendingLists.splice(0).forEach(resolve=>resolve());},
       releaseRechecks(){this.pendingRechecks.splice(0).forEach(resolve=>resolve());}
     };
+    const lastRows=new Map();
+    function summary(job){
+      const {items,...row}=job, signature=JSON.stringify(items),old=lastRows.get(job.id);
+      const revision=(old?.revision||0)+(old?.signature===signature?0:1);
+      lastRows.set(job.id,{signature,revision});
+      const failure=items.find(item=>['failed','unavailable'].includes(item.status));
+      return {...row,itemCount:items.length,itemsRevision:String(revision),waitingForSession:job.status==='running'&&items.some(item=>item.status==='interrupted'&&item.errorCode==='session_verification_pending'),firstFailedItem:failure&&{errorCode:failure.errorCode,errorMessage:failure.errorMessage}};
+    }
     window.nativeDesktop = {
       getState:async()=>({state:'needs_login',runtimeReady:true}), onSession(){}, openLogin:async()=>{},
       api:async(target, options={})=>{
         const f=window.jobFixture; f.calls.push({target,method:options.method||'GET'});
         if(target.startsWith('/api/v1/catalog/detail'))return f.details[new URL(target,'http://fixture').searchParams.get('id')]||{groups:[]};
         if(target.startsWith('/api/v1/catalog/'))return{groups:[]};
-        if(target==='/api/v1/jobs?limit=30'){
-          const snapshot=structuredClone(f.jobs);
+        if(target==='/api/v1/jobs?active=true&limit=100&summary=true')return {jobs:f.jobs.filter(job=>['running','cancelling','queued'].includes(job.status)).map(summary)};
+        if(target==='/api/v1/jobs?limit=30&summary=true'){
+          const snapshot=structuredClone(f.jobs.map(summary));
           if(f.holdList)await new Promise(resolve=>f.pendingLists.push(resolve));
           if(f.failList)throw new Error('native_api_failed');
           return{jobs:snapshot};
+        }
+        const url=new URL(target,'http://fixture');
+        if(url.pathname.endsWith('/items')){
+          const job=f.jobs.find(j=>j.id===url.pathname.split('/')[4]);
+          const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
+          const result=structuredClone({items:job.items.slice(offset,offset+limit),total:job.items.length,revision:summary(job).itemsRevision});
+          if(f.holdPage)await new Promise(resolve=>f.pendingPages.push(resolve));
+          if(f.failPage)throw Error('fixture_page_failure');
+          return result;
         }
         if(target==='/api/native/recheck' && options.method==='POST'){
           if(f.holdRecheck)await new Promise(resolve=>f.pendingRechecks.push(resolve));
@@ -57,8 +76,83 @@ async function install(page) {
   await expect(page.locator('.job')).toHaveCount(2);
 }
 const card = page => page.locator('[data-job-id="one"]');
+const expand = page => card(page).locator('.job-details summary').click();
 const record = page => card(page).getByRole('button',{name:'仅删除任务',exact:true});
 const mutations = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.method==='DELETE'));
+const pageCalls = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.target.includes('/items?')).map(call=>call.target));
+
+test('a 5000-track job polls summaries and only reads a bounded visible page on demand',async({page})=>{
+  await install(page);
+  await page.evaluate(()=>{
+    const job=window.jobFixture.jobs[0];job.items=Array.from({length:5000},(_,i)=>({sourceId:String(i),name:'Track '+i,status:'succeeded'}));
+    job.total=job.succeeded=job.items.length;
+  });
+  await page.clock.fastForward(1000);
+  await expect(card(page).locator('summary')).toContainText('5000 首');
+  expect(await pageCalls(page)).toEqual([]);
+  await expect(card(page).locator('li')).toHaveCount(0);
+  await expand(page);
+  const list=card(page).locator('li');
+  await expect(list).toHaveCount(50);await expect(list.first()).toHaveText('Track 0 · 完成');
+  await list.first().evaluate(row=>window.firstRow=row);
+  await page.clock.fastForward(3000);
+  expect(await pageCalls(page)).toEqual(['/api/v1/jobs/one/items?offset=0&limit=50']);
+  expect(await list.first().evaluate(row=>row===window.firstRow)).toBe(true);
+  // Changes on a different page should not replace identical visible rows.
+  await page.evaluate(()=>window.jobFixture.jobs[0].items[4999].name='Changed title');
+  await page.clock.fastForward(1000);
+  await expect.poll(()=>pageCalls(page).then(calls=>calls.length)).toBe(2);
+  await expect(card(page).locator('ul')).not.toHaveAttribute('aria-busy','true');
+  expect(await list.first().evaluate(row=>row===window.firstRow)).toBe(true);
+  await card(page).getByRole('button',{name:'下一页'}).click();
+  await expect(list.first()).toHaveText('Track 50 · 完成');await expect(list).toHaveCount(50);
+  await expect(card(page).locator('.job-page-controls')).toContainText('51–100 / 5000 首');
+  await expand(page);
+  await page.evaluate(()=>window.jobFixture.jobs[0].items[50].name='Changed while closed');
+  await page.clock.fastForward(3000);
+  expect(await pageCalls(page)).toHaveLength(3);
+  await expand(page);
+  await expect(list.first()).toHaveText('Changed while closed · 完成');
+  expect(await pageCalls(page)).toHaveLength(4);
+});
+
+test('failed detail request leaves summary and actions available, with an explicit retry',async({page})=>{
+  await install(page);await page.evaluate(()=>window.jobFixture.failPage=true);
+  await expand(page);await expect(card(page).getByRole('button',{name:'重试加载'})).toBeVisible();
+  await expect(record(page)).toBeEnabled();
+  await page.clock.fastForward(3000);
+  expect(await pageCalls(page)).toHaveLength(1);
+  await page.evaluate(()=>window.jobFixture.failPage=false);
+  await card(page).getByRole('button',{name:'重试加载'}).click();
+  await expect(card(page).locator('li')).toHaveText('Fixture one · 完成');
+});
+
+test('navigating while a page is in flight does not display the obsolete page',async({page})=>{
+  await install(page);
+  await page.evaluate(()=>{
+    const f=window.jobFixture;f.holdPage=true;
+    f.jobs[0].items=Array.from({length:51},(_,i)=>({sourceId:String(i),name:'Track '+i,status:'succeeded'}));
+  });
+  await page.clock.fastForward(1000);await expand(page);
+  await expect.poll(()=>page.evaluate(()=>window.jobFixture.pendingPages.length)).toBe(1);
+  await card(page).getByRole('button',{name:'下一页'}).click();
+  await page.evaluate(()=>{const f=window.jobFixture;f.holdPage=false;f.pendingPages.splice(0).forEach(resolve=>resolve());});
+  await expect(card(page).locator('li')).toHaveCount(1);await expect(card(page).locator('li')).toHaveText('Track 50 · 完成');
+  expect(await pageCalls(page)).toEqual(['/api/v1/jobs/one/items?offset=0&limit=50','/api/v1/jobs/one/items?offset=50&limit=50']);
+});
+
+test('late item page cannot overwrite a newer revision reported by polling',async({page})=>{
+  await install(page);await page.evaluate(()=>window.jobFixture.holdPage=true);
+  await expand(page);
+  await expect.poll(()=>page.evaluate(()=>window.jobFixture.pendingPages.length)).toBe(1);
+  await page.evaluate(()=>{const job=window.jobFixture.jobs[0];job.items[0].name='Updated track';job.failed=1;});
+  await page.clock.fastForward(1000);await expect(card(page).locator('.job-summary')).toContainText('失败 1');
+  await page.evaluate(()=>window.jobFixture.pendingPages.splice(0).forEach(resolve=>resolve()));
+  await expect.poll(()=>pageCalls(page).then(calls=>calls.length)).toBe(2);
+  await expect(card(page).locator('li')).toHaveCount(0);
+  await page.evaluate(()=>{const f=window.jobFixture;f.holdPage=false;f.pendingPages.splice(0).forEach(resolve=>resolve());});
+  await expect(card(page).locator('li')).toHaveText('Updated track · 完成');
+});
 
 test('paused session leaves successful tracks visible and resumes without a manual retry',async({page})=>{
   await install(page);
@@ -69,6 +163,7 @@ test('paused session leaves successful tracks visible and resumes without a manu
   });
   await page.clock.fastForward(3000);
   await expect(card(page).locator('.job-summary')).toHaveText(/等待会话恢复.*成功 1.*失败 0/);
+  await expand(page);
   await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
   await expect(card(page).getByText('恢复后自动续跑未完成的曲目。',{exact:false})).toBeVisible();
   await expect(card(page).getByRole('button',{name:'取消',exact:true})).toBeEnabled();
@@ -112,6 +207,7 @@ test('Continue rechecks a paused session without retrying or duplicating the job
   await page.evaluate(()=>{const f=window.jobFixture;f.holdRecheck=false;f.releaseRechecks();});
   await expect(card(page).locator('.job-feedback')).toHaveText('会话尚未恢复，恢复后任务会自动继续。');
   await expect(resume).toBeEnabled();
+  await expand(page);
   await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
 });
 
@@ -125,6 +221,7 @@ test('Continue requeues an interrupted job and leaves completed tracks visible',
   await page.clock.fastForward(3000);
   await card(page).getByRole('button',{name:'继续',exact:true}).click();
   await expect(card(page).locator('.job-summary')).toHaveText(/排队中.*成功 1/);
+  await expand(page);
   await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
   await expect(card(page).getByText('Remaining track · 排队中')).toBeVisible();
   await expect(card(page).getByRole('button',{name:'继续',exact:true})).toHaveCount(0);
@@ -251,12 +348,13 @@ test('failed items and their task show an actionable specific cause',async({page
   });
   await page.clock.fastForward(1000);
   await expect(card(page).locator('.job-failure')).toContainText('解密许可获取失败');
+  await expand(page);
   await expect(card(page).locator('.job-item-failure')).toContainText('地区与订阅权限');
 });
 
 for(const [code,message] of [['manifest_queue_timeout_transient','请求排队超时'],['manifest_empty_transient','暂未返回播放地址'],['manifest_response_invalid','响应异常'],['quality_unavailable','所选音质']])test(`media failure ${code} is distinct from generic resource/network failure`,async({page})=>{
  await install(page);await page.evaluate(code=>{const job=window.jobFixture.jobs[0];Object.assign(job,{status:'failed',failed:1,succeeded:0,errorCode:code});Object.assign(job.items[0],{status:'failed',errorCode:code});},code);await page.clock.fastForward(1000);
- await expect(card(page).locator('.job-failure')).toContainText(message);await expect(card(page).locator('.job-item-failure')).toContainText(message);
+ await expect(card(page).locator('.job-failure')).toContainText(message);await expand(page);await expect(card(page).locator('.job-item-failure')).toContainText(message);
 });
 test('live download speed stops during decryption and disappears on completion',async({page})=>{
   await install(page);await page.evaluate(()=>{

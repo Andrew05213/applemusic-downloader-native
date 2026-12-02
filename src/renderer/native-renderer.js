@@ -617,7 +617,7 @@
     detail.textContent=phase+(p.weighted&&p.known?' · 预估 '+p.percent+'%':'')+(amount?' · '+amount:total?' · 已处理 '+done+' / '+total+' 首':' · 正在解析曲目')+(monitorJobs.length>1?' · '+monitorJobs.length+(monitorJobs.length===100?'+':'')+' 项活动任务':'');
     applyJobProgress(progress,p);
   }
-  function refreshMonitor(){if(monitorRequest)return monitorRequest;monitorRequest=(async()=>{try{const result=await api('/api/v1/jobs?active=true&limit=100');if(!Array.isArray(result.jobs))throw new Error('invalid_jobs');monitorJobs=result.jobs.filter(job=>['queued','running','cancelling'].includes(job.status)&&!removedJobs.has(job.id));monitorAt=Date.now();monitorFailed=false;}catch{monitorFailed=true;}drawMonitor();})().finally(()=>monitorRequest=null);return monitorRequest;}
+  function refreshMonitor(){if(monitorRequest)return monitorRequest;monitorRequest=(async()=>{try{const result=await api('/api/v1/jobs?active=true&limit=100&summary=true');if(!Array.isArray(result.jobs))throw new Error('invalid_jobs');monitorJobs=result.jobs.filter(job=>['queued','running','cancelling'].includes(job.status)&&!removedJobs.has(job.id));monitorAt=Date.now();monitorFailed=false;}catch{monitorFailed=true;}drawMonitor();})().finally(()=>monitorRequest=null);return monitorRequest;}
   function drawJobTransfer(card) {
     const job=card.job,field=card.querySelector('.job-transfer'),value=job.transfer;
     const p=jobProgress(job);applyJobProgress(card.querySelector('progress'),p);
@@ -657,8 +657,7 @@
     if (jobRefresh) await jobRefresh;
     if (state.view === 'tasks') await jobs();
   }
-  const jobWaitingForSession = job => job.status === 'running' &&
-    (job.items || []).some(item => item.status === 'interrupted' && item.errorCode === 'session_verification_pending');
+  const jobWaitingForSession = job => job.status === 'running' && job.waitingForSession === true;
 
   async function jobAction(id, action) {
     if (jobOperations.has(id) || removedJobs.has(id)) return;
@@ -695,6 +694,72 @@
       void refreshJobsAfterMutation();
     }
   }
+  // The poll only receives counts and a revision. Keep at most one page of
+  // track rows per expanded job; a closed card never requests its items.
+  function jobDetails(card) {
+    const limit=50, panel=node('details',undefined,'job-details'), caption=node('summary');
+    const rows=node('ul'), controls=node('div',undefined,'job-page-controls'), status=node('span');
+    status.setAttribute('role','status');
+    const previous=button('上一页',()=>changePage(-limit)), next=button('下一页',()=>changePage(limit));
+    const retry=button('重试加载',()=>{seenRevision=null;void refresh();});
+    retry.hidden=true;
+    controls.append(previous,status,next,retry);panel.append(caption,controls,rows);
+    let offset=0, loadedOffset=-1, seenRevision=null, responseRevision=null, seenWaiting=false, signature='', pending=false;
+    const visible=()=>panel.open&&state.view==='tasks'&&jobCards.get(card.job.id)===card;
+    function changePage(delta) {
+      offset+=delta;loadedOffset=-1;
+      rows.replaceChildren();signature='';rows.scrollTop=0;
+      sync();
+    }
+    function sync() {
+      const count=card.job.itemCount||0;
+      const label='曲目明细（'+count+' 首）';
+      if(caption.textContent!==label)caption.textContent=label;
+      panel.hidden=!count;
+      const lastOffset=Math.floor(Math.max(0,count-1)/limit)*limit;
+      if(offset>lastOffset){offset=lastOffset;loadedOffset=-1;signature='';rows.replaceChildren();}
+      previous.disabled=offset===0;next.disabled=offset+limit>=count;
+      if(count&&visible())void refresh();
+    }
+    async function refresh() {
+      const job=card.job, revision=job.itemsRevision, start=offset;
+      if(!visible()||pending||!job.itemCount||loadedOffset===start&&seenWaiting===jobWaitingForSession(job)&&(revision===seenRevision||revision===responseRevision))return;
+      pending=true;rows.setAttribute('aria-busy','true');retry.hidden=true;
+      if(loadedOffset!==start)status.textContent='正在加载曲目…';
+      try {
+        const page=await api('/api/v1/jobs/'+encodeURIComponent(job.id)+'/items?offset='+start+'&limit='+limit);
+        if(!visible()||offset!==start)return;
+        if(!Array.isArray(page.items)||page.items.length>limit||!Number.isSafeInteger(page.total)||page.total<0||typeof page.revision!=='string')throw Error('invalid_item_page');
+        // A poll may already have observed newer durable item state in flight.
+        if(card.job.itemsRevision!==revision&&page.revision!==card.job.itemsRevision)return;
+        loadedOffset=start;seenRevision=revision;responseRevision=page.revision;
+        const waiting=jobWaitingForSession(card.job);seenWaiting=waiting;
+        // A change on another page need not disturb selection or scroll here.
+        const newSignature=JSON.stringify([start,waiting,page.items]);
+        if(signature!==newSignature) {
+          const scroll=rows.scrollTop, fragment=document.createDocumentFragment();
+          for(const item of page.items){
+            const paused=waiting&&item.status==='interrupted'&&item.errorCode==='session_verification_pending';
+            const row=node('li',(item.name||item.sourceId)+' · '+(paused?'等待会话恢复':statusNames[item.status]||item.status));
+            if(['failed','unavailable','interrupted'].includes(item.status)||(item.status==='skipped'&&item.errorCode==='duplicate_track'))
+              row.append(node('p',paused?'恢复后自动续跑未完成的曲目。':downloadFailure(item),'job-item-failure'));
+            fragment.append(row);
+          }
+          rows.replaceChildren(fragment);rows.scrollTop=scroll;signature=newSignature;
+        }
+        status.textContent=page.items.length?(start+1)+'–'+(start+page.items.length)+' / '+page.total+' 首':'暂无曲目';
+      } catch {
+        if(!visible()||offset!==start||card.job.itemsRevision!==revision)return;
+        loadedOffset=start;seenRevision=revision;responseRevision=null;seenWaiting=jobWaitingForSession(card.job);
+        status.textContent='曲目明细加载失败';retry.hidden=false;
+      } finally {
+        pending=false;rows.removeAttribute('aria-busy');
+        if(visible()&&(offset!==start||card.job.itemsRevision!==revision))void refresh();
+      }
+    }
+    panel.ontoggle=sync;
+    return {element:panel,update:sync};
+  }
   function drawJob(job) {
     let card = jobCards.get(job.id);
     if (!card) {
@@ -703,21 +768,16 @@
       const heading=node('div',undefined,'job-heading');const folderStatus=node('p','','job-folder-feedback');folderStatus.setAttribute('role','status');let folder;
       folder=button('',async()=>{if(folder.disabled)return;folder.disabled=true;folder.setAttribute('aria-busy','true');try{const result=await desktop.revealJobFolder(job.id);folderStatus.textContent=result?.revealed===false?'已打开下载目录，任务尚无可定位文件。':'';}catch(error){folderStatus.textContent=/native_directory_missing/.test(error?.message||'')?'保存目录不存在，请检查磁盘或目录。':'无法打开所在文件夹，请稍后重试。';}finally{folder.disabled=!desktop.revealJobFolder;folder.removeAttribute('aria-busy');}},'打开所在文件夹');folder.className='job-folder-button';folder.title='打开所在文件夹';folder.disabled=!desktop.revealJobFolder;
       const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('class','ui-icon');icon.setAttribute('aria-hidden','true');const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d','M3 7V4h7l2 3h9v13H3Z');icon.append(shape);folder.append(icon);heading.append(node('h3'),folder);
-      card.append(heading,folderStatus,node('p', '', 'job-summary'), node('p','','job-transfer'),node('p','','job-failure'), node('progress'), node('ul'), node('div', undefined, 'job-actions'), feedback);
+      card.detailsView=jobDetails(card);
+      card.append(heading,folderStatus,node('p', '', 'job-summary'), node('p','','job-transfer'),node('p','','job-failure'), node('progress'), card.detailsView.element, node('div', undefined, 'job-actions'), feedback);
       jobCards.set(job.id, card);
     }
     card.job=job;card.querySelector('h3').textContent = jobHeading(job);card.querySelector('h3').title=job.url;drawJobTransfer(card);
     if(card.jobStatus!==undefined&&card.jobStatus!==job.status)motion?.enter(card.querySelector('.job-summary'),'feedback');card.jobStatus=job.status;
     const waitingForSession=jobWaitingForSession(job);
     card.querySelector('.job-summary').textContent = (waitingForSession?'等待会话恢复':statusNames[job.status] || job.status) + ' · 成功 ' + job.succeeded + ' · 失败 ' + job.failed + ' · 跳过 ' + job.skipped + ' · 不可用 ' + job.unavailable;
-    const items = card.querySelector('ul'), signature = JSON.stringify([waitingForSession,job.items || []]);
-    const failedItems=(job.items||[]).filter(item=>item.status==='failed'||item.status==='unavailable');
-    card.querySelector('.job-failure').textContent=['failed','partial','interrupted'].includes(job.status)?(job.errorCode&&job.errorCode!=='execution_failed'?downloadFailure(job):failedItems.length?downloadFailure(failedItems[0]):downloadFailure(job)):'';
-    if (card.itemsSignature !== signature) {
-      const scroll = items.scrollTop; items.replaceChildren();
-      for (const item of job.items || []) {const paused=waitingForSession&&item.status==='interrupted'&&item.errorCode==='session_verification_pending';const row=node('li',(item.name||item.sourceId)+' · '+(paused?'等待会话恢复':statusNames[item.status]||item.status));if(['failed','unavailable','interrupted'].includes(item.status)||(item.status==='skipped'&&item.errorCode==='duplicate_track'))row.append(node('p',paused?'恢复后自动续跑未完成的曲目。':downloadFailure(item),'job-item-failure'));items.append(row);}
-      items.hidden = !job.items?.length; items.scrollTop = scroll; card.itemsSignature = signature;
-    }
+    card.querySelector('.job-failure').textContent=['failed','partial','interrupted'].includes(job.status)?downloadFailure(job.errorCode&&job.errorCode!=='execution_failed'?job:(job.firstFailedItem||job)):'';
+    card.detailsView.update();
     // Preserve the actual button nodes across polling, including pointer-down
     // to pointer-up. Do not rebuild a pending action even if its status changes.
     const actionStatus = waitingForSession ? 'waiting-for-session' : job.status;
@@ -743,7 +803,7 @@
     const version = jobListVersion;
     jobRefresh = (async () => {
       try {
-        const result = await api('/api/v1/jobs?limit=30');
+        const result = await api('/api/v1/jobs?limit=30&summary=true');
         if (state.view !== 'tasks' || version !== jobListVersion) return;
         const list = $('jobs'), visible = new Set();
         list.querySelector('.jobs-empty')?.remove();

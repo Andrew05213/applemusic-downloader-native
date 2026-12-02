@@ -15,8 +15,8 @@ async function install(page){
    cacheInfo:async()=>({available:true,usedBytes:1048576,entries:5,limitMB:500}),
    api:async(target,options={})=>{f.calls.push({target,method:options.method||'GET'});const u=new URL(target,'http://fixture');
     if(u.pathname==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true}}};
-    if(target==='/api/v1/jobs?active=true&limit=100')return {jobs:[]};
-    if(target==='/api/v1/jobs?limit=30')return {jobs:structuredClone(f.jobs)};
+    if(target==='/api/v1/jobs?active=true&limit=100&summary=true')return {jobs:[]};
+    if(target==='/api/v1/jobs?limit=30&summary=true')return {jobs:f.jobs.map(({items,...job})=>({...job,itemCount:items.length,itemsRevision:'1'}))};
     if(options.method==='DELETE'){if(f.holdDelete)await new Promise(resolve=>f.pending.push(resolve));f.jobs=[];return {ok:true};}
     if(u.pathname==='/api/v1/catalog/detail')return {resource:albums.find(a=>a.id===u.searchParams.get('id'))||albums[0],tracks:[{id:'701',type:'songs',title:'Afterglow',artist:'Studio Collective',duration:180000,downloadable:true,url:'https://music.apple.com/us/song/701'}]};
     if(u.pathname==='/api/v1/catalog/library'||u.pathname==='/api/v1/catalog/artist-albums')return {groups:[]};
