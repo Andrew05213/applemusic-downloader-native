@@ -123,9 +123,11 @@ npm run dist:native
 
 `npm run audit:native` 检查包括开发依赖在内的完整依赖树，CI 在出现 moderate、high 或 critical 时失败。不要通过省略开发依赖、重命名易受影响的实现或关闭审计掩盖告警。结果会随公告更新，以当天输出为准。
 
-依赖覆盖锁定真实上游 `minimatch 11.0.5`、现代异步扫描链的 `glob 14.0.6` 和 Windows 构建链的 `cross-spawn 7.1.0`。保留 [globparts 放大修复](https://github.com/isaacs/minimatch/commit/77a0f5c)与[取消后停止扫描修复](https://github.com/isaacs/node-glob/commit/4682e8c)，并纳入 [glob 公告修复](https://github.com/advisories/GHSA-qxr8-q827-836c)与 [cross-spawn 公告修复](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)。包名、版本和注册表完整性保持原样，不使用审计排除表。
+依赖覆盖锁定真实上游 `minimatch 11.0.10`、现代异步扫描链的 `glob 14.0.6` 和 Windows 构建链的 `cross-spawn 7.1.0`。保留 [globparts 放大修复](https://github.com/isaacs/minimatch/commit/77a0f5c)与[取消后停止扫描修复](https://github.com/isaacs/node-glob/commit/4682e8c)，并纳入 [glob 公告修复](https://github.com/advisories/GHSA-qxr8-q827-836c)与 [cross-spawn 公告修复](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)。包名、版本和注册表完整性保持原样，不使用审计排除表。
 
-少数旧构建工具尚未适配这些接口。`npm ci` 的 `postinstall` 会运行 `scripts/npm-build-compat.js`，仅适配两类旧调用：ASAR/dir-compare 的默认函数导入，以及 glob 7 对模式对象的读取与测试。旧 glob 7 的同步/回调接口保留，匹配仍交给安全版 minimatch 的非递归实现，不转回旧正则算法。适配清单及前后 SHA-256 在 `scripts/npm-build-compat.lock.json`；未知版本、改动文件或共享 node_modules 链接均拒绝修改。重复执行会核对已适配内容，`verify:native` 和实际打包也会只读复验。
+electron-builder 和 node-gyp 仍声明使用 tar 7；该版本线受[解包公告](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6)影响，所以把它们的 tar 7 依赖覆盖到 `tar 8.0.5`（Node.js 22 或更高）。回归测试使用本地压缩包，验证构建工具解包以及 node-gyp 的文件、流式输入和校验失败处理；不需要下载工具链。
+
+少数旧构建工具尚未适配这些接口。`npm ci` 的 `postinstall` 会运行 `scripts/npm-build-compat.js`，适配 ASAR/dir-compare 的默认函数导入、glob 7 的模式对象和 node-gyp 的 tar 流输入。node-gyp 仍逐块校验压缩包的 SHA-256，解包继续使用原有的文件筛选。旧 glob 7 的同步/回调接口保留，匹配仍交给安全版 minimatch 的非递归实现。适配清单及前后 SHA-256 在 `scripts/npm-build-compat.lock.json`；未知版本、改动文件或共享 node_modules 链接均拒绝修改。重复执行会核对已适配内容，`verify:native` 和实际打包也会只读复验。
 
 更新依赖时应同步检查是否可以移除适配；不可只修改预期哈希凑匹配。回归测试覆盖漏洞输入、扫描取消、旧 glob 同步/回调、ASAR 打包/解包、目录过滤和临时文件清理。发行仍只支持 Windows 原生 NSIS，不据此宣称已验证 macOS 或 Squirrel 安装器。上述依赖用于构建，不进入原生桌面运行时；构建仍应只使用可信源码和模板。
 
