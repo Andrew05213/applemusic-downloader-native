@@ -25,7 +25,7 @@ import (
 
 const WrapperCommit = "a8fb29e78e078b4d73c07995af62410b1802fd31"
 
-// QEMUExecutableName is the host program that boots the fixed x86_64 guest.
+// QEMUExecutableName is the host program for legacy x86_64 guest manifests.
 // Non-Darwin verification hosts continue to validate the Windows bundle.
 func QEMUExecutableName() string {
 	if runtime.GOOS == "darwin" {
@@ -56,10 +56,11 @@ type FileIdentity struct {
 type Bundle struct {
 	SchemaVersion   int                     `json:"schemaVersion"`
 	WrapperCommit   string                  `json:"wrapperCommit"`
+	GuestArch       string                  `json:"guestArch,omitempty"`
 	Isolated        bool                    `json:"isolated,omitempty"`
 	ControlProtocol int                     `json:"controlProtocol,omitempty"`
 	QEMU            string                  `json:"qemu"`
-	Firmware        string                  `json:"firmware"`
+	Firmware        string                  `json:"firmware,omitempty"`
 	Kernel          string                  `json:"kernel"`
 	Initramfs       string                  `json:"initramfs"`
 	DataTemplate    string                  `json:"dataTemplate"`
@@ -163,7 +164,7 @@ func readBundleManifest(ctx context.Context, manifestPath string) (*Bundle, erro
 	if err != nil {
 		return nil, ErrBundleInvalid
 	}
-	if b.SchemaVersion != 1 || b.WrapperCommit != WrapperCommit || len(b.Files) < 5 || len(b.Files) > 4096 || !safeRelative(b.Firmware) || (b.ControlProtocol != 0 && b.ControlProtocol != 1) {
+	if b.SchemaVersion != 1 || b.WrapperCommit != WrapperCommit || len(b.Files) > 4096 || (b.ControlProtocol != 0 && b.ControlProtocol != 1) {
 		return nil, ErrBundleInvalid
 	}
 	roles := map[string]bool{}
@@ -176,10 +177,17 @@ func readBundleManifest(ctx context.Context, manifestPath string) (*Bundle, erro
 			return nil, ErrBundleInvalid
 		}
 	}
-	if path.Base(b.QEMU) != QEMUExecutableName() {
-		return nil, ErrBundleInvalid
-	}
-	if _, ok := b.Files[b.Firmware+"/bios-256k.bin"]; !ok {
+	switch b.GuestArch {
+	case "":
+		if _, ok := b.Files[b.Firmware+"/bios-256k.bin"]; !ok || len(b.Files) < 5 || !safeRelative(b.Firmware) || path.Base(b.QEMU) != QEMUExecutableName() {
+			return nil, ErrBundleInvalid
+		}
+	case "arm64":
+		// Direct kernel boot on virt does not need PC firmware.
+		if b.Firmware != "" || path.Base(b.QEMU) != "qemu-system-aarch64" {
+			return nil, ErrBundleInvalid
+		}
+	default:
 		return nil, ErrBundleInvalid
 	}
 	seen := map[string]bool{}
@@ -287,6 +295,7 @@ type qemuAccelerator string
 const (
 	acceleratorTCG  qemuAccelerator = "tcg"
 	acceleratorWHPX qemuAccelerator = "whpx"
+	acceleratorHVF  qemuAccelerator = "hvf"
 )
 
 func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAccelerator) Command {
@@ -297,24 +306,36 @@ func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAcc
 	// paths. CreateProcessW handles the executable and Unicode CWD; all guest
 	// inputs below use verified, ASCII relative names from the owned state.
 	inputs := b.runtimeInputsDirectory()
-	network := "user,model=e1000,hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
+	network := "hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
 	if b.Isolated {
 		network += ",restrict=on"
 	}
-	accel, cpu := "tcg,tb-size=64", "max"
-	if accelerator == acceleratorWHPX {
+	accel, cpu, console := "tcg,tb-size=64", "max", "ttyS0"
+	machine := []string{"-L", inputs + "/firmware"}
+	devices := []string{"-nic", "user,model=e1000," + network, "-drive", "file=data.img,format=raw,if=virtio"}
+	if b.GuestArch == "arm64" {
+		machine = []string{"-machine", "virt", "-nodefaults"}
+		console, cpu = "ttyAMA0", "cortex-a72"
+		if accelerator == acceleratorHVF {
+			accel, cpu = "hvf", "host"
+		}
+		devices = []string{
+			"-netdev", "user,id=guestnet," + network,
+			"-device", "virtio-net-pci,netdev=guestnet,romfile=",
+			"-drive", "file=data.img,format=raw,if=none,id=statedisk",
+			"-device", "virtio-blk-pci,drive=statedisk",
+		}
+	} else if accelerator == acceleratorWHPX {
 		// Use the configuration verified with this bundle's legacy PC devices.
 		// The Hyper-V in-kernel interrupt controller can stall their boot.
 		accel, cpu = "whpx,kernel-irqchip=off", "host"
 	}
-	command := Command{Path: asset(b.QEMU), Cwd: stateDir, captureBoot: true, Args: []string{
-		"-L", inputs + "/firmware", "-accel", accel, "-cpu", cpu, "-m", "512", "-smp", "2",
-		"-kernel", inputs + "/kernel", "-initrd", inputs + "/initrd",
-		"-append", "console=ttyS0 quiet net.ifnames=0 biosdevname=0 lite_args_b64=" + base64.StdEncoding.EncodeToString([]byte(guestArgs)),
+	args := append(machine, "-accel", accel, "-cpu", cpu, "-m", "512", "-smp", "2",
+		"-kernel", inputs+"/kernel", "-initrd", inputs+"/initrd",
+		"-append", "console="+console+" quiet net.ifnames=0 biosdevname=0 lite_args_b64="+base64.StdEncoding.EncodeToString([]byte(guestArgs)),
 		"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
-		"-nic", network,
-		"-drive", "file=data.img,format=raw,if=virtio",
-	}}
+	)
+	command := Command{Path: asset(b.QEMU), Cwd: stateDir, captureBoot: true, Args: append(args, devices...)}
 	if b.ControlProtocol == 1 {
 		command.Args = append(command.Args, "-fw_cfg", "name=opt/amdl/control,file=control.secret")
 		if !b.Isolated && dnsPort > 0 && dnsPort <= 65535 {

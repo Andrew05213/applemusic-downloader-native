@@ -21,6 +21,8 @@ test('diagnostic wire schema rejects unknown stages, codes and identity fields',
 test('runtime diagnostics retain only fixed accelerator and fallback values',()=>{
  const {safeRuntime}=require('../../electron/native-diagnostics');
  assert.deepEqual(safeRuntime({phase:'ready',accelerator:'whpx'}),{phase:'ready',accelerator:'whpx'});
+ assert.deepEqual(safeRuntime({phase:'ready',accelerator:'hvf',guestMachine:'aarch64'}),{phase:'ready',accelerator:'hvf',guestMachine:'aarch64'});
+ assert.deepEqual(safeRuntime({phase:'ready',guestMachine:'PRIVATE'}),{phase:'ready'});
  for(const acceleratorFallback of ['native_process_start_failed','native_guest_exited','native_guest_not_ready']){
   assert.deepEqual(safeRuntime({phase:'ready',accelerator:'tcg',acceleratorFallback,serial:'PRIVATE'}),{phase:'ready',accelerator:'tcg',acceleratorFallback});
  }

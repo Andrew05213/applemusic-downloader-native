@@ -26,6 +26,7 @@ type bootLog struct {
 	oversize bool
 	event    string
 	terminal bool
+	machine  string
 }
 
 func (b *bootLog) Write(data []byte) (int, error) {
@@ -58,6 +59,13 @@ func (b *bootLog) consume(line []byte) {
 	if !ok {
 		return
 	}
+	switch string(value) {
+	case "machine=aarch64", "machine=x86_64":
+		if b.machine == "" {
+			b.machine = string(value[len("machine="):])
+		}
+		return
+	}
 	if code, legacy := bytes.CutPrefix(value, []byte("service_exit=")); legacy {
 		// Older guests report the shell's numeric exit status. It is not
 		// the QEMU process status; record only a fixed event for either form.
@@ -78,4 +86,13 @@ func (b *bootLog) result() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.event
+}
+
+func (b *bootLog) guestMachine() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.machine
 }

@@ -1,12 +1,94 @@
-name: macOS ARM64 experimental DMG
+name: macOS ARM64 Linux guest and audio export trial
 on:
   push:
-    branches: [codex/mac-arm64-trial-20261202]
+    branches: [codex/mac-arm64-guest-20261203]
 permissions:
   contents: read
   actions: read
 jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    env:
+      BASE_COMMIT: 62b53de797fed594f23a47695f9db5eba5be6941
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASE_COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - name: Verify the pristine compatibility input or rebuild its pinned source
+        id: seal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE_COMMIT"
+          input_zip="$RUNNER_TEMP/reference.zip"
+          if gh api repos/Andrew05213/applemusic-downloader-native/actions/artifacts/15468883494/zip > "$input_zip"; then
+            echo "fcfba5d12adfc7866771b9f14f0e4523dcb82ef95f0c8906984957277a32ad17  $input_zip" | sha256sum -c -
+            mkdir -p .artifacts/cloud-guest
+            unzip -q "$input_zip" -d .artifacts/cloud-guest
+          else
+            node -e "const input=require('./electron/build-native-runtime').buildGuest({output:'.artifacts/cloud-guest'});require('./electron/native-cloud-guest').sealGuestExport(input,process.env.BASE_COMMIT)"
+          fi
+          node -e "const input='.artifacts/cloud-guest';const h=require('./electron/native-package').hash;require('./electron/native-cloud-guest').verifyGuestExport(input,process.env.BASE_COMMIT,h(input+'/guest-export.json'))"
+          tar -C .artifacts/cloud-guest -czf "$RUNNER_TEMP/reference.tgz" .
+          echo "digest=$(sha256sum "$RUNNER_TEMP/reference.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pristine-companion-input
+          path: ${{ runner.temp }}/reference.tgz
+          retention-days: 2
+          compression-level: 0
+  guest:
+    needs: source
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pristine-companion-input
+          path: ${{ runner.temp }}
+      - name: Assemble and verify native ARM64 guest components
+        id: seal
+        env:
+          INPUT_DIGEST: ${{ needs.source.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          echo "$INPUT_DIGEST  $RUNNER_TEMP/reference.tgz" | sha256sum -c -
+          base=.artifacts/mac-trial
+          mkdir -p "$base/guest-export"
+          tar -C "$base/guest-export" -xzf "$RUNNER_TEMP/reference.tgz"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cpio kmod zstd qemu-system-arm jq binutils binutils-x86-64-linux-gnu xz-utils
+          bash scripts/mac-trial/arm-guest/build.sh "$base/guest-export" "$base/arm-guest"
+          python3 scripts/mac-trial/arm-guest/smoke.py "$base/arm-guest" --evidence "$base/arm-guest/evidence/linux-smoke.json"
+          tar -C "$base/arm-guest" -czf "$RUNNER_TEMP/linux-arm64.tgz" .
+          echo "digest=$(sha256sum "$RUNNER_TEMP/linux-arm64.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-linux-arm64-guest
+          path: ${{ runner.temp }}/linux-arm64.tgz
+          retention-days: 2
+          compression-level: 0
   dmg:
+    needs: guest
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -28,13 +110,22 @@ jobs:
           test "$(uname -m)" = arm64
           npm ci --no-audit
           brew install --force-bottle qemu ffmpeg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified-linux-arm64-guest
+          path: ${{ runner.temp }}
       - name: Build, sign, mount and launch the experimental DMG
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/mac-trial/build.sh
+          GUEST_DIGEST: ${{ needs.guest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "$GUEST_DIGEST  $RUNNER_TEMP/linux-arm64.tgz" | shasum -a 256 -c -
+          mkdir -p .artifacts/mac-trial/arm-guest
+          tar -C .artifacts/mac-trial/arm-guest -xzf "$RUNNER_TEMP/linux-arm64.tgz"
+          bash scripts/mac-trial/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: AppleMusicDownloader-macOS-arm64-trial
+          name: AppleMusicDownloader-macOS-arm64-guest
           path: .artifacts/mac-trial/delivery/
           if-no-files-found: error
           compression-level: 0

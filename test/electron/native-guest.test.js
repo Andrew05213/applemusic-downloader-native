@@ -61,6 +61,23 @@ test('native guest manifest is deterministic, isolated and contains only immutab
   assert.throws(() => makeManifest(directory), /^Error: native_bundle_incomplete$/);
 });
 
+test('Apple Silicon guest manifest pins the ARM emulator and all three guest files without a PC BIOS', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-arm-guest-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const file of ['qemu/qemu-system-aarch64','guest/vmlinuz','guest/initramfs.cpio.gz','guest/data.img','notices/LICENSE']) {
+    fs.mkdirSync(path.join(root, path.dirname(file)), {recursive:true});
+    fs.writeFileSync(path.join(root, file), file);
+  }
+  const options = {hostPlatform:'darwin',guestArch:'arm64'};
+  const manifest = makeManifest(root, options);
+  assert.equal(manifest.guestArch, 'arm64');
+  assert.equal(manifest.qemu, 'qemu/qemu-system-aarch64');
+  assert.equal(manifest.firmware, undefined);
+  assert.throws(() => makeManifest(root, {hostPlatform:'win32',guestArch:'arm64'}), /native_guest_arch_invalid/);
+  fs.unlinkSync(path.join(root, 'guest/data.img'));
+  assert.throws(() => makeManifest(root, options), /native_bundle_incomplete/);
+});
+
 test('native guest recipe preserves strict TLS, source pins and a fail-closed data mount', () => {
   const patch = fs.readFileSync(path.join(root, 'native-runtime/lite-native.patch'), 'utf8');
   const dockerfile = fs.readFileSync(path.join(root, 'native-runtime/Dockerfile'), 'utf8');

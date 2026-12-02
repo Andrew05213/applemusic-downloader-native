@@ -60,7 +60,7 @@ func TestControllerAcceleratorSelection(t *testing.T) {
 			c.port = freePort(t)
 			c.supportsWHPX = func() bool { return tc.support }
 			if tc.failure == ErrGuestNotReady {
-				c.whpxReadyTimeout = 8 * time.Millisecond
+				c.hardwareReadyTimeout = 8 * time.Millisecond
 			}
 			var launched []qemuAccelerator
 			var first *fakeProcess
@@ -178,7 +178,7 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 			c := NewDesktopController(manifest, stateDir, freePort(t))
 			t.Cleanup(func() { _ = c.Stop() })
 			if forceTimeout {
-				c.whpxReadyTimeout = time.Second
+				c.hardwareReadyTimeout = time.Second
 			}
 			var firstCapability string
 			c.start = func(command Command) (Process, error) {

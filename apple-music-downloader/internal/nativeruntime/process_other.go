@@ -21,6 +21,7 @@ type ownedProcess struct {
 func (p *ownedProcess) Done() <-chan struct{} { return p.done }
 func (p *ownedProcess) Err() error            { p.mu.Lock(); defer p.mu.Unlock(); return p.err }
 func (p *ownedProcess) BootEvent() string     { return p.boot.result() }
+func (p *ownedProcess) GuestMachine() string  { return p.boot.guestMachine() }
 func (p *ownedProcess) Stop() error {
 	p.once.Do(func() { _ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL) })
 	<-p.done

@@ -1,9 +1,10 @@
-Apple Music Downloader Native · Mac 群测版
+Apple Music Downloader Native · Mac ARM64 虚拟机群测版
 
 适用机型：Apple M 系列芯片，macOS 15 或更新版本。请在“ → 关于本机”确认芯片和系统版本。
 
-1. 打开 DMG，将 Apple Music Downloader Native 拖到 Applications，再从“应用程序”打开。应用自带运行组件，首次启动需要解包和启动虚拟机。
+1. 打开 DMG，将 Apple Music Downloader Native 拖到 Applications，再从“应用程序”打开。首次启动会准备 ARM64 Linux 虚拟机。它的内核和控制服务使用 ARM64，现有 x86_64 媒体组件通过用户态兼容层运行。
 2. 这是临时签名的实验包，未经 Apple 公证。如系统提示无法验证开发者，请先核对下载来源与随附的 SHA-256。若你决定继续，可按 Apple 对单个应用的说明操作：https://support.apple.com/zh-cn/102445 。
-3. 首先确认能进入登录界面。使用自己的授权账号测试时，可分别试试听和完整播放、拖动进度、下载一首有权保存的曲目、退出再启动。请记录哪一步成功，哪一步首次出错。
+3. 在“设置与状态 → 默认音质”选择 FLAC 或 MP3 并保存，然后新建一条有权保存的曲目下载任务。两种格式均从 ALAC 源转换。FLAC 保留无损音质，MP3 为 320 kbps。更改设置后再新建下一条任务即可试另一种格式。
+4. 在导出的诊断中，guestMachine 为 aarch64 表示已从 ARM64 内核启动。accelerator 显示 hvf 或 tcg。有条件时，请反馈首次启动耗时、完整播放和文件导出的结果。
 
 反馈时请附芯片型号、macOS 版本、安装包全名、首次启动耗时，以及具体报错。如需附应用“设置与状态”导出的诊断，请先检查内容。请勿发送账号、密码、验证码、令牌、个人资料目录或音乐文件。

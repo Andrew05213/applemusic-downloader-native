@@ -1,0 +1,20 @@
+[
+  {
+    "name": "linux-image-6.1.0-51-arm64",
+    "version": "6.1.177-1",
+    "sha256": "01b5ee255c5de8fb72ed89730926141a2976d8ea9c9228971ebf8f08d9dc6c6e",
+    "url": "https://snapshot.debian.org/file/5e064e4f2d13c13137fe32ed0753f39a04439eb6"
+  },
+  {
+    "name": "busybox-static",
+    "version": "1:1.35.0-4+deb12u1+b1",
+    "sha256": "732c9135564fc71337e0e05fb4da4d11e6c28c1834bce3e405e575afef2a52f5",
+    "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_arm64.deb"
+  },
+  {
+    "name": "qemu-user-static",
+    "version": "1:7.2+dfsg-7+deb12u18+b3",
+    "sha256": "e420c417c12b42ca774795b62888d5388da0e08c1ef263dea1490e5ce4e32a0b",
+    "url": "https://deb.debian.org/debian/pool/main/q/qemu/qemu-user-static_7.2+dfsg-7+deb12u18+b3_arm64.deb"
+  }
+]

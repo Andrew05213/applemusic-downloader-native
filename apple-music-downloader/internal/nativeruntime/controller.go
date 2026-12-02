@@ -23,6 +23,7 @@ type State struct {
 	Code                string          `json:"code,omitempty"`
 	ProcessExitCode     *uint32         `json:"processExitCode,omitempty"`
 	GuestBootEvent      string          `json:"guestBootEvent,omitempty"`
+	GuestMachine        string          `json:"guestMachine,omitempty"`
 	Regions             []string        `json:"regions"`
 	SessionVerified     bool            `json:"sessionVerified"`
 	AuthState           string          `json:"authState,omitempty"`
@@ -43,8 +44,9 @@ type Controller struct {
 	probe                                      statusProbe
 	start                                      func(Command) (Process, error)
 	supportsWHPX                               func() bool
+	supportsHVF                                bool
 	prepareTimeout, readyTimeout, pollInterval time.Duration
-	whpxReadyTimeout                           time.Duration
+	hardwareReadyTimeout                       time.Duration
 	state                                      State
 	process                                    Process
 	agent                                      *guestclient.Client
@@ -59,7 +61,7 @@ type Controller struct {
 func NewController(manifestPath, stateDir string, port int) *Controller {
 	probe, _ := wrapperlite.NewClient(port)
 	return &Controller{manifestPath: manifestPath, stateDir: stateDir, port: port, probe: probe, start: startProcess, prepareTimeout: 90 * time.Second, readyTimeout: 60 * time.Second, pollInterval: 100 * time.Millisecond,
-		supportsWHPX: hostSupportsWHPX, whpxReadyTimeout: 20 * time.Second,
+		supportsWHPX: hostSupportsWHPX, supportsHVF: runtime.GOOS == "darwin" && runtime.GOARCH == "arm64", hardwareReadyTimeout: 20 * time.Second,
 		state: State{Runtime: "native-lite", Phase: "stopped", Regions: []string{}}}
 }
 
@@ -152,7 +154,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			}
 			c.mu.Lock()
 			c.cancel = nil
-			c.state = State{Runtime: "native-lite", Phase: "failed", Stage: stage, Code: result.Error(), ProcessExitCode: exitCode, GuestBootEvent: processBootEvent(process), Regions: []string{}, Accelerator: accelerator, AcceleratorFallback: fallback}
+			c.state = State{Runtime: "native-lite", Phase: "failed", Stage: stage, Code: result.Error(), ProcessExitCode: exitCode, GuestBootEvent: processBootEvent(process), GuestMachine: processGuestMachine(process), Regions: []string{}, Accelerator: accelerator, AcceleratorFallback: fallback}
 			c.mu.Unlock()
 		}
 	}()
@@ -223,7 +225,9 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	finishPrepare()
 	setStage("runtime_boot")
 	preferred := acceleratorTCG
-	if c.supportsWHPX() {
+	if bundle.GuestArch == "arm64" && c.supportsHVF {
+		preferred = acceleratorHVF
+	} else if bundle.GuestArch == "" && c.supportsWHPX() {
 		preferred = acceleratorWHPX
 	}
 	for next := preferred; ; next = acceleratorTCG {
@@ -236,15 +240,15 @@ func (c *Controller) Start(parent context.Context) (result error) {
 		c.state.AcceleratorFallback = fallback
 		c.mu.Unlock()
 		timeout := c.readyTimeout
-		if accelerator == acceleratorWHPX {
-			timeout = min(timeout, c.whpxReadyTimeout)
+		if accelerator != acceleratorTCG {
+			timeout = min(timeout, c.hardwareReadyTimeout)
 		}
 		var status wrapperlite.Status
 		process, err = c.start(bundle.command(c.stateDir, c.port, dnsPort, accelerator))
 		if err != nil {
 			err = ErrProcessStart
 		} else {
-			status, err = c.waitForGuest(ctx, process, probe, timeout)
+			status, err = c.waitForGuest(ctx, process, probe, timeout, bundle.GuestArch)
 		}
 		if ctx.Err() != nil {
 			return ErrCancelled
@@ -260,12 +264,12 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			c.lease = lease
 			c.musicDNS = dnsBridge
 			c.cancel = nil
-			c.state = State{Runtime: "native-lite", Phase: "ready", Regions: append([]string{}, status.Regions...), Accelerator: accelerator, AcceleratorFallback: fallback}
+			c.state = State{Runtime: "native-lite", Phase: "ready", Regions: append([]string{}, status.Regions...), GuestMachine: processGuestMachine(process), Accelerator: accelerator, AcceleratorFallback: fallback}
 			c.mu.Unlock()
 			go c.watch(process, generation)
 			return nil
 		}
-		if accelerator != acceleratorWHPX || errors.Is(err, ErrCancelled) {
+		if accelerator == acceleratorTCG || errors.Is(err, ErrCancelled) || errors.Is(err, ErrBundleIdentity) {
 			return err
 		}
 		fallback = err.Error()
@@ -309,7 +313,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	}
 }
 
-func (c *Controller) waitForGuest(ctx context.Context, process Process, probe statusProbe, timeout time.Duration) (wrapperlite.Status, error) {
+func (c *Controller) waitForGuest(ctx context.Context, process Process, probe statusProbe, timeout time.Duration, guestArch string) (wrapperlite.Status, error) {
 	boot, finishBoot := context.WithTimeout(ctx, timeout)
 	defer finishBoot()
 	for {
@@ -327,7 +331,11 @@ func (c *Controller) waitForGuest(ctx context.Context, process Process, probe st
 			}
 			return wrapperlite.Status{}, ErrGuestNotReady
 		}
-		if err == nil {
+		machine := processGuestMachine(process)
+		if guestArch == "arm64" && machine != "" && machine != "aarch64" {
+			return wrapperlite.Status{}, ErrBundleIdentity
+		}
+		if err == nil && (guestArch != "arm64" || machine == "aarch64") {
 			select {
 			case <-process.Done():
 				return wrapperlite.Status{}, ErrGuestExited
@@ -372,7 +380,7 @@ func (c *Controller) watch(process Process, generation uint64) {
 		_ = c.musicDNS.Close()
 		c.musicDNS = nil
 	}
-	c.state = State{Runtime: "native-lite", Phase: "failed", Stage: "runtime_boot", Code: ErrGuestExited.Error(), ProcessExitCode: processExitCode(process), GuestBootEvent: processBootEvent(process), Regions: []string{}, Accelerator: c.state.Accelerator, AcceleratorFallback: c.state.AcceleratorFallback}
+	c.state = State{Runtime: "native-lite", Phase: "failed", Stage: "runtime_boot", Code: ErrGuestExited.Error(), ProcessExitCode: processExitCode(process), GuestBootEvent: processBootEvent(process), GuestMachine: processGuestMachine(process), Regions: []string{}, Accelerator: c.state.Accelerator, AcceleratorFallback: c.state.AcceleratorFallback}
 	c.mu.Unlock()
 }
 

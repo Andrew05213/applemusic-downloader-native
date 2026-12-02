@@ -62,6 +62,48 @@ async function windowForPage(app, name) {
   throw Error('Packaged window did not open: ' + name);
 }
 
+async function openDownloadSettings(page) {
+  await page.getByRole('button', { name: '设置与状态', exact: true }).click();
+  // The save handler accepts input only after these service-backed fields load.
+  await page.locator('#preference-fields [data-preference]').first().waitFor({ state: 'visible' });
+}
+
+async function saveAndReloadQuality(page, format) {
+  const quality = page.getByLabel('默认音质');
+  await quality.selectOption(format);
+  await page.getByRole('button', { name: '保存设置', exact: true }).click();
+  await page.waitForFunction(value => {
+    const saved = JSON.parse(localStorage.getItem('native-v2-download-defaults') || '{}');
+    return saved.quality === value && document.getElementById('notice').textContent === '设置已保存，下一个任务生效。';
+  }, format);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await openDownloadSettings(page);
+  const reloaded = await quality.inputValue();
+  assert.equal(reloaded, format, 'saved format did not survive a renderer reload');
+  return reloaded;
+}
+
+async function verifyDownloadQualities(page, result) {
+  await openDownloadSettings(page);
+  const quality = page.getByLabel('默认音质');
+  result.initial = await quality.inputValue();
+  assert.equal(result.initial, 'alac');
+  result.options = {};
+  result.reloaded = [];
+  for (const format of ['flac', 'mp3']) {
+    const option = quality.locator('option[value="' + format + '"]');
+    assert.equal(await option.count(), 1);
+    assert.equal(await option.isEnabled(), true);
+    result.options[format] = (await option.textContent()).trim();
+    assert.ok(result.options[format].startsWith(format.toUpperCase()), 'incorrect display label for ' + format);
+  }
+  try {
+    for (const format of ['flac', 'mp3']) result.reloaded.push(await saveAndReloadQuality(page, format));
+  } finally {
+    result.restored = await saveAndReloadQuality(page, 'alac');
+  }
+}
+
 async function closePackagedApp(app) {
   const child = app.process();
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -89,6 +131,7 @@ async function smoke(executable, manifestArgument, evidencePath) {
   const manifest = defaultBundle ? path.join(contents, 'Resources/native-runtime/bundle.json') : fs.realpathSync(manifestArgument);
   const bundle = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   assert.equal(bundle.controlProtocol, 1);
+  assert.equal(bundle.guestArch, 'arm64', 'the packaged bundle must contain an ARM64 guest');
   const scratch = path.join(root, '.tmp-v2-native');
   fs.mkdirSync(scratch, { recursive: true });
   const directory = fs.mkdtempSync(path.join(scratch, 'mac-smoke-'));
@@ -107,7 +150,7 @@ async function smoke(executable, manifestArgument, evidencePath) {
     fs.writeFileSync(path.join(expectedProfile, '.native-fixture'), 'synthetic-only\n');
     args.push('--native-manifest', manifest, '--native-fixture-profile', expectedProfile);
   }
-  const evidence = { passed: false, defaultBundle, isolatedGuest: bundle.isolated, realAccountsUsed: 0, stage: 'launch' };
+  const evidence = { passed: false, defaultBundle, isolatedGuest: bundle.isolated, bundleGuestArch: bundle.guestArch, realAccountsUsed: 0, stage: 'launch' };
   let app;
   let child;
   try {
@@ -116,6 +159,7 @@ async function smoke(executable, manifestArgument, evidencePath) {
     app = await electron.launch({ executablePath, args, env, timeout: 60000 });
     child = app.process();
     const owner = await windowForPage(app, 'native-index.html');
+    owner.setDefaultTimeout(20000);
     const identity = await app.evaluate(({ app }) => ({
       packaged: app.isPackaged, name: app.getName(), version: app.getVersion(), arch: process.arch,
       executable: process.execPath, profile: app.getPath('userData'), appPath: app.getAppPath(),
@@ -144,13 +188,21 @@ async function smoke(executable, manifestArgument, evidencePath) {
     } while (Date.now() < deadline);
     assert.equal(runtime?.phase, 'ready', 'Fresh guest did not reach login. Last UI state: ' + state?.state);
     evidence.guestReadyMs = Date.now() - start;
+    evidence.guestMachine = runtime.guestMachine;
     evidence.accelerator = runtime.accelerator;
+    evidence.acceleratorFallback = runtime.acceleratorFallback || null;
+    assert.equal(runtime.guestMachine, 'aarch64', 'running guest must report its ARM64 machine');
+    assert.ok(['hvf', 'tcg'].includes(runtime.accelerator), 'unexpected macOS guest accelerator');
     evidence.stage = 'login';
     const login = await windowForPage(app, 'native-login.html');
     await login.locator('#login-email').waitFor({ state: 'visible' });
     assert.equal(await login.locator('#login-email').inputValue(), '');
     assert.equal(await login.locator('#login-password').inputValue(), '');
     evidence.session = 'needs_login';
+    await Promise.all([login.waitForEvent('close', {timeout:20000}), login.locator('#login-cancel').click()]);
+    evidence.stage = 'download-settings';
+    evidence.downloadQualities = {};
+    await verifyDownloadQualities(owner, evidence.downloadQualities);
     evidence.stage = 'aac';
     evidence.syntheticAAC = await playLocalTone(owner, makeAAC(directory));
     assert.equal(evidence.syntheticAAC.ended, true);

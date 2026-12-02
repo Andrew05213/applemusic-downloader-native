@@ -116,7 +116,7 @@ def bundle_machos(folder, binaries, cellar, jit_entitlement):
     # Sign after the last install-name edit. Never copy existing Homebrew entitlements.
     for relative in sorted(records, key=lambda name: name in binaries):
         target = folder / relative
-        options = ["--entitlements", jit_entitlement] if relative == "qemu-system-x86_64" else []
+        options = ["--entitlements", jit_entitlement] if relative == "qemu-system-aarch64" else []
         run("/usr/bin/codesign", "--force", "--sign", "-", *options, target)
         run("/usr/bin/codesign", "--verify", "--strict", target)
         dependencies = []
@@ -133,21 +133,6 @@ def bundle_machos(folder, binaries, cellar, jit_entitlement):
                 linked.relative_to(folder)
         records[relative].update(sha256=digest(target), dependencies=dependencies)
     return records, kegs
-
-
-def firmware(source, destination):
-    # The fixed Linux guest uses the PC machine, standard VGA, e1000, virtio disk
-    # and direct kernel boot. Omit the unrelated ARM/PowerPC/UEFI images.
-    patterns = ("bios*.bin", "vgabios*.bin", "linuxboot*.bin", "kvmvapic.bin",
-                "multiboot*.bin", "pvh*.bin", "*e1000*.rom", "*virtio*.rom")
-    destination.mkdir()
-    files = sorted({p for pattern in patterns for p in source.glob(pattern) if p.is_file()})
-    for path in files:
-        shutil.copyfile(path, destination / path.name)
-    for required in ("bios-256k.bin", "linuxboot_dma.bin", "vgabios-stdvga.bin"):
-        if not (destination / required).is_file():
-            raise FileNotFoundError(f"missing QEMU PC firmware {required}")
-    return {p.name: digest(destination / p.name) for p in files}
 
 
 def notices(kegs, cellar, output):
@@ -197,8 +182,9 @@ def smoke(stage, temporary, brew_prefix):
         return result.stdout
     qemu = stage / "qemu"
     qmp = b'{"execute":"qmp_capabilities"}\n{"execute":"query-status"}\n{"execute":"quit"}\n'
-    options = [qemu / "qemu-system-x86_64", "-L", qemu / "share", "-accel", "tcg,tb-size=64",
-               "-cpu", "max", "-m", "128", "-nic", "user,model=e1000,restrict=on",
+    options = [qemu / "qemu-system-aarch64", "-machine", "virt", "-accel", "tcg,tb-size=64",
+               "-cpu", "cortex-a72", "-m", "128", "-netdev", "user,id=net0,restrict=on",
+               "-device", "virtio-net-pci,netdev=net0,romfile=",
                "-display", "none", "-serial", "none", "-monitor", "none", "-qmp", "stdio"]
     result = invoke(options, qmp)
     if not any("status" in item.get("return", {}) for item in map(json.loads, result.splitlines())):
@@ -230,9 +216,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=output.parent, prefix="mac-tools-") as work:
         temporary = Path(work)
         stage = temporary / "portable"
-        plist = temporary / "qemu-tcg.plist"
-        plist.write_bytes(plistlib.dumps({"com.apple.security.cs.allow-jit": True}))
-        tools = {"qemu": {"qemu-system-x86_64": qemu / "bin/qemu-system-x86_64"},
+        plist = temporary / "qemu-arm64.plist"
+        plist.write_bytes(plistlib.dumps({"com.apple.security.hypervisor": True, "com.apple.security.cs.allow-jit": True}))
+        tools = {"qemu": {"qemu-system-aarch64": qemu / "bin/qemu-system-aarch64"},
                  "audio-tools": {name: ffmpeg / "bin" / name for name in ("ffmpeg", "ffprobe")}}
         record = {"schemaVersion": 1, "host": "darwin-arm64", "tools": {}}
         kegs = set()
@@ -240,7 +226,6 @@ def main():
             binaries_record, used = bundle_machos(stage / directory, binaries, cellar, plist)
             record["tools"][directory] = binaries_record
             kegs.update(used)
-        record["firmware"] = firmware(qemu / "share/qemu", stage / "qemu/share")
         record["homebrew"] = notices(kegs, cellar, stage / "notices")
         smoke(stage, temporary, Path(run("brew", "--prefix")).resolve())
         (stage / "runtime-tools.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
