@@ -48,6 +48,7 @@ func TestDownloadPreferencesPersistResetAndStrictAPI(t *testing.T) {
 	p.MetadataRegion = "us"
 	p.SaveLyrics = false
 	p.SongFileFormat = "{artist} - {title}"
+	p.FolderFormat = "{artist} - {album}"
 	body, _ := json.Marshal(p)
 	api := NewJobAPI(manager, JobAPIDependencies{OutputDir: t.TempDir()})
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/download", bytes.NewReader(body))
@@ -104,6 +105,7 @@ func TestPreferencesSnapshotDoesNotChangeRunningJob(t *testing.T) {
 	p := runtimeconfig.PreferencesFromConfig(runtimeconfig.Defaults())
 	p.DownloadRegion = "cn"
 	p.SongFileFormat = "{tracknum:02d}. {title}"
+	p.FolderFormat = "{album}"
 	if err = manager.SetDownloadPreferences(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -125,16 +127,17 @@ func TestPreferencesSnapshotDoesNotChangeRunningJob(t *testing.T) {
 	}
 	p.DownloadRegion = "jp"
 	p.SongFileFormat = "{artist} - {title}"
+	p.FolderFormat = "{artist} - {year}"
 	if err = manager.SetDownloadPreferences(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	if first.DownloadRegion != "cn" || first.SongFileFormat != "{tracknum:02d}. {title}" {
+	if first.DownloadRegion != "cn" || first.SongFileFormat != "{tracknum:02d}. {title}" || first.FolderFormat != "{album}" {
 		t.Fatal("running snapshot changed")
 	}
 	recorder.release <- struct{}{}
 	select {
 	case second := <-recorder.seen:
-		if second.DownloadRegion != "jp" || second.SongFileFormat != "{artist} - {title}" {
+		if second.DownloadRegion != "jp" || second.SongFileFormat != "{artist} - {title}" || second.FolderFormat != p.FolderFormat {
 			t.Fatal("next job used stale settings")
 		}
 	case <-time.After(3 * time.Second):

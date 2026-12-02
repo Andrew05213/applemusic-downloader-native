@@ -263,3 +263,56 @@ func TestNativeDirectoryMigrationBindsExistingJobsBeforeFirstSwitch(t *testing.T
 		t.Fatal("private local path leaked to public job JSON")
 	}
 }
+
+func TestFolderTemplateChangeKeepsHistoricalJobLocationAndDeletion(t *testing.T) {
+	n, store, router, root, _ := directoryFixture(t)
+	ctx := context.Background()
+	jobs, err := n.manager.Create(ctx, CreateJobsRequest{URLs: []string{"https://music.apple.com/us/album/300"}, Quality: QualityALAC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	historic := "Artist/Album/01.m4a"
+	other := "Artist/2026 - Album/01.m4a"
+	for _, rel := range []string{historic, other} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := jobs[0].ID
+	if _, err := store.RegisterOutput(ctx, id, JobFileInput{RelativePath: historic, Size: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Complete(ctx, id, JobStatusSucceeded, JobResult{Total: 1, Succeeded: 1}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := n.manager.DownloadPreferences(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Settings.FolderFormat = "{year} - {album}"
+	if err := n.manager.SetDownloadPreferences(ctx, settings.Settings); err != nil {
+		t.Fatal(err)
+	}
+
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, httptest.NewRequest("GET", "/api/native/jobs/"+id+"/location", nil))
+	var location struct{ File string }
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &location) != nil || location.File != filepath.Join(root, filepath.FromSlash(historic)) {
+		t.Fatalf("location after template edit: %d %s", res.Code, res.Body.String())
+	}
+	res = httptest.NewRecorder()
+	router.ServeHTTP(res, httptest.NewRequest("DELETE", "/api/v1/jobs/"+id, nil))
+	if res.Code != 204 {
+		t.Fatalf("delete: %d %s", res.Code, res.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(historic))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("historical output not removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(other))); err != nil {
+		t.Fatalf("file in new layout was affected: %v", err)
+	}
+}

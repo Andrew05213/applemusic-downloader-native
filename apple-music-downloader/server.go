@@ -124,6 +124,7 @@ func runServer(ctx context.Context, port string, staticDir string) error {
 		},
 		Submit2FA: wrapperManager.Submit2FA,
 	})
+	jobAPI.settings = legacyWebJobSettings{manager}
 	RegisterJobRoutes(r, jobAPI)
 	RegisterCatalogRoutes(r, NewCatalogAPI(CatalogAPIDependencies{
 		DownloadRegion: func(ctx context.Context) (string, error) {

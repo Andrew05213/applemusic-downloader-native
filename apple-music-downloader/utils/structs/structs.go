@@ -24,6 +24,7 @@ type ConfigSet struct {
 	AlbumFolderFormat       string `yaml:"album-folder-format"`
 	PlaylistFolderFormat    string `yaml:"playlist-folder-format"`
 	ArtistFolderFormat      string `yaml:"artist-folder-format"`
+	FolderFormat            string `yaml:"-"` // Job preference; CLI keeps its existing folder formats.
 	SongFileFormat          string `yaml:"song-file-format"`
 	ExplicitChoice          string `yaml:"explicit-choice"`
 	CleanChoice             string `yaml:"clean-choice"`

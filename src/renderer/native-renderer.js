@@ -773,7 +773,10 @@
   const fields = [['downloadRegion','下载地区',regionValues],['metadataRegion','元数据匹配地区',regionValues],['lyricsRegion','歌词地区',regionValues],['language','元数据语言',['','zh-CN','zh-TW','en-US','ja']],['lyricsType','歌词类型',['lyrics','syllable-lyrics']],['lyricsFormat','歌词格式',['lrc','ttml']],['coverFormat','封面格式',['jpg','png']],['coverSize','封面尺寸',['500x500','1000x1000','3000x3000','5000x5000']],['alacMax','ALAC 采样率上限',[44100,48000,96000,192000]],['saveLyrics','保存歌词文件'],['embedLyrics','嵌入歌词'],['embedCover','嵌入封面'],['saveArtistCover','保存艺人封面'],['saveAnimatedArtwork','保存动态封面'],['useSongInfoForPlaylist','使用专辑曲序']];
   const preferenceChoices={downloadRegion:regionChoices,metadataRegion:{...regionChoices,'':'自动 · 跟随账号地区'},lyricsRegion:regionChoices,language:{'':'自动 · 跟随歌曲语言','zh-CN':'简体中文','zh-TW':'繁体中文','en-US':'英语',ja:'日语'},lyricsType:{lyrics:'逐行歌词','syllable-lyrics':'逐字歌词'},lyricsFormat:{lrc:'LRC',ttml:'TTML'},coverFormat:{jpg:'JPG',png:'PNG'},coverSize:{'500x500':'500 × 500 px','1000x1000':'1000 × 1000 px','3000x3000':'3000 × 3000 px','5000x5000':'5000 × 5000 px'},alacMax:{44100:'44.1 kHz',48000:'48 kHz',96000:'96 kHz',192000:'192 kHz'}};
   const preferenceLabel=(key,value)=>Object.hasOwn(preferenceChoices[key]||{},String(value))?preferenceChoices[key][String(value)]:String(value);
-  function drawPreferences(value) { state.preferences = value; $('preference-fields').replaceChildren(); for (const [key, label, options] of fields) { const field = node('label', label, options ? '' : 'check'); const control = node(options ? 'select' : 'input'); control.dataset.preference = key; if (options) { for (const choice of options) { const option = node('option', preferenceLabel(key,choice)); option.value = String(choice); control.append(option); } if (![...control.options].some(option => option.value === String(value[key]))) { const option = node('option', preferenceLabel(key,value[key])); option.value = String(value[key]); control.append(option); } control.value = String(value[key]); } else { control.type = 'checkbox'; control.checked = value[key]; } field.append(control); $('preference-fields').append(field); } $('filename').value = value.songFileFormat; }
+  function drawPreferences(value) { state.preferences = value; $('preference-fields').replaceChildren(); for (const [key, label, options] of fields) { const field = node('label', label, options ? '' : 'check'); const control = node(options ? 'select' : 'input'); control.dataset.preference = key; if (options) { for (const choice of options) { const option = node('option', preferenceLabel(key,choice)); option.value = String(choice); control.append(option); } if (![...control.options].some(option => option.value === String(value[key]))) { const option = node('option', preferenceLabel(key,value[key])); option.value = String(value[key]); control.append(option); } control.value = String(value[key]); } else { control.type = 'checkbox'; control.checked = value[key]; } field.append(control); $('preference-fields').append(field); } $('filename').value = value.songFileFormat;
+    $('folder-format').value = value.folderFormat ?? '';
+    $('folder-format').setCustomValidity('');
+  }
   async function cacheSettings(){if(!desktop.cacheInfo){$('cache-usage').textContent='缓存设置需要新版桌面服务。';$('save-cache-limit').disabled=true;$('clear-cache').disabled=true;return;}try{const info=await desktop.cacheInfo();$('cache-limit').value=String(info.limitMB);$('cache-usage').textContent=info.available?'已用 '+bytes(info.usedBytes)+' / '+info.limitMB+' MB · '+info.entries+' 项目录与封面缓存':'缓存暂不可用，仍可在线浏览。';}catch{$('cache-usage').textContent='暂时无法读取缓存占用。';}}
   async function settings() {void cacheSettings(); try { const [preferences, concurrency, current] = await Promise.all([api('/api/v1/settings/download'), api('/api/v1/settings/download-concurrency'), api('/api/native/state')]); drawPreferences(preferences.settings); $('concurrency').value = concurrency.downloadConcurrency; $('download-directory').textContent = current.downloadDirectory || ''; $('runtime-state').textContent = current.runtime.phase === 'ready' ? 'Windows 原生服务 · 已就绪' : 'Windows 原生服务 · 正在启动'; } catch { notice('设置暂不可用，请检查本机服务。'); } }
   $('choose-download-directory').disabled=!desktop.chooseDownloadDirectory;
@@ -781,7 +784,28 @@
   $('save-cache-limit').onclick=async()=>{const limit=Number($('cache-limit').value);if(!$('cache-limit').value.trim()||!Number.isInteger(limit)||limit<0||limit>10240){$('cache-feedback').textContent='请输入 0–10240 MB，0 为关闭缓存。';return;}const control=$('save-cache-limit');control.disabled=true;try{await desktop.setCacheLimit(limit);prefetched.clear();await cacheSettings();$('cache-feedback').textContent=limit?'缓存上限已调整，超出容量的旧缓存已自动清理。':'缓存已关闭并清理。';}catch{$('cache-feedback').textContent='调整未完成，请重试。';}finally{control.disabled=false;}};
   $('clear-cache').onclick=async()=>{const control=$('clear-cache');control.disabled=true;try{await desktop.clearCache();prefetched.clear();await cacheSettings();$('cache-feedback').textContent='缓存已清理，下载文件与登录会话不受影响。';}catch{$('cache-feedback').textContent='清理未完成，请重试。';}finally{control.disabled=false;}};
   $('refresh-catalog').onclick=async()=>{const control=$('refresh-catalog');control.disabled=true;try{if(state.view==='tasks'){await Promise.all([jobs(),refreshMonitor()]);return;}if(state.view==='settings'){await settings();return;}nextCatalogGeneration();await desktop.refreshCatalog?.();prefetched.clear();detailHistory.length=0;void loadSidebarLibrary(true);if(state.detail){state.browseSnapshot=null;await detail(state.detail,true);}else if(searching)await browse(state.catalogPath);else await feed(state.feed);}catch{notice('刷新未完成，请稍后重试。');}finally{control.disabled=false;}};
-  for (const token of ['{tracknum:02d}', '{disk}', '{title}', '{artist}', '{album}', '{album_artist}', '{year}', '{song_id}', ' - ', '. ']) $('filename-tokens').append(button(token, () => { const field = $('filename'); field.setRangeText(token, field.selectionStart, field.selectionEnd, 'end'); field.focus(); }));
+  function insertToken(field, token) {
+    field.setRangeText(token, field.selectionStart, field.selectionEnd, 'end');
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    field.focus();
+  }
+  for (const token of ['{tracknum:02d}', '{disk}', '{title}', '{artist}', '{album}', '{album_artist}', '{year}', '{song_id}', ' - ', '. ']) $('filename-tokens').append(button(token, () => insertToken($('filename'), token)));
+  const folderTokens = {artist:'歌手', album:'专辑或歌单名', year:'年份', id:'ID', codec:'编码'};
+  for (const [key, label] of Object.entries(folderTokens)) {
+    const token = '{' + key + '}';
+    const chip = button(label, () => insertToken($('folder-format'), token));
+    chip.title = token;
+    $('folder-tokens').append(chip);
+  }
+  function folderFormatError(value) {
+    if (!value) return '';
+    if (new TextEncoder().encode(value).length > 256) return '文件夹名称模板不能超过 256 字节。';
+    const rest = value.replace(/\{([a-z]+)\}/g, (token, key) => Object.hasOwn(folderTokens, key) ? '' : token);
+    if (/[{}]/.test(rest)) return '文件夹名称模板含有未知字段或不成对的大括号，请使用下方列出的字段。';
+    if (/[\\/<>:"|?*\p{Cc}]/u.test(value) || /^[. ]*$/.test(value.trim())) return '请输入单个文件夹名称，不要包含路径或文件夹名禁用的字符。';
+    return '';
+  }
+  $('folder-format').oninput = () => $('folder-format').setCustomValidity('');
   for (const control of document.querySelectorAll('[data-view]')) control.onclick = () => view(control.dataset.view);
   for (const control of document.querySelectorAll('[data-feed]')) control.onclick = () => { view('browse'); void feed(control.dataset.feed); };
   const compactSidebar=matchMedia('(max-width:900px)');
@@ -828,7 +852,12 @@
   $('manual-form').onsubmit = event => { event.preventDefault(); void queue($('manual-url').value.trim()); };
   $('stop-playback').onclick = () => stopPlayback(); for (const event of ['playing','pause','ended']) $('audio').addEventListener(event, () => { $('player-status').textContent = (statusNames[event] || { playing: '正在播放', pause: '已暂停', ended: '播放结束' }[event]) + ' · ' + ($('audio').dataset.mode || ''); }); $('audio').onerror = () => { if(state.playbackItem&&$('audio').dataset.mode==='完整播放'){void preview(state.playbackItem,state.playbackGeneration);}else if(state.playbackItem)$('player-status').textContent = '音频暂不可用，请重试'; };
   try { const saved = JSON.parse(localStorage.getItem('native-v2-download-defaults') || '{}'); if (['aac-lc','alac','atmos','flac','mp3'].includes(saved.quality)) $('quality').value = saved.quality; if (['skip','overwrite','fail'].includes(saved.existing)) $('existing').value = saved.existing; } catch {}
-  $('save-settings').onclick = async () => { if (!state.preferences) return; const next = { ...state.preferences, songFileFormat: $('filename').value }; for (const control of document.querySelectorAll('[data-preference]')) next[control.dataset.preference] = control.type === 'checkbox' ? control.checked : control.dataset.preference === 'alacMax' ? Number(control.value) : control.value; try { await api('/api/v1/settings/download','PUT',next); await api('/api/v1/settings/download-concurrency','PUT',{downloadConcurrency:Number($('concurrency').value)}); localStorage.setItem('native-v2-download-defaults',JSON.stringify({quality:$('quality').value,existing:$('existing').value})); notice('设置已保存，下一个任务生效。'); } catch { notice('保存失败，请检查设置值。'); } };
+  $('save-settings').onclick = async () => { if (!state.preferences) return;
+    const folder = $('folder-format');
+    const error = folderFormatError(folder.value);
+    folder.setCustomValidity(error);
+    if (error) { notice(error); folder.reportValidity(); return; }
+    const next = { ...state.preferences, folderFormat: folder.value, songFileFormat: $('filename').value }; for (const control of document.querySelectorAll('[data-preference]')) next[control.dataset.preference] = control.type === 'checkbox' ? control.checked : control.dataset.preference === 'alacMax' ? Number(control.value) : control.value; try { await api('/api/v1/settings/download','PUT',next); await api('/api/v1/settings/download-concurrency','PUT',{downloadConcurrency:Number($('concurrency').value)}); localStorage.setItem('native-v2-download-defaults',JSON.stringify({quality:$('quality').value,existing:$('existing').value})); notice('设置已保存，下一个任务生效。'); } catch { notice('保存失败，请检查设置值。'); } };
   $('reset-settings').onclick = async () => { try { await api('/api/v1/settings/download','DELETE'); await api('/api/v1/settings/download-concurrency','DELETE'); $('quality').value='alac';$('existing').value='skip';localStorage.removeItem('native-v2-download-defaults');await settings();await gate(); } catch {notice('恢复默认未完成，请重试。');} };
   let receivedSessionEvent = false;
   desktop.onSession(session => { receivedSessionEvent = true; observe(session); });
