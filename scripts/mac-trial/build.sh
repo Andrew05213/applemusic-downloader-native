@@ -27,6 +27,9 @@ go -C apple-music-downloader build -mod=readonly -trimpath -buildvcs=false \
 for binary in "$resources/bin/amdl-service" "$resources/bin/amdl-desktop"; do
   codesign --force --sign - "$binary"
 done
+mkdir -p electron/bin
+ln -s "$resources/bin/audio-tools" electron/bin/audio-tools
+go -C apple-music-downloader test -count=1 -v -run '^TestBundledAudioExportRoundTrip$' .
 
 for size in 16 32 128 256 512; do
   for scale in 1 2; do

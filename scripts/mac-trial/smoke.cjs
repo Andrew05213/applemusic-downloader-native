@@ -62,6 +62,22 @@ async function windowForPage(app, name) {
   throw Error('Packaged window did not open: ' + name);
 }
 
+async function closePackagedApp(app) {
+  const child = app.process();
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  let timeout;
+  try {
+    await Promise.race([
+      Promise.all([app.close(), exited]),
+      new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('packaged_app_exit_timeout')), 75000); }),
+    ]);
+  } catch (error) {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    throw error;
+  } finally { clearTimeout(timeout); }
+}
+
 async function smoke(executable, manifestArgument, evidencePath) {
   assert.equal(process.platform, 'darwin', 'smoke requires macOS');
   assert.equal(process.arch, 'arm64', 'smoke requires a native Apple Silicon runner');
@@ -113,15 +129,20 @@ async function smoke(executable, manifestArgument, evidencePath) {
     evidence.packaged = true;
     evidence.version = identity.version;
     evidence.stage = 'guest';
-    const ready = await owner.waitForFunction(async () => {
-      if (!window.nativeDesktop) return false;
-      const state = await window.nativeDesktop.getState();
+    await owner.waitForFunction(() => typeof window.nativeDesktop?.getState === 'function');
+    let runtime;
+    let state;
+    const deadline = Date.now() + 180000;
+    do {
+      state = await owner.evaluate(() => window.nativeDesktop.getState());
       if (state.state === 'runtime_unavailable') throw Error('runtime_unavailable: ' + (state.code || 'unknown'));
-      return state.runtimeReady && state.state === 'needs_login';
-    }, null, { timeout: 180000, polling: 300 });
-    await ready.dispose();
-    const runtime = await owner.evaluate(async () => (await window.nativeDesktop.api('/api/native/state')).runtime);
-    assert.equal(runtime.phase, 'ready');
+      if (state.runtimeReady && state.state === 'needs_login') {
+        runtime = await owner.evaluate(async () => (await window.nativeDesktop.api('/api/native/state')).runtime);
+        if (runtime.phase === 'ready') break;
+      }
+      await delay(300);
+    } while (Date.now() < deadline);
+    assert.equal(runtime?.phase, 'ready', 'Fresh guest did not reach login. Last UI state: ' + state?.state);
     evidence.guestReadyMs = Date.now() - start;
     evidence.accelerator = runtime.accelerator;
     evidence.stage = 'login';
@@ -136,14 +157,14 @@ async function smoke(executable, manifestArgument, evidencePath) {
     assert.ok(evidence.syntheticAAC.seconds >= 0.9);
     assert.equal(evidence.syntheticAAC.mseSupported, true);
     evidence.stage = 'quit';
-    await app.close();
+    await closePackagedApp(app);
     assert.equal(child.exitCode, 0, 'packaged application did not exit cleanly');
     app = undefined;
     evidence.exitCode = child.exitCode;
     evidence.stage = 'complete';
     evidence.passed = true;
   } finally {
-    try { if (app && child?.exitCode == null && !child?.signalCode) await app.close(); }
+    try { if (app && child?.exitCode == null && !child?.signalCode) await closePackagedApp(app); }
     finally {
       fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
       fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + '\n');
