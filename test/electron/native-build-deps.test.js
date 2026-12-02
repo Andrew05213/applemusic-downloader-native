@@ -29,7 +29,7 @@ function compatibilityFixture(t) {
       write(fixture, relative + '/' + patch.file, original);
     }
   }
-  for (const name of ['minimatch','glob']) {
+  for (const name of ['minimatch','glob','tar']) {
     for (const [relative, entry] of modules(name)) {
       packages[relative] = entry;
       write(fixture, relative + '/package.json', JSON.stringify({name,version:entry.version}));
@@ -43,13 +43,20 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   assert.deepEqual(prepare(root, {checkOnly:true}), {prepared:true,changed:0});
   assert.equal(modules('minimatch').length, 1);
   for (const [relative, entry] of modules('minimatch')) {
-    assert.equal(entry.version, '11.0.5');
+    assert.equal(entry.version, '11.0.10');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/minimatch\/-\/minimatch-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.5');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.10');
   }
   for (const [,entry] of modules('glob')) assert.ok(['7.2.3','14.0.6'].includes(entry.version));
   assert.ok(modules('glob').some(([,e]) => e.version === '14.0.6'));
+  assert.ok(modules('tar').length > 0);
+  for (const [relative, entry] of modules('tar')) {
+    assert.equal(entry.version, '8.0.5');
+    assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/tar\/-\/tar-/);
+    assert.match(entry.integrity, /^sha512-/);
+    assert.equal(require(path.join(root,relative,'package.json')).version, '8.0.5');
+  }
   const spawn = modules('cross-spawn');
   assert.ok(spawn.length > 0);
   for (const [relative, entry] of spawn) {
@@ -77,6 +84,52 @@ test('compatibility preparation is idempotent and rejects unknown bytes before a
   const packageFile = path.join(fixture,relative,'package.json');
   fs.writeFileSync(packageFile,JSON.stringify({name:patch.package,version:'99.0.0'}));
   assert.throws(() => prepare(fixture), /version_changed/);
+});
+
+test('tar supports builder archive extraction and node-gyp filtered header streams', async t => {
+  const fixture = temporary(t);
+  const builderGet = require.resolve('app-builder-lib/out/util/electronGet');
+  const builderTar = createRequire(builderGet)('tar');
+  const archive = path.join(fixture, 'headers.tgz');
+  write(fixture, 'sdk/include/node.h', 'fixture header');
+  write(fixture, 'sdk/notes.txt', 'ignored by node-gyp');
+  await builderTar.create({file:archive, cwd:fixture, gzip:true}, ['sdk']);
+
+  const full = path.join(fixture, 'full');
+  await require(builderGet).extractArchive(archive, full);
+  assert.equal(fs.readFileSync(path.join(full, 'include/node.h'), 'utf8'), 'fixture header');
+  assert.equal(fs.readFileSync(path.join(full, 'notes.txt'), 'utf8'), 'ignored by node-gyp');
+
+  // Run the installed client's streaming pipeline, including its existing SHA-256
+  // verification, against a loopback-only mirror (no system cache or network).
+  const version = '22.0.0', headers = 'node-v' + version + '-headers.tar.gz';
+  const files = new Map([[headers, fs.readFileSync(archive)], ['win-x64/node.lib', Buffer.from('stub')]]);
+  const hash = bytes => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const sums = [...files].map(([name, bytes]) => hash(bytes) + '  ' + name).join('\n');
+  files.set('SHASUMS256.txt', Buffer.from(sums));
+  const server = require('node:http').createServer((req, res) => {
+    const prefix = '/v' + version + '/';
+    const bytes = req.url.startsWith(prefix) && files.get(req.url.slice(prefix.length));
+    res.writeHead(bytes ? 200 : 404);
+    res.end(bytes || undefined);
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const dev = path.join(fixture, 'dev'), mirror = 'http://127.0.0.1:' + server.address().port;
+  const execFile = require('node:util').promisify(require('node:child_process').execFile);
+  const cli = require.resolve('node-gyp/bin/node-gyp.js');
+  const install = (dir, ...extra) => execFile(process.execPath, [cli, 'install', version,
+    '--dist-url=' + mirror, '--devdir=' + dir, '--arch=x64', '--noproxy=127.0.0.1', ...extra],
+    {windowsHide:true, timeout:20000});
+  await install(dev);
+  assert.equal(fs.readFileSync(path.join(dev, version, 'include/node.h'), 'utf8'), 'fixture header');
+  assert.equal(fs.existsSync(path.join(dev, version, 'notes.txt')), false);
+  const local = path.join(fixture, 'from-file');
+  await install(local, '--tarball=' + archive);
+  assert.equal(fs.readFileSync(path.join(local, version, 'include/node.h'), 'utf8'), 'fixture header');
+  assert.equal(fs.existsSync(path.join(local, version, 'notes.txt')), false);
+  files.set('SHASUMS256.txt', Buffer.from(sums.replace(hash(files.get(headers)), '0'.repeat(64))));
+  await assert.rejects(install(path.join(fixture, 'bad-sum')), /checksum.*not match/);
 });
 
 test('preparation refuses a shared node_modules junction and mismatched installed engines', t => {

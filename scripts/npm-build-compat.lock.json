@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "patches": [
     {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "file": "lib/install.js",
+      "beforeSHA256": "f0a0017fec48692a8eb8922b6eaff8d12f4a4eb1af4e42f23efa3e8797dff2c3",
+      "afterSHA256": "a3a804b7d946a0e23904b8ee913bba3408fac3ac1f96514cbe5f35ecccc6c43e",
+      "from": "              tar.extract({",
+      "to": "              input => tar.extract({ input,"
+    },
+    {
       "package": "@electron/asar",
       "version": "3.4.1",
       "unmodifiedVersions": ["4.3.1"],

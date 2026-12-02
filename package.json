@@ -52,7 +52,8 @@
     "electron-builder": "26.18.0"
   },
   "overrides": {
-    "minimatch": "11.0.5",
+    "minimatch": "11.0.10",
+    "tar@^7.0.0": "8.0.5",
     "glob@>=9.0.0 <14.0.6": "14.0.6",
     "cross-spawn@>=7.0.0 <7.1.0": "7.1.0"
   },
