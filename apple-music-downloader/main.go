@@ -969,6 +969,10 @@ func ripTrack(track *task.Track, token string, mediaUserToken string) {
 }
 
 func ripTrackContext(ctx context.Context, track *task.Track, token string, mediaUserToken string) (result error) {
+	return ripPreparedTrackContext(ctx, track, token, mediaUserToken, nil)
+}
+
+func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, mediaUserToken string, metadataErr error) (result error) {
 	ctx = networkContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1017,6 +1021,13 @@ func ripTrackContext(ctx context.Context, track *task.Track, token string, media
 	}()
 	var err error
 	counter.Total++
+	if metadataErr != nil {
+		counter.Error++
+		failureErr = metadataErr
+		// The item receipt carries the catalog failure. In particular, a
+		// request timeout is not a cancellation of the enclosing download.
+		return ctx.Err()
+	}
 	fmt.Printf("Track %d of %d: %s\n", track.TaskNum, track.TaskTotal, track.Type)
 	//提前获取到的播放列表下track所在的专辑信息
 	if track.PreType == "playlists" && Config.UseSongInfoForPlaylist {
@@ -1896,12 +1907,12 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 		fmt.Println("Failed to get playlist response.")
 		return normalizePlaylistFailure(err)
 	}
-	// Library resources and credential-free public-page fallback resources both
-	// carry only a CatalogID at this point.  Hydrate every source through the
-	// Catalog endpoint so playback never falls back to credential-only AAC just
-	// because the playlist envelope omitted extendedAssetUrls.
-	if err := playlist.HydrateCatalogTracksContext(ctx, token); err != nil {
-		return err
+	// Legacy/debug callers inspect the hydrated envelope. Native downloads
+	// instead hydrate only eligible tracks when a media worker is admitted.
+	if nativeDownloadClient == nil || debug_mode {
+		if err := playlist.HydrateCatalogTracksContext(ctx, token); err != nil {
+			return err
+		}
 	}
 	meta := playlist.Resp
 	if len(meta.Data) > 0 {
@@ -2091,28 +2102,30 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 	if err := saveAnimatedArtworkContext(ctx, playlistFolderPath, meta.Data[0].Attributes.EditorialVideo); err != nil {
 		return err
 	}
-	trackTotal := len(meta.Data[0].Relationships.Tracks.Data)
-	arr := make([]int, trackTotal)
-	for i := 0; i < trackTotal; i++ {
-		arr[i] = i + 1
+	var selected map[int]bool
+	if dl_select {
+		selected = make(map[int]bool)
+		for _, number := range playlist.ShowSelect() {
+			selected[number] = true
+		}
 	}
-	var selected []int
-
-	if !dl_select {
-		selected = arr
-	} else {
-		selected = playlist.ShowSelect()
-	}
-	tracks := make([]*task.Track, 0, len(selected))
+	tracks := make([]*task.Track, 0, len(playlist.Tracks))
 	for i := range playlist.Tracks {
 		taskNumber := i + 1
 		if legacyTrackAlreadyDone(playlistId, taskNumber) {
 			addLegacyCounter(structs.Counter{Total: 1, Success: 1})
 			continue
 		}
-		if isInArray(selected, taskNumber) {
+		if selected == nil || selected[taskNumber] {
 			tracks = append(tracks, &playlist.Tracks[i])
 		}
+	}
+	if nativeDownloadClient != nil {
+		return runPlaylistTrackPool(ctx, tracks, configuredDownloadConcurrency(), func(trackCtx context.Context, track *task.Track) error {
+			return playlist.HydrateCatalogTrackContext(trackCtx, track, token)
+		}, func(trackCtx context.Context, row preparedPlaylistTrack) error {
+			return ripPreparedTrackContext(trackCtx, row.track, token, mediaUserToken, row.err)
+		})
 	}
 	return runMediaTrackPool(ctx, tracks, configuredDownloadConcurrency(), func(trackCtx context.Context, track *task.Track) error {
 		return ripTrackContext(trackCtx, track, token, mediaUserToken)

@@ -132,6 +132,10 @@ test('native renderer API does not expose tokens, arbitrary origins or guest rou
   for(const target of ['/api/native/state','/api/v1/catalog/home?region=us','/api/v1/catalog/discover?region=cn','/api/v1/jobs'])assert.equal(allowedAPI('GET',target),true);
   for(const target of ['https://example.com','/session/credentials','/api/native/tokens','/api/v1/jobs#other','/api/../native/state','/api/v1/catalog/charts'])assert.equal(allowedAPI('GET',target),false);
   assert.equal(allowedAPI('POST','/api/v1/catalog/discover?region=cn'),false);
+  const items='/api/v1/jobs/abc/items?offset=50&limit=50';
+  assert.equal(allowedAPI('GET',items),true);
+  for(const method of ['POST','PUT','DELETE'])assert.equal(allowedAPI(method,items),false);
+  assert.equal(allowedAPI('GET','/api/v1/jobs/abc/items/other'),false);
 });
 test('changing discovery region supersedes the older discovery request without cancelling the library',async t=>{
   const {child,service,receipt}=pendingService();

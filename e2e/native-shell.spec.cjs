@@ -10,12 +10,18 @@ async function install(page,{clock=false}={}){
   const album=resource('300'),other=resource('302','Other Work'),library={id:'p.private',type:'library-playlists',title:'我的私人歌单',artist:'Fixture',url:'https://music.apple.com/us/library/playlist/p.private',downloadable:true};
   const tracks=[1,2].map(n=>({id:String(700+n),type:'songs',title:'Song '+n,artist:'Fixture Artist',duration:180000,url:'https://music.apple.com/us/song/'+(700+n),downloadable:true}));
   window.shellFixture={calls:[],jobs:[{id:'job-one',title:'正在下载的专辑',url:album.url,status:'running',total:10,succeeded:2,failed:1,skipped:0,unavailable:0,transfer:{at:Date.now(),phase:'downloading',bytes:4000000,bytesPerSecond:2097152}}],hold:false,failed:false,relatedFailed:false,holdRelated:false,pending:[],pendingRelated:[],cache:{available:true,limitMB:500,usedBytes:3145728,entries:20},prefetch:[]};
+  function summary(job){
+   const {items=[],...row}=structuredClone(job);
+   const terminal=new Set(items.filter(item=>['succeeded','failed','skipped','unavailable','cancelled','interrupted'].includes(item.status)).map(item=>item.sourceId));
+   if(row.transfer?.items)row.transfer.items=row.transfer.items.filter(item=>!terminal.has(item.sourceId));
+   return {...row,itemCount:items.length,itemsRevision:'1'};
+  }
   window.nativeDesktop={getState:async()=>({state:'authenticated',region:'us',runtimeReady:true}),onSession(){},openLogin:async()=>{},exportDiagnostics:async()=>true,
    cacheInfo:async()=>({...window.shellFixture.cache}),setCacheLimit:async limit=>{window.shellFixture.cache.limitMB=limit;},clearCache:async()=>{window.shellFixture.cache.usedBytes=0;window.shellFixture.cache.entries=0;},refreshCatalog:async()=>{window.shellFixture.refreshed=true;},prefetchCatalog:async target=>window.shellFixture.prefetch.push(target),
    api:async(target,options={})=>{const f=window.shellFixture;f.calls.push({target,...options});const u=new URL(target,'http://fixture');
     if(u.pathname==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true},'aac-lc':{available:true}}};
-    if(target==='/api/v1/jobs?active=true&limit=100'){if(f.hold)await new Promise(resolve=>f.pending.push(resolve));if(f.failed)throw Error('offline');return {jobs:structuredClone(f.jobs)};}
-    if(target==='/api/v1/jobs?limit=30')return {jobs:structuredClone(f.jobs)};
+    if(target==='/api/v1/jobs?active=true&limit=100&summary=true'){if(f.hold)await new Promise(resolve=>f.pending.push(resolve));if(f.failed)throw Error('offline');return {jobs:f.jobs.map(summary)};}
+    if(target==='/api/v1/jobs?limit=30&summary=true')return {jobs:f.jobs.map(summary)};
     if(u.pathname==='/api/v1/catalog/home')return {groups:[{type:'albums',title:'最近播放',items:[album]}]};
     if(u.pathname==='/api/v1/catalog/library')return {groups:[{type:'library-playlists',title:'我的歌单',items:[library]}]};
     if(u.pathname==='/api/v1/catalog/library-detail')return {resource:library,tracks};

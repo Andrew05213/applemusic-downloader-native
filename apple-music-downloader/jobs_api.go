@@ -42,6 +42,7 @@ func RegisterJobRoutes(router *mux.Router, api *JobAPI) {
 	router.HandleFunc("/api/v1/jobs/{id}/cancel", api.handleCancel).Methods(http.MethodPost)
 	router.HandleFunc("/api/v1/jobs/{id}/retry", api.handleRetry).Methods(http.MethodPost)
 	router.HandleFunc("/api/v1/jobs/{id}/files", api.handleJobFiles).Methods(http.MethodGet)
+	router.HandleFunc("/api/v1/jobs/{id}/items", api.handleItemPage).Methods(http.MethodGet)
 	router.HandleFunc("/api/v1/jobs/{id}/archive", api.handleArchive).Methods(http.MethodGet)
 	router.HandleFunc("/api/v1/jobs/{id}/record", api.handleDeleteJobRecord).Methods(http.MethodDelete)
 	router.HandleFunc("/api/v1/jobs/{id}", api.handleJob).Methods(http.MethodGet, http.MethodDelete)
@@ -115,6 +116,22 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 			}
 			activeOnly = parsed
 		}
+		if raw := r.URL.Query().Get("summary"); raw != "" {
+			summary, err := strconv.ParseBool(raw)
+			if err != nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid_request", "summary must be true or false", "choose a valid summary filter")
+				return
+			}
+			if summary {
+				jobs, err := a.jobs.ListSummaries(r.Context(), activeOnly, limit)
+				if err != nil {
+					writeInternalError(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+				return
+			}
+		}
 		var jobs []Job
 		var err error
 		if activeOnly {
@@ -140,6 +157,28 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"jobs": jobs})
 	}
+}
+
+func (a *JobAPI) handleItemPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, limit := 0, 50
+	var err error
+	if q.Has("offset") {
+		offset, err = strconv.Atoi(q.Get("offset"))
+	}
+	if err == nil && q.Has("limit") {
+		limit, err = strconv.Atoi(q.Get("limit"))
+	}
+	if err != nil || offset < 0 || limit < 1 || limit > 100 {
+		writeAPIError(w, 400, "invalid_request", "invalid item page", "use offset >= 0 and a limit between 1 and 100")
+		return
+	}
+	page, err := a.jobs.ItemPage(r.Context(), mux.Vars(r)["id"], offset, limit)
+	if err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (a *JobAPI) handleJob(w http.ResponseWriter, r *http.Request) {
