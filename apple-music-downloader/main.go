@@ -1666,20 +1666,13 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		singerFoldername = strings.TrimSpace(singerFoldername)
 		fmt.Println(singerFoldername)
 	}
-	singerFolder := filepath.Join(Config.AlacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	if dl_atmos {
-		singerFolder = filepath.Join(Config.AtmosSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
-	if dl_aac {
-		singerFolder = filepath.Join(Config.AacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
+	singerFolder := collectionParent(singerFoldername)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(singerFolder, os.ModePerm)
 	album.SaveDir = singerFolder
 	var Quality string
-	if strings.Contains(Config.AlbumFolderFormat, "Quality") {
+	if Config.FolderFormat == "" && strings.Contains(Config.AlbumFolderFormat, "Quality") {
 		if dl_atmos {
 			Quality = fmt.Sprintf("%dKbps", Config.AtmosMax-2000)
 		} else if dl_aac && Config.AacType == "aac-lc" {
@@ -1745,7 +1738,7 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 	Codec, Quality = exportLabels(ctx, Codec, Quality)
 	albumFolderName = strings.NewReplacer(
 		"{ReleaseDate}", meta.Data[0].Attributes.ReleaseDate,
-		"{ReleaseYear}", meta.Data[0].Attributes.ReleaseDate[:4],
+		"{ReleaseYear}", releaseYear(meta.Data[0].Attributes.ReleaseDate),
 		"{ArtistName}", LimitString(meta.Data[0].Attributes.ArtistName),
 		"{AlbumName}", LimitString(meta.Data[0].Attributes.Name),
 		"{UPC}", meta.Data[0].Attributes.Upc,
@@ -1757,15 +1750,14 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		"{Tag}", Tag_string,
 	).Replace(Config.AlbumFolderFormat)
 
-	if strings.HasSuffix(albumFolderName, ".") {
-		albumFolderName = strings.ReplaceAll(albumFolderName, ".", "")
-	}
-	albumFolderName = strings.TrimSpace(albumFolderName)
+	albumFolderName = collectionFolderName(albumFolderName, meta.Data[0].Attributes.ArtistName, meta.Data[0].Attributes.Name, meta.Data[0].Attributes.ReleaseDate, albumId, Codec)
 	albumFolderPath := filepath.Join(singerFolder, forbiddenNames.ReplaceAllString(albumFolderName, "_"))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(albumFolderPath, os.ModePerm)
+	if err := ensureCollectionDirectory(albumFolderPath); err != nil {
+		return err
+	}
 	album.SaveName = albumFolderName
 	fmt.Println(albumFolderName)
 	if Config.SaveArtistCover {
@@ -1991,21 +1983,14 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 		singerFoldername = strings.TrimSpace(singerFoldername)
 		fmt.Println(singerFoldername)
 	}
-	singerFolder := filepath.Join(Config.AlacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	if dl_atmos {
-		singerFolder = filepath.Join(Config.AtmosSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
-	if dl_aac {
-		singerFolder = filepath.Join(Config.AacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
+	singerFolder := collectionParent(singerFoldername)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(singerFolder, os.ModePerm)
 	playlist.SaveDir = singerFolder
 
 	var Quality string
-	if strings.Contains(Config.AlbumFolderFormat, "Quality") {
+	if Config.FolderFormat == "" && strings.Contains(Config.AlbumFolderFormat, "Quality") {
 		if dl_atmos {
 			Quality = fmt.Sprintf("%dKbps", Config.AtmosMax-2000)
 		} else if dl_aac && Config.AacType == "aac-lc" {
@@ -2076,15 +2061,14 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 		"{Codec}", Codec,
 		"{Tag}", Tag_string,
 	).Replace(Config.PlaylistFolderFormat)
-	if strings.HasSuffix(playlistFolder, ".") {
-		playlistFolder = strings.ReplaceAll(playlistFolder, ".", "")
-	}
-	playlistFolder = strings.TrimSpace(playlistFolder)
+	playlistFolder = collectionFolderName(playlistFolder, meta.Data[0].Attributes.ArtistName, meta.Data[0].Attributes.Name, meta.Data[0].Attributes.ReleaseDate, playlistId, Codec)
 	playlistFolderPath := filepath.Join(singerFolder, forbiddenNames.ReplaceAllString(playlistFolder, "_"))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(playlistFolderPath, os.ModePerm)
+	if err := ensureCollectionDirectory(playlistFolderPath); err != nil {
+		return err
+	}
 	playlist.SaveName = playlistFolder
 	fmt.Println(playlistFolder)
 	covPath, err := writeCoverContext(ctx, playlistFolderPath, "cover", meta.Data[0].Attributes.Artwork.URL)

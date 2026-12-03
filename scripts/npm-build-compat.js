@@ -18,18 +18,19 @@ function prepare(root = ROOT, { checkOnly = false } = {}) {
   const canonical = fs.realpathSync(modules);
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   const plans = [];
-  let engines = 0;
+  const engines = new Set();
   for (const [relative, entry] of Object.entries(lock.packages)) {
-    const name = relative.endsWith('/minimatch') ? 'minimatch' : relative.endsWith('/glob') ? 'glob' : '';
-    if (!name) continue;
-    const expected = name === 'minimatch' ? '11.0.5' : Number(entry.version?.split('.')[0]) >= 9 ? '14.0.6' : '7.2.3';
+    const name = relative.split('/').at(-1);
+    if (!['minimatch', 'glob', 'tar'].includes(name)) continue;
+    const expected = name === 'minimatch' ? '11.0.10' : name === 'tar' ? '8.0.5' :
+      Number(entry.version?.split('.')[0]) >= 9 ? '14.0.6' : '7.2.3';
     const file = path.resolve(root, relative, 'package.json');
     if (!within(canonical, fs.realpathSync(file))) throw Error('native_build_compat_path_invalid');
     const installed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (entry.version !== expected || installed.name !== name || installed.version !== expected) throw Error('native_build_compat_engine_mismatch');
-    engines++;
+    engines.add(name);
   }
-  if (!engines) throw Error('native_build_compat_engine_missing');
+  if (engines.size !== 3) throw Error('native_build_compat_engine_missing');
   for (const patch of PATCHES) {
     let count = 0;
     for (const [relative, entry] of Object.entries(lock.packages)) {

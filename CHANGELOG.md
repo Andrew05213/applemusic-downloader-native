@@ -2,6 +2,10 @@
 
 本文件记录开发中和正式版本的用户可见变化。预发布及更早版本的原始说明见 [Releases](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
 
+## 未发布
+
+- 下载设置支持自定义专辑和歌单的文件夹名，例如 `{year} - {album}`。留空沿用原有目录结构，已下载的文件不会改名或移动。
+
 ## 1.0.5 — 2026-11-30
 
 - Windows x64 优先使用 WHPX；不支持时使用 TCG，WHPX 启动失败时自动回退到 TCG。

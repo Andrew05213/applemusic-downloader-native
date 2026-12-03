@@ -1,7 +1,7 @@
 'use strict';
 const {test,expect}=require('@playwright/test'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const renderer=pathToFileURL(path.resolve(__dirname,'../src/renderer/native-index.html')).href;
-const defaults={downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}'};
+const defaults={downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}',folderFormat:''};
 async function install(page,overrides={}){
  await page.addInitScript(({defaults,overrides})=>{
   const f=window.settingsFixture={preferences:{...defaults,...overrides},concurrency:3,calls:[],changes:[],homeTitle:'原账号推荐'};
@@ -133,6 +133,43 @@ test('Taiwan and Korea are selectable in the catalog and all region preferences'
    ...defaults,downloadRegion:value,metadataRegion:value,lyricsRegion:value,
   });
  }
+});
+
+test('folder template can be composed, saved, reloaded and reset independently of the song filename',async({page})=>{
+ await install(page,{songFileFormat:'{artist} - {title}'});
+ const folder=page.getByRole('textbox',{name:'下载文件夹名称模板',exact:true});
+ const builder=page.getByRole('group',{name:'下载文件夹名称模板'});
+ await expect(folder).toHaveValue('');
+ await folder.fill('年 - ');
+ await folder.evaluate(input=>input.setSelectionRange(0,1));
+ await builder.getByRole('button',{name:'年份',exact:true}).click();
+ await folder.press('End');
+ await builder.getByRole('button',{name:'专辑或歌单名',exact:true}).click();
+ await expect(folder).toHaveValue('{year} - {album}');
+ expect(await page.evaluate(()=>window.settingsFixture.calls.filter(c=>c.method==='PUT'))).toHaveLength(0);
+ await page.getByRole('button',{name:'保存设置',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.settingsFixture.preferences.folderFormat)).toBe('{year} - {album}');
+ await folder.fill('未保存的修改');
+ await page.getByRole('button',{name:'刷新当前目录',exact:true}).click();
+ await expect(folder).toHaveValue('{year} - {album}');
+ await expect(page.getByLabel('单曲文件名模板')).toHaveValue('{artist} - {title}');
+ await page.getByRole('button',{name:'恢复默认',exact:true}).click();
+ await expect(folder).toHaveValue('');
+});
+
+test('folder template explains invalid fields and paths without saving partial settings',async({page})=>{
+ await install(page);
+ const folder=page.getByRole('textbox',{name:'下载文件夹名称模板',exact:true});
+ for (const [value,message] of [['{track}','未知字段'],['../{album}','单个文件夹'],['...','单个文件夹'],['音'.repeat(86),'256 字节']]){
+  await folder.fill(value);
+  await page.getByRole('button',{name:'保存设置',exact:true}).click();
+  await expect(page.locator('#notice')).toContainText(message);
+  expect(await folder.evaluate(input=>input.validationMessage)).toContain(message);
+ }
+ expect(await page.evaluate(()=>window.settingsFixture.calls.filter(c=>c.method==='PUT'))).toHaveLength(0);
+ await folder.fill('{album}');
+ await page.getByRole('button',{name:'保存设置',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.settingsFixture.preferences.folderFormat)).toBe('{album}');
 });
 
 test('existing custom values survive rendering, refresh and save',async({page})=>{
