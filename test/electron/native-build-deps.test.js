@@ -48,8 +48,13 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
     assert.match(entry.integrity, /^sha512-/);
     assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.10');
   }
-  for (const [,entry] of modules('glob')) assert.ok(['7.2.3','14.0.6'].includes(entry.version));
-  assert.ok(modules('glob').some(([,e]) => e.version === '14.0.6'));
+  assert.ok(modules('glob').length > 0);
+  for (const [relative,entry] of modules('glob')) {
+    assert.equal(entry.version, '14.0.7');
+    assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/glob\/-\/glob-/);
+    assert.match(entry.integrity, /^sha512-/);
+    assert.equal(require(path.join(root,relative,'package.json')).version, '14.0.7');
+  }
   assert.ok(modules('tar').length > 0);
   for (const [relative, entry] of modules('tar')) {
     assert.equal(entry.version, '8.0.5');
@@ -60,10 +65,10 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   const spawn = modules('cross-spawn');
   assert.ok(spawn.length > 0);
   for (const [relative, entry] of spawn) {
-    assert.equal(entry.version, '7.1.0');
+    assert.equal(entry.version, '7.1.2');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/cross-spawn\/-\/cross-spawn-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '7.1.0');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '7.1.2');
   }
 });
 
@@ -166,20 +171,18 @@ test('modern glob stops reading directories when its signal aborts during the fi
   assert.equal(reads,atReject);assert.equal(reads,1);
 });
 
-test('every legacy glob keeps sync, callback, ignore, dotfile and literal-path behavior', async t => {
+test('all pinned glob copies retain sync and async matching conventions', async t => {
   const fixture=temporary(t);
   const corpus=require('../fixtures/build-glob-contracts.json');
   for(const file of corpus.files)write(fixture,file,file);
-  for(const [relative,entry] of modules('glob').filter(([,e])=>e.version==='7.2.3')){
-    const glob=require(path.join(root,relative));
+  for(const [relative] of modules('glob')){
+    const {glob,globSync}=createRequire(path.join(root,relative,'package.json'))('glob');
     for(const item of corpus.cases){
-      const options={cwd:fixture,...item.options};
+      const options={cwd:fixture,nocase:false,...item.options};
       const normalize=files=>files.map(file=>file.replaceAll('\\','/')).sort();
-      assert.deepEqual(normalize(glob.sync(item.pattern,options)),item.expected,relative+': '+item.pattern);
-      const result=await new Promise((resolve,reject)=>glob(item.pattern,options,(error,files)=>error?reject(error):resolve(files)));
-      assert.deepEqual(normalize(result),item.expected,relative+': '+item.pattern);
+      assert.deepEqual(normalize(globSync(item.pattern,options)),item.expected,relative+': '+item.pattern);
+      assert.deepEqual(normalize(await glob(item.pattern,options)),item.expected,relative+': '+item.pattern);
     }
-    assert.equal(entry.version,'7.2.3');
   }
 });
 
@@ -212,6 +215,19 @@ test('directory comparison and filelist preserve their old filtering contracts',
   const {FileList}=require('filelist');
   const list=new FileList().include(path.join(left,'**/*.js'),{dot:true,allowWindowsEscape:false}).exclude(file=>path.basename(file).startsWith('skip-'));
   assert.deepEqual(list.toArray().map(file=>path.relative(left,file).replaceAll('\\','/')).sort(),['.hidden.js','main.js','nested/歌曲.js']);
+});
+
+test('legacy rimraf callers can still remove matching paths with sync and callback APIs', async t => {
+  const fixture=temporary(t), rimraf=require('rimraf');
+  const keep=write(fixture,'keep.txt','fixture');
+  const sync=write(fixture,'sync/one.fixture','fixture');
+  const asyncFile=write(fixture,'async/two.fixture','fixture');
+  const match=name=>path.join(fixture,name,'*.fixture');
+  rimraf.sync(match('sync'));
+  await new Promise((resolve,reject)=>rimraf(match('async'),error=>error?reject(error):resolve()));
+  assert.equal(fs.existsSync(sync),false);
+  assert.equal(fs.existsSync(asyncFile),false);
+  assert.equal(fs.readFileSync(keep,'utf8'),'fixture');
 });
 
 test('legacy temp cleanup keeps literal bracketed paths and never deletes neighbors', async t => {

@@ -1,7 +1,6 @@
 'use strict';
-// Build-time API adaptation only. The matching implementation remains the
-// real, registry-integrity-locked minimatch 11; never rename an old algorithm
-// or edit package versions to silence audit. No network or subprocesses here.
+// Build-time API adaptation only. Matchers and scanners are real, integrity-
+// locked upstream packages. No fake versions, network, or subprocesses here.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -22,8 +21,7 @@ function prepare(root = ROOT, { checkOnly = false } = {}) {
   for (const [relative, entry] of Object.entries(lock.packages)) {
     const name = relative.split('/').at(-1);
     if (!['minimatch', 'glob', 'tar'].includes(name)) continue;
-    const expected = name === 'minimatch' ? '11.0.10' : name === 'tar' ? '8.0.5' :
-      Number(entry.version?.split('.')[0]) >= 9 ? '14.0.6' : '7.2.3';
+    const expected = name === 'minimatch' ? '11.0.10' : name === 'tar' ? '8.0.5' : '14.0.7';
     const file = path.resolve(root, relative, 'package.json');
     if (!within(canonical, fs.realpathSync(file))) throw Error('native_build_compat_path_invalid');
     const installed = JSON.parse(fs.readFileSync(file, 'utf8'));
