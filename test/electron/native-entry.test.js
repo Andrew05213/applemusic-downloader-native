@@ -25,6 +25,35 @@ test('export includes only numeric Lite phase summaries, separate from jobs',asy
  assert.equal(safeLiteProcessing({seen:1,streams:[{end:'close',first:{},reuse:g}]}).available,false);
 });
 
+test('export includes both sanitized Lite lookup paths and keeps legacy guests compatible',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lite-lookups-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'export.txt');
+ const playback={path:'playback',outcome:'empty_address',fallback:false};
+ const download={path:'download',outcome:'sdk_error',fallback:true,storeErrorCode:-5000,storeFailureType:7};
+ const denial={path:'playback',outcome:'authorization_denied',fallback:false,playbackErrorCode:403};
+ const mediaLookups={seen:2,lookups:[
+   {attempts:[{...playback,address:'https://PRIVATE'},{...download,rawResponse:'PRIVATE'}],trackId:'PRIVATE'},
+   {attempts:[denial],token:'PRIVATE'},
+ ]};
+ const f=ipcFixture(async target=>target==='/api/native/processing'?{seen:0,streams:[],mediaLookups}:{jobs:[]},file);
+ await f.handlers.get('native:export-diagnostics')(f.event);
+ const raw=fs.readFileSync(file,'utf8');assert.doesNotMatch(raw,/PRIVATE/);
+ assert.deepEqual(JSON.parse(raw).liteMediaLookups,{available:true,scope:'current_guest',seen:2,omitted:0,lookups:[
+   {attempts:[playback,download]},{attempts:[denial]},
+ ]});
+ const {safeLiteMediaLookups}=require('../../electron/native-diagnostics');
+ assert.deepEqual(safeLiteMediaLookups(undefined),{available:false});
+ assert.equal(safeLiteMediaLookups({seen:0,lookups:[]}).available,true);
+ for (const invalid of [
+   [{...playback,fallback:undefined},download],
+   [playback,{...download,storeFailureType:'PRIVATE'}],
+   [playback,{...download,playbackErrorCode:401}],
+   [playback,{...playback,fallback:true}],
+ ]) assert.deepEqual(safeLiteMediaLookups({seen:1,lookups:[{attempts:invalid}]}),{available:false});
+ const bounded=safeLiteMediaLookups({seen:65,lookups:Array.from({length:64},()=>({attempts:[denial]}))});
+ assert.equal(bounded.omitted,1);
+});
+
 test('actual export IPC retains the last failure after cancel and guest reset',async t=>{
  const vm=require('node:vm');const {DiagnosticJournal}=require('../../electron/native-diagnostics');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-export-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const destination=path.join(dir,'export.txt');
  const f=ipcFixture(async target=>target==='/api/native/state'?{runtime:{phase:'ready',authState:'needs_login'},session:{state:'needs_login'}}:{state:'needs_login',code:'native_auth_cancelled'},destination);

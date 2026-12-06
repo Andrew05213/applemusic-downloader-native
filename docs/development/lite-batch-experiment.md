@@ -1,6 +1,6 @@
 # Lite 小批量下载实验
 
-下载端锁定 Wrapper [`a8fb29e`](https://github.com/Andrew05213/wrapper/tree/a8fb29e78e078b4d73c07995af62410b1802fd31)，默认仍逐块发送。开发测试可以在启动桌面版之前设置 `AMDL_EXPERIMENTAL_LITE_BATCH=1`。仅全新启动读取该开关；取消变量并重新启动可回到对照组。开关不保存在设定或账号状态里，也不改变音质、选源、登录和播放器路径。
+下载端锁定 Wrapper [`c201d88`](https://github.com/Andrew05213/wrapper/tree/c201d88683472dde37e59f5acca3cb60c0276448)，默认仍逐块发送。开发测试可以在启动桌面版之前设置 `AMDL_EXPERIMENTAL_LITE_BATCH=1`。仅全新启动读取该开关；取消变量并重新启动可回到对照组。开关不保存在设定或账号状态里，也不改变音质、选源、登录和播放器路径。
 
 - 下载端先检查 v1 能力，没确认时走原有路径。每个批次最多 4 块、64 KiB，同一流、同一密钥上下文，不跨 MP4 分片；超出单批限制但合法的块仍走原单块接口。
 - Gateway 最多允许 3 个批次在途，完成准入和会话校验后释放共享媒体闸门，让播放请求能及时到达 Lite。Lite 每处理一块就释放 SDK 调度锁。批次获发一次性请求许可；Lite 在预检和每块前都通过仅在 Guest 内存在的 Unix socket 检查许可及当前会话，不会额外访问 Apple。

@@ -211,12 +211,19 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	return result, nil
 }
 func (c *Client) Processing(ctx context.Context) (processing.Snapshot, error) {
-	var s processing.Snapshot
-	raw, err := c.request(ctx, "GET", "/diagnostics/processing", nil, "", 65536)
-	if err != nil {
-		return s, err
+	var wire struct {
+		processing.Snapshot
+		MediaLookups json.RawMessage `json:"mediaLookups"`
 	}
-	if json.Unmarshal(raw, &s) != nil || s.Streams == nil || uint64(len(s.Streams)) != min(s.Seen, uint64(processing.Limit)) {
+	raw, err := c.request(ctx, "GET", "/diagnostics/processing", nil, "", 131072)
+	if err != nil {
+		return processing.Snapshot{}, err
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return processing.Snapshot{}, ErrProtocol
+	}
+	s := wire.Snapshot
+	if s.Streams == nil || uint64(len(s.Streams)) != min(s.Seen, uint64(processing.Limit)) {
 		return processing.Snapshot{}, ErrProtocol
 	}
 	for _, v := range s.Streams {
@@ -225,6 +232,10 @@ func (c *Client) Processing(ctx context.Context) (processing.Snapshot, error) {
 		default:
 			return processing.Snapshot{}, ErrProtocol
 		}
+	}
+	var lookups processing.LookupHistory
+	if len(wire.MediaLookups) > 0 && json.Unmarshal(wire.MediaLookups, &lookups) == nil && lookups.Valid() {
+		s.MediaLookups = &lookups
 	}
 	return s, nil
 }

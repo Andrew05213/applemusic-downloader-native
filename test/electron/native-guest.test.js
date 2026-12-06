@@ -15,8 +15,8 @@ test('native guest inputs pin sources, package snapshot and QEMU publisher diges
   const lock = require('../../native-runtime/inputs.lock.json');
   assert.equal(lock.wrapper.repository, 'https://github.com/Andrew05213/wrapper');
   assert.equal(lock.wrapper.branch, 'work');
-  assert.equal(lock.wrapper.commit, 'a8fb29e78e078b4d73c07995af62410b1802fd31');
-  assert.equal(lock.wrapper.sha256, 'b5432266299425d9541977311eb479833111014e326b20af15a9ad6e3992ea0b');
+  assert.equal(lock.wrapper.commit, 'c201d88683472dde37e59f5acca3cb60c0276448');
+  assert.equal(lock.wrapper.sha256, 'a0773e59243bafac51ae755a044d2f63333c306c1b6ebf64f8acf1cf72064a90');
   assert.equal(lock.wrapper.caBundleSHA256, '427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285');
   assert.equal(lock.wrapper.url, 'https://codeload.github.com/Andrew05213/wrapper/tar.gz/'+lock.wrapper.commit);
   assert.equal(lock.wrapper.cacheName, 'wrapper-andrew05213-'+lock.wrapper.commit.slice(0,8)+'.tar.gz');
