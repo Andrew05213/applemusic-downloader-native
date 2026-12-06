@@ -17,7 +17,7 @@ const { VERSION } = require('../../electron/native-version');
 const { NativeCache, catalogTarget, artworkHandler } = require('../../electron/native-cache');
 protocol?.registerSchemesAsPrivileged?.([{scheme:'amdl-artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 let cache;
-const {DiagnosticJournal, runtimeCodes, safeRuntime, safeDownloadTasks, safeLiteProcessing}=require('../../electron/native-diagnostics');
+const {DiagnosticJournal, runtimeCodes, safeRuntime, safeDownloadTasks, safeLiteProcessing, safeLiteMediaLookups}=require('../../electron/native-diagnostics');
 function startupFailed() {
   const stage = bootTrace?.fail() || 'entry';
   try { dialog.showErrorBox('下载器未能启动', '启动阶段：' + stage + '。请提供本次启动时间以便排查。'); }
@@ -265,6 +265,7 @@ async function exportDiagnostics(window) {
     session: safeSession(runtime && runtime.phase !== 'failed' ? snapshot.session : state),
     runtime: runtime || lastRuntime || {phase:'unavailable'}, diagnostics:journal?.snapshot()||{events:[]},
     liteProcessing: safeLiteProcessing(usable() ? processing : undefined),
+    liteMediaLookups: safeLiteMediaLookups(usable() ? processing?.mediaLookups : undefined),
     downloadTasks: safeDownloadTasks(usable() ? recentJobs : undefined) };
   fs.writeFileSync(result.filePath, JSON.stringify(safe, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 }); return true;
 }

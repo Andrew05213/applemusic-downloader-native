@@ -22,7 +22,7 @@ import (
 	"github.com/Andrew05213/applemusic_downloader/internal/nativebatch"
 )
 
-const WrapperCommit = "a8fb29e78e078b4d73c07995af62410b1802fd31"
+const WrapperCommit = "c201d88683472dde37e59f5acca3cb60c0276448"
 
 var (
 	ErrBundleMissing  = errors.New("native_bundle_missing")

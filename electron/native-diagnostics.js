@@ -145,4 +145,30 @@ function safeLiteProcessing(input) {
   }
   return {available:true,scope:'current_guest',seen:input.seen,omitted:input.seen-streams.length,streams};
 }
-module.exports={STAGES,CODES,OUTCOMES,APPLE_CODES,safeEvent,sanitizeDiagnostics,DiagnosticJournal,runtimeCodes,safeRuntime,guestBootEvents,safeDownloadTasks,safeLiteProcessing};
+const lookupOutcomes = new Set(['success','sdk_no_response','sdk_error','authorization_denied','no_resource','empty_address','sdk_exception']);
+function safeLiteMediaLookups(input) {
+  if (!Number.isSafeInteger(input?.seen) || input.seen<0 || !Array.isArray(input.lookups) ||
+      input.lookups.length!==Math.min(64,input.seen)) return {available:false};
+  const lookups=[];
+  for (const lookup of input.lookups) {
+    if (!Array.isArray(lookup?.attempts) || lookup.attempts.length<1 || lookup.attempts.length>2) return {available:false};
+    const attempts=[];
+    for (const [index,a] of lookup.attempts.entries()) {
+      if (!['playback','download'].includes(a?.path) || !lookupOutcomes.has(a.outcome) || a.fallback!==(index===1) ||
+          (index===1 && a.path===attempts[0].path)) return {available:false};
+      const playback=a.path==='playback';
+      if ((playback && (a.storeErrorCode!==undefined || a.storeFailureType!==undefined)) ||
+          (!playback && (a.playbackErrorCode!==undefined || a.outcome==='authorization_denied'))) return {available:false};
+      const item={path:a.path,outcome:a.outcome,fallback:a.fallback};
+      for (const key of ['playbackErrorCode','storeErrorCode','storeFailureType']) {
+        if (a[key]===undefined) continue;
+        if (!Number.isInteger(a[key]) || a[key]<-2147483648 || a[key]>2147483647) return {available:false};
+        item[key]=a[key];
+      }
+      attempts.push(item);
+    }
+    lookups.push({attempts});
+  }
+  return {available:true,scope:'current_guest',seen:input.seen,omitted:input.seen-lookups.length,lookups};
+}
+module.exports={STAGES,CODES,OUTCOMES,APPLE_CODES,safeEvent,sanitizeDiagnostics,DiagnosticJournal,runtimeCodes,safeRuntime,guestBootEvents,safeDownloadTasks,safeLiteProcessing,safeLiteMediaLookups};

@@ -2,6 +2,8 @@ package guestagent
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"regexp"
 	"strconv"
 	"sync"
@@ -11,12 +13,17 @@ import (
 
 const groupPattern = `requests=([0-9]+) bytes=([0-9]+) completed_bytes=([0-9]+)(?: sdk_calls=([0-9]+))? wait_ns=([0-9]+) create_ns=([0-9]+) copy_ns=([0-9]+) sdk_ns=([0-9]+) held_ns=([0-9]+) bytes_per_second=([0-9]+)`
 
-var summaryPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} \[INFO \] native_stream_summary end=(close|idle|failure|shutdown)(?: transport_requests=([0-9]+))? first=\{` + groupPattern + `\} reuse=\{` + groupPattern + `\}$`)
+const liteLogTime = `^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} `
+
+var summaryPattern = regexp.MustCompile(liteLogTime + `\[INFO \] native_stream_summary end=(close|idle|failure|shutdown)(?: transport_requests=([0-9]+))? first=\{` + groupPattern + `\} reuse=\{` + groupPattern + `\}$`)
+var lookupPattern = regexp.MustCompile(liteLogTime + `\[(?:DEBUG|INFO |WARN )\] m3u8_lookup (\[.*\])$`)
 
 type ProcessingHistory struct {
-	mu   sync.Mutex
-	seen uint64
-	ring [processing.Limit]processing.Summary
+	mu         sync.Mutex
+	seen       uint64
+	ring       [processing.Limit]processing.Summary
+	lookupSeen uint64
+	lookupRing [processing.Limit]processing.Lookup
 }
 
 func (h *ProcessingHistory) Snapshot() processing.Snapshot {
@@ -27,10 +34,19 @@ func (h *ProcessingHistory) Snapshot() processing.Snapshot {
 	for i := h.seen - n; i < h.seen; i++ {
 		r.Streams = append(r.Streams, h.ring[i%processing.Limit])
 	}
+	n = min(h.lookupSeen, uint64(len(h.lookupRing)))
+	r.MediaLookups = &processing.LookupHistory{Seen: h.lookupSeen, Lookups: make([]processing.Lookup, 0, n)}
+	for i := h.lookupSeen - n; i < h.lookupSeen; i++ {
+		r.MediaLookups.Lookups = append(r.MediaLookups.Lookups, h.lookupRing[i%processing.Limit])
+	}
 	return r
 }
 
 func (h *ProcessingHistory) accept(line []byte) {
+	if bytes.Contains(line, []byte("m3u8_lookup ")) {
+		h.acceptLookup(line)
+		return
+	}
 	if !bytes.Contains(line, []byte("native_stream_summary ")) {
 		return
 	}
@@ -63,6 +79,23 @@ func (h *ProcessingHistory) accept(line []byte) {
 	defer h.mu.Unlock()
 	h.ring[h.seen%processing.Limit] = s
 	h.seen++
+}
+
+func (h *ProcessingHistory) acceptLookup(line []byte) {
+	m := lookupPattern.FindSubmatch(line)
+	if m == nil {
+		return
+	}
+	d := json.NewDecoder(bytes.NewReader(m[1]))
+	d.DisallowUnknownFields()
+	var lookup processing.Lookup
+	if d.Decode(&lookup.Attempts) != nil || d.Decode(new(any)) != io.EOF || !lookup.Valid() {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lookupRing[h.lookupSeen%processing.Limit] = lookup
+	h.lookupSeen++
 }
 
 // One writer per child: partial lines cannot cross process lifetimes.

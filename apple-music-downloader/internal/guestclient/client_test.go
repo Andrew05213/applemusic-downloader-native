@@ -14,6 +14,47 @@ import (
 	"github.com/Andrew05213/applemusic_downloader/internal/nativeauth"
 )
 
+func TestProcessingKeepsLegacyStreamsAndValidatesAdditiveLookupHistory(t *testing.T) {
+	for _, tt := range []struct {
+		name, extra string
+		available   bool
+	}{
+		{"legacy", "", false},
+		{"current", `,"mediaLookups":{"seen":1,"lookups":[{"attempts":[{"path":"playback","outcome":"authorization_denied","fallback":false,"playbackErrorCode":401,"address":"PRIVATE"}]}]}`, true},
+		{"empty", `,"mediaLookups":{"seen":0,"lookups":[]}`, true},
+		{"invalid code", `,"mediaLookups":{"seen":1,"lookups":[{"attempts":[{"path":"playback","outcome":"sdk_error","fallback":false,"playbackErrorCode":"PRIVATE"}]}]}`, false},
+		{"invalid length", `,"mediaLookups":{"seen":2,"lookups":[]}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.RequestURI() != "/diagnostics/processing" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 64) {
+					t.Error("processing diagnostics request not private and read-only")
+				}
+				_, _ = w.Write([]byte(`{"seen":1,"streams":[{"end":"close","first":{"sdk_ns":42},"reuse":{}}]` + tt.extra + "}"))
+			}))
+			defer server.Close()
+			_, rawPort, _ := net.SplitHostPort(server.Listener.Addr().String())
+			port, _ := strconv.Atoi(rawPort)
+			c, err := New(port, strings.Repeat("a", 64))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			s, err := c.Processing(context.Background())
+			if err != nil || s.Seen != 1 || len(s.Streams) != 1 || s.Streams[0].First.SDK != 42 ||
+				(s.MediaLookups != nil) != tt.available {
+				t.Fatal("stream or lookup compatibility failed", err)
+			}
+			if tt.name == "current" {
+				raw, _ := json.Marshal(s)
+				if strings.Contains(string(raw), "PRIVATE") || !strings.Contains(string(raw), `"playbackErrorCode":401`) {
+					t.Fatal("unsanitized or missing lookup evidence")
+				}
+			}
+		})
+	}
+}
+
 func TestPlaybackPriorityHeaderIsExplicitAndDoesNotMarkDownloads(t *testing.T) {
 	var headers []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

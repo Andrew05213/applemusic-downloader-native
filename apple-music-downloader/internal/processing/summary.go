@@ -22,6 +22,7 @@ type Summary struct {
 	Reuse             Totals `json:"reuse"`
 }
 type Snapshot struct {
-	Seen    uint64    `json:"seen"`
-	Streams []Summary `json:"streams"`
+	Seen         uint64         `json:"seen"`
+	Streams      []Summary      `json:"streams"`
+	MediaLookups *LookupHistory `json:"mediaLookups,omitempty"`
 }
