@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, session, protocol, shell, net: electronNet } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, session, protocol, shell, net: electronNet } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -47,6 +47,21 @@ function isolated(win, expected) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event, target) => { if (target !== expected) event.preventDefault(); });
   win.webContents.on('will-redirect', (event) => event.preventDefault());
+}
+function bindURLMenu(win) {
+  win.webContents.on('context-menu', (event, params) => {
+    if (params.pageURL !== nativeURL || (params.frameURL && params.frameURL !== nativeURL) ||
+        !params.isEditable || params.formControlType !== 'input-url') return;
+    event.preventDefault();
+    const flags = params.editFlags;
+    Menu.buildFromTemplate([
+      { label: '剪切', role: 'cut', enabled: flags.canCut },
+      { label: '复制', role: 'copy', enabled: flags.canCopy },
+      { label: '粘贴', role: 'paste', enabled: flags.canPaste },
+      { type: 'separator' },
+      { label: '全选', role: 'selectAll', enabled: flags.canSelectAll },
+    ]).popup({ window: win });
+  });
 }
 async function unusedPort() { const server = net.createServer(); await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); }); const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port; }
 async function revealMain() {
@@ -290,6 +305,7 @@ app.whenReady().then(async () => {
   owner = new BrowserWindow({ icon:appIcon, show: false, width: 1440, height: 900, minWidth: 760, minHeight: 560, ...(process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{color:'#29292b',symbolColor:'#c1c1ca',height:60}}:{}), backgroundColor: '#202020', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
   owner.setTitle('Apple Music Downloader Native · '+VERSION);
   owner.setMenuBarVisibility(false); isolated(owner, nativeURL);
+  bindURLMenu(owner);
   const ownerID = owner.webContents.id;
   login = new NativeLoginCoordinator({ createWindow: () => {
     const win = new BrowserWindow({ icon:appIcon, parent: owner, width: 460, height: 560, resizable: false, title: '登录 Apple Music', backgroundColor: '#202024', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });

@@ -2,13 +2,37 @@
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');
 const {nativeLaunch}=require('../../electron/start-native');
 const root=path.resolve(__dirname,'../..');
-function ipcFixture(apiOverride,savePath) {
+function ipcFixture(apiOverride,savePath,Menu) {
  const vm=require('node:vm');const handlers=new Map();const requests=[];const frame={url:'file:///fixture/native-login.html'};const webContents={mainFrame:frame};const win={webContents,isDestroyed:()=>false};
- const context=vm.createContext({require(name){if(name==='electron')return {app:{whenReady:()=>new Promise(()=>{}),on(){}},dialog:{showSaveDialog:async()=>({canceled:false,filePath:savePath})},ipcMain:{handle:(name,handler)=>handlers.set(name,handler)}};if(name==='../../electron/native-service')return {NativeService:class{},allowedAPI:require('../../electron/native-service').allowedAPI};if(name==='../../electron/native-login')return require('../../electron/native-login');if(name==='../../electron/native-version')return {VERSION:'fixture'};return require(name);},__dirname:path.join(root,'src/main'),process,console,URL,setInterval,clearInterval,fixtureWindow:win,fixtureAPI:async(target,options)=>{requests.push({target,options});return apiOverride?apiOverride(target,options):{state:'authenticating',secret:'SENTINEL'};}});
+ const context=vm.createContext({require(name){if(name==='electron')return {Menu,app:{whenReady:()=>new Promise(()=>{}),on(){}},dialog:{showSaveDialog:async()=>({canceled:false,filePath:savePath})},ipcMain:{handle:(name,handler)=>handlers.set(name,handler)}};if(name==='../../electron/native-service')return {NativeService:class{},allowedAPI:require('../../electron/native-service').allowedAPI};if(name==='../../electron/native-login')return require('../../electron/native-login');if(name==='../../electron/native-version')return {VERSION:'fixture'};return require(name);},__dirname:path.join(root,'src/main'),process,console,URL,setInterval,clearInterval,fixtureWindow:win,fixtureAPI:async(target,options)=>{requests.push({target,options});return apiOverride?apiOverride(target,options):{state:'authenticating',secret:'SENTINEL'};}});
  vm.runInContext(fs.readFileSync(path.join(root,'src/main/native-main.js'),'utf8'),context);
  vm.runInContext('login={window:fixtureWindow,observe(){}};service={api:fixtureAPI};bindIPC();',context);
  frame.url=vm.runInContext('loginURL',context);return {handlers,requests,event:{sender:webContents,senderFrame:frame},context};
 }
+
+test('manual URL menu uses native edit roles only in the editable main-page URL field',()=>{
+ const win={webContents:new (require('node:events').EventEmitter)()};
+ const menus=[];
+ const vm=require('node:vm'),{context,requests}=ipcFixture(null,null,{
+   buildFromTemplate:items=>({popup:opts=>menus.push({items,opts})})
+ });
+ vm.runInContext('bindURLMenu',context)(win);
+ const url=vm.runInContext('nativeURL',context);
+ const params={pageURL:url,frameURL:url,isEditable:true,formControlType:'input-url',
+   editFlags:{canCut:false,canCopy:false,canPaste:true,canSelectAll:true}};
+ const show=overrides=>win.webContents.emit('context-menu',{preventDefault(){}},{...params,...overrides});
+ for(const other of [{pageURL:'other'},{frameURL:'other'},{formControlType:'input-password'},{isEditable:false}])show(other);
+ assert.equal(menus.length,0);
+ show({});
+ assert.equal(menus[0].opts.window,win);
+ assert.deepEqual(Array.from(menus[0].items,x=>x.role||x.type),['cut','copy','paste','separator','selectAll']);
+ assert.equal(menus[0].items[2].label,'粘贴');
+ assert.equal(menus[0].items[2].enabled,true);
+ assert.equal(menus[0].items[0].enabled,false);
+ show({frameURL:'',editFlags:{canPaste:false}});
+ assert.equal(menus[1].items[2].enabled,false);
+ assert.equal(requests.length,0);
+});
 
 test('export includes only numeric Lite phase summaries, separate from jobs',async t=>{
  const d=fs.mkdtempSync(path.join(os.tmpdir(),'lite-metrics-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));

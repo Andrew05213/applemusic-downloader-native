@@ -1029,10 +1029,13 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 		return ctx.Err()
 	}
 	fmt.Printf("Track %d of %d: %s\n", track.TaskNum, track.TaskTotal, track.Type)
-	//提前获取到的播放列表下track所在的专辑信息
 	if track.PreType == "playlists" && Config.UseSongInfoForPlaylist {
-		if err := track.GetAlbumDataContext(ctx, token); err != nil && ctx.Err() != nil {
-			return ctx.Err()
+		track.SeedPlaylistAlbum()
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = track.GetAlbumDataContext(probe, token)
+		cancel()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 	}
 	//mv dl dev
@@ -2207,17 +2210,13 @@ func writeMP4TagsContext(ctx context.Context, track *task.Track, lrc, coverPath 
 		t.AlbumSort = track.PlaylistData.Attributes.Name
 		t.AlbumArtist = track.PlaylistData.Attributes.ArtistName
 		t.AlbumArtistSort = track.PlaylistData.Attributes.ArtistName
-	} else if (track.PreType == "playlists" || track.PreType == "stations") && Config.UseSongInfoForPlaylist {
-		t.DiscTotal = int16(track.DiscTotal)
-		t.TrackTotal = int16(track.AlbumData.Attributes.TrackCount)
-		t.AlbumArtist = track.AlbumData.Attributes.ArtistName
-		t.AlbumArtistSort = track.AlbumData.Attributes.ArtistName
-		t.Custom["UPC"] = track.AlbumData.Attributes.Upc
-		t.Custom["LABEL"] = track.AlbumData.Attributes.RecordLabel
-		t.Date = track.AlbumData.Attributes.ReleaseDate
-		t.Copyright = track.AlbumData.Attributes.Copyright
-		t.Publisher = track.AlbumData.Attributes.RecordLabel
 	} else {
+		if track.PreType == "playlists" || track.PreType == "stations" {
+			t.Custom["LABEL"] = track.AlbumData.Attributes.RecordLabel
+			if t.Album == "" {
+				t.Album, t.AlbumSort = track.AlbumData.Attributes.Name, track.AlbumData.Attributes.Name
+			}
+		}
 		t.DiscTotal = int16(track.DiscTotal)
 		t.TrackTotal = int16(track.AlbumData.Attributes.TrackCount)
 		t.AlbumArtist = track.AlbumData.Attributes.ArtistName

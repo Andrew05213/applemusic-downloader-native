@@ -1,7 +1,7 @@
 'use strict';
 const {test,expect}=require('@playwright/test'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const renderer=pathToFileURL(path.resolve(__dirname,'../src/renderer/native-index.html')).href;
-const defaults={downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}',folderFormat:''};
+const defaults={downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:true,alacMax:192000,songFileFormat:'{title}',folderFormat:''};
 async function install(page,overrides={}){
  await page.addInitScript(({defaults,overrides})=>{
   const f=window.settingsFixture={preferences:{...defaults,...overrides},concurrency:3,calls:[],changes:[],homeTitle:'原账号推荐'};
@@ -98,6 +98,20 @@ for(const target of ['aac-lc','flac','mp3']) test(`keyboard selection of ${targe
  await page.getByRole('button',{name:'保存设置',exact:true}).click();await expect(page.locator('#notice')).toHaveText('设置已保存，下一个任务生效。');
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('native-v2-download-defaults')))).toEqual({quality:target,existing:'skip'});
  await page.reload();await expect(page.getByLabel('默认音质')).toHaveValue(target);
+});
+
+test('playlist tag choice explains overrides and restores the album default',async({page})=>{
+ await install(page,{useSongInfoForPlaylist:false});
+ const option=page.getByRole('checkbox',{name:'歌单保留原专辑标签和曲序'});
+ await expect(option).not.toBeChecked();
+ await expect(page.locator('#playlist-tag-hint')).toBeVisible();
+ await option.check();
+ await expect(page.locator('#playlist-tag-hint')).toBeHidden();
+ await page.getByRole('button',{name:'保存设置',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.settingsFixture.preferences.useSongInfoForPlaylist)).toBe(true);
+ await option.uncheck();
+ await page.getByRole('button',{name:'恢复默认',exact:true}).click();
+ await expect(option).toBeChecked();
 });
 
 test('friendly labels preserve the original API values and numeric sampling rate',async({page})=>{
