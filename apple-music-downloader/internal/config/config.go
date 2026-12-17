@@ -95,7 +95,7 @@ func Defaults() structs.ConfigSet {
 		AlacMax:                 192000,
 		AtmosMax:                2768,
 		LimitMax:                200,
-		UseSongInfoForPlaylist:  false,
+		UseSongInfoForPlaylist:  true,
 		DlAlbumcoverForPlaylist: false,
 		MVAudioType:             "atmos",
 		MVMax:                   2160,

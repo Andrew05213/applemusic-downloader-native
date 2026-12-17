@@ -30,28 +30,55 @@
       "to": "{ default: require(\"minimatch\").minimatch }"
     },
     {
-      "package": "glob",
-      "version": "7.2.3",
-      "unmodifiedVersions": ["14.0.6"],
-      "file": "glob.js",
-      "beforeSHA256": "b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1",
-      "afterSHA256": "4caeca5af34b662a1598d6975bf6541a478443e6e79765095cf24479c3dbcaa4",
+      "package": "@electron/asar",
+      "version": "3.4.1",
+      "unmodifiedVersions": [
+        "4.3.1"
+      ],
+      "file": "lib/crawlfs.js",
       "edits": [
-        {"from": "var rawGlob = pn._glob", "to": "var rawGlob = pn.pattern", "count": 1},
-        {"from": "e.match(pn)", "to": "pn.test(e)", "count": 2}
-      ]
+        {
+          "from": "const glob = (0, util_1.promisify)(glob_1.glob);",
+          "to": "const glob = glob_1.glob;",
+          "count": 1
+        },
+        {
+          "from": "const crawled = await glob(dir, options);",
+          "to": "const crawled = (await glob(dir, { windowsPathsNoEscape: true, nocase: false, ...options })).sort();",
+          "count": 1
+        }
+      ],
+      "beforeSHA256": "d12dc17a359baebd2f35a7057e1af4dbc15779a478aa6a767afee77027f2aa5e",
+      "afterSHA256": "5ba821019d1bb4e2da4788bfa10f901f909ed7a30d7c83b95692556e2178b6ac"
     },
     {
-      "package": "glob",
-      "version": "7.2.3",
-      "unmodifiedVersions": ["14.0.6"],
-      "file": "sync.js",
-      "beforeSHA256": "0f61227f4b55297f1ad16798c53e6a6dd55d633856f153133716413b7c5f61ad",
-      "afterSHA256": "fea0ef6613ef0bcb7d103a37383cecb80f12797539e4c76604d57d5e15bce7a5",
+      "package": "rimraf",
+      "version": "2.6.3",
+      "file": "rimraf.js",
       "edits": [
-        {"from": "var rawGlob = pn._glob", "to": "var rawGlob = pn.pattern", "count": 1},
-        {"from": "e.match(pn)", "to": "pn.test(e)", "count": 2}
-      ]
+        {
+          "from": "var glob = require(\"glob\")",
+          "to": "var glob = require(\"glob\")\nvar globOptions = options => ({ windowsPathsNoEscape: process.platform === \"win32\", magicalBraces: true, nocase: false, ...options })",
+          "count": 1
+        },
+        {
+          "from": "glob.hasMagic(p)",
+          "to": "glob.hasMagic(p, globOptions(options.glob))",
+          "count": 2
+        },
+        {
+          "from": "glob(p, options.glob, afterGlob)",
+          "to": "glob.glob(p, globOptions(options.glob)).then(files => afterGlob(null, files), afterGlob)",
+          "count": 1
+        },
+        {
+          "from": "glob.sync(p, options.glob)",
+          "to": "glob.globSync(p, globOptions(options.glob))",
+          "count": 1
+        }
+      ],
+      "beforeSHA256": "4a30896f41d473914b98aeb99d2d7a2c6c3722ac0e87e2532adca188628bef84",
+      "afterSHA256": "113cf3fec5d2fca9c12d6117c1d1d37eaeef14cb6b9b0a9a96844ca6f04e0564"
     }
   ]
 }

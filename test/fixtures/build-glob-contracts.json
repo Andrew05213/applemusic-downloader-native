@@ -9,6 +9,6 @@
     {"pattern":"literal[[]1].txt","options":{},"expected":["literal[1].txt"]},
     {"pattern":"*.js","options":{"matchBase":true,"nodir":true},"expected":["main.js","nested/歌曲 (Live).js"]},
     {"pattern":"nested","options":{"mark":true},"expected":["nested/"]},
-    {"pattern":"missing-*","options":{"nonull":true},"expected":["missing-*"]}
+    {"pattern":"missing-*","options":{},"expected":[]}
   ]
 }

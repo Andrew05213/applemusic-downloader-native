@@ -44,6 +44,10 @@ func TestDownloadPreferencesPersistResetAndStrictAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := runtimeconfig.PreferencesFromConfig(runtimeconfig.Defaults())
+	if !p.UseSongInfoForPlaylist {
+		t.Fatal("new installs must preserve original album tags")
+	}
+	p.UseSongInfoForPlaylist = false // an explicit opt-out survives a restart
 	p.DownloadRegion = "cn"
 	p.MetadataRegion = "us"
 	p.SaveLyrics = false

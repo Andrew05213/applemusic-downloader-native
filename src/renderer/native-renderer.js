@@ -830,10 +830,17 @@
   // Reuse the built-in catalog storefronts, before session-specific options can be appended.
   const regionChoices = { '': '自动', ...Object.fromEntries([...$('region').options].map(option => [option.value, option.textContent])) };
   const regionValues = Object.keys(regionChoices);
-  const fields = [['downloadRegion','下载地区',regionValues],['metadataRegion','元数据匹配地区',regionValues],['lyricsRegion','歌词地区',regionValues],['language','元数据语言',['','zh-CN','zh-TW','en-US','ja']],['lyricsType','歌词类型',['lyrics','syllable-lyrics']],['lyricsFormat','歌词格式',['lrc','ttml']],['coverFormat','封面格式',['jpg','png']],['coverSize','封面尺寸',['500x500','1000x1000','3000x3000','5000x5000']],['alacMax','ALAC 采样率上限',[44100,48000,96000,192000]],['saveLyrics','保存歌词文件'],['embedLyrics','嵌入歌词'],['embedCover','嵌入封面'],['saveArtistCover','保存艺人封面'],['saveAnimatedArtwork','保存动态封面'],['useSongInfoForPlaylist','使用专辑曲序']];
+  const fields = [['downloadRegion','下载地区',regionValues],['metadataRegion','元数据匹配地区',regionValues],['lyricsRegion','歌词地区',regionValues],['language','元数据语言',['','zh-CN','zh-TW','en-US','ja']],['lyricsType','歌词类型',['lyrics','syllable-lyrics']],['lyricsFormat','歌词格式',['lrc','ttml']],['coverFormat','封面格式',['jpg','png']],['coverSize','封面尺寸',['500x500','1000x1000','3000x3000','5000x5000']],['alacMax','ALAC 采样率上限',[44100,48000,96000,192000]],['saveLyrics','保存歌词文件'],['embedLyrics','嵌入歌词'],['embedCover','嵌入封面'],['saveArtistCover','保存艺人封面'],['saveAnimatedArtwork','保存动态封面'],['useSongInfoForPlaylist','歌单保留原专辑标签和曲序']];
   const preferenceChoices={downloadRegion:regionChoices,metadataRegion:{...regionChoices,'':'自动 · 跟随账号地区'},lyricsRegion:regionChoices,language:{'':'自动 · 跟随歌曲语言','zh-CN':'简体中文','zh-TW':'繁体中文','en-US':'英语',ja:'日语'},lyricsType:{lyrics:'逐行歌词','syllable-lyrics':'逐字歌词'},lyricsFormat:{lrc:'LRC',ttml:'TTML'},coverFormat:{jpg:'JPG',png:'PNG'},coverSize:{'500x500':'500 × 500 px','1000x1000':'1000 × 1000 px','3000x3000':'3000 × 3000 px','5000x5000':'5000 × 5000 px'},alacMax:{44100:'44.1 kHz',48000:'48 kHz',96000:'96 kHz',192000:'192 kHz'}};
   const preferenceLabel=(key,value)=>Object.hasOwn(preferenceChoices[key]||{},String(value))?preferenceChoices[key][String(value)]:String(value);
   function drawPreferences(value) { state.preferences = value; $('preference-fields').replaceChildren(); for (const [key, label, options] of fields) { const field = node('label', label, options ? '' : 'check'); const control = node(options ? 'select' : 'input'); control.dataset.preference = key; if (options) { for (const choice of options) { const option = node('option', preferenceLabel(key,choice)); option.value = String(choice); control.append(option); } if (![...control.options].some(option => option.value === String(value[key]))) { const option = node('option', preferenceLabel(key,value[key])); option.value = String(value[key]); control.append(option); } control.value = String(value[key]); } else { control.type = 'checkbox'; control.checked = value[key]; } field.append(control); $('preference-fields').append(field); } $('filename').value = value.songFileFormat;
+    const albumTags = $('preference-fields').querySelector('[data-preference="useSongInfoForPlaylist"]');
+    const hint = node('p', '关闭后，歌单名称和排序会替代原专辑名和曲序。文件名排序不受影响。');
+    hint.id = 'playlist-tag-hint';
+    albumTags.setAttribute('aria-describedby', hint.id);
+    $('preference-fields').append(hint);
+    albumTags.onchange = () => { hint.hidden = albumTags.checked; };
+    albumTags.onchange();
     $('folder-format').value = value.folderFormat ?? '';
     $('folder-format').setCustomValidity('');
   }

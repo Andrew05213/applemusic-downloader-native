@@ -142,6 +142,8 @@ type SongRespData struct {
 						Kind string `json:"kind"`
 					} `json:"playParams"`
 					ReleaseDate string `json:"releaseDate"`
+					Copyright   string `json:"copyright"`
+					RecordLabel string `json:"recordLabel"`
 					TrackCount  int    `json:"trackCount"`
 					Upc         string `json:"upc"`
 					URL         string `json:"url"`

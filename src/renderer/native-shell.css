@@ -147,6 +147,7 @@
 /* Keep real select controls: keyboard, type-ahead and setting values stay native.
    Customizable pickers render in the top layer, outside the scrolling settings. */
 #settings-view .setting-grid label{min-inline-size:0}
+#playlist-tag-hint{grid-column:1/-1;margin:-10px 0 0;color:#b8b8c4;font-size:12px;line-height:1.5}
 #settings-view .setting-grid input:not([type=checkbox]){min-block-size:40px;font-size:13px;border-radius:8px}
 #settings-view select{
  appearance:none;inline-size:100%;min-block-size:40px;min-inline-size:0;
