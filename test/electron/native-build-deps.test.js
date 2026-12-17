@@ -72,6 +72,18 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   }
 });
 
+test('build tools resolve patched semver without changing their expected major', () => {
+  for (const [consumer, version] of [
+    ['app-builder-lib', '7.8.6'],
+    ['app-builder-lib/node_modules/@electron/get', '6.3.2'],
+    ['tiny-async-pool', '5.7.3'],
+  ]) {
+    const from = createRequire(path.join(root, 'node_modules', consumer, 'package.json'));
+    assert.equal(from('semver/package.json').version, version, consumer);
+    assert.equal(from('semver').satisfies('1.2.3', '^1.2.0'), true);
+  }
+});
+
 test('compatibility preparation is idempotent and rejects unknown bytes before any write', t => {
   const fixture = compatibilityFixture(t);
   assert.throws(() => prepare(fixture, {checkOnly:true}), /not_prepared/);
