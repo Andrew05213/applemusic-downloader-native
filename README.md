@@ -11,33 +11,30 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.4">下载 1.0.4 正式版</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/USER-GUIDE.md">使用指南</a> · <a href="docs/development/README.md">开发文档</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues">问题反馈</a>
+  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest">下载最新正式版</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/USER-GUIDE.md">使用指南</a> · <a href="docs/development/README.md">开发文档</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues">问题反馈</a>
 </p>
 
 ## 功能
 
 - **浏览与搜索**：首页推荐、新发现、歌单、专辑和音乐人详情，支持页面缓存与预加载。
 - **播放**：AAC 分片流式播放，支持进度拖动；完整播放不可用时回退到试听。
-- **下载**：默认 ALAC，支持并行队列、实时速度与进度、失败重试、会话临时复验失败后的选择性恢复，以及原生动态封面下载。
+- **下载**：默认 ALAC，支持并行队列、实时速度与进度、失败重试和动态封面。任务暂停后可点击「继续」，只处理未完成的曲目。
+- **格式转换**：在「设置与状态 → 默认音质」中可选 FLAC 或 320 kbps MP3。两者均由 ALAC 转换，缺少无损音源时不会自动降级。FLAC 保留原采样率、位深和声道，MP3 为有损格式。安装包已包含 FFmpeg。
 - **文件管理**：选择保存位置、点击生成文件名模板、定位文件夹，分别支持仅删除任务或同时删除文件。
 - **登录**：原生界面展示 Apple 验证提示、按钮和必要输入，支持受信任设备验证码、重试与取消；手机号可选择国家区号，默认中国大陆 `+86`，已有国际区号不会重复添加，邮箱保持原样。
 - **界面**：窗口宽度为 900px 及以下时自动收为图标导航栏，拉宽后按原有展开偏好恢复；窄窗口搜索使用独立内容行，不遮挡正文。
 
 播放、下载和目录可用性取决于账号授权、订阅与地区；部分资源可能不可用。
 
-开发版的「设置与状态 → 默认音质」还可选择 FLAC 或 320 kbps MP3。两者都从 ALAC 转换；没有无损音源时不会自动降级。FLAC 保留原采样率、位深和声道，MP3 为有损格式。转换工具随 Windows 安装包提供，无需另装 FFmpeg、配置环境变量或在首次使用时联网下载工具。
-
 ## 下载与安装
 
-当前正式版为 **1.0.4**，适用于 Windows x64：
+**正式版 1.0.5（Windows x64，推荐）**：[下载安装包](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.5/AppleMusicDownloader-1.0.5-Setup.exe) · [SHA-256 校验文件](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.5/AppleMusicDownloader-1.0.5-Setup.exe.sha256) · [发布说明](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5)
 
-- [下载安装包](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.4/AppleMusicDownloader-1.0.4-Setup.exe)
-- [下载 SHA-256 校验文件](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.4/AppleMusicDownloader-1.0.4-Setup.exe.sha256)
-- [1.0.4 发布说明](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.4) · [更新日志](CHANGELOG.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)
+1.0.5 优先使用 WHPX 加速，不支持或启动失败时自动回退到 TCG。首次打开目录会等待本机服务就绪并自动重试。验证账号地区时，如果内置服务的 DNS 解析失败，应用会尝试通过 Windows 解析，不会修改系统 DNS 设置。
 
-1.0.4 改善批量下载：Music 会话临时复验失败时显示“等待会话恢复”，恢复后自动续跑未完成曲目；修复国际手机号的国内前导零处理，以及关闭任务数据库时的资源释放时序。成品用户无需额外安装 WSL、Docker 或 FFmpeg。
+**预发布版 [1.0.6-beta.2](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.6-beta.2)**：新安装默认保留歌单曲目的原专辑标签和曲序，改进元数据语言自动匹配，下载链接输入框支持右键粘贴。升级时保留已有设置。
 
-运行安装器并选择安装位置，启动后登录账号。完整操作见[用户指南](docs/USER-GUIDE.md)。
+运行安装器并选择安装位置，启动后登录账号。详见[用户指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
 
 安装包未签名，Windows 可能显示未知发布者提示。请核对下载来源和 SHA-256，不要为安装而关闭系统安全防护。
 
@@ -73,7 +70,7 @@ npm run package:native
 ## 直接上游
 
 - [zhaarey/apple-music-downloader](https://github.com/zhaarey/apple-music-downloader)：本项目下载器的直接上游，原始脚本署名 Sorrow。
-- [Andrew05213/wrapper（Wrapper Lite 维护分支）](https://github.com/Andrew05213/wrapper)：提供 Lite 服务，当前开发源码锁定 [80dcaa1](https://github.com/Andrew05213/wrapper/commit/80dcaa1bc6cc88e41f1d6bb16d0cc9a241d4bca3)，已发布的 1.0.4 仍使用 [b2bebc3](https://github.com/Andrew05213/wrapper/commit/b2bebc318ae9e7aa208a27642c193d3a79418d95)；源自 [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper)，保留上游 [MIT License](https://github.com/WorldObservationLog/wrapper/blob/2fd7e0eaef081f93cf687428b965674937832ba4/LICENSE) 声明。
+- [Andrew05213/wrapper（Wrapper Lite 维护分支）](https://github.com/Andrew05213/wrapper)：提供 Lite 服务，正式版 1.0.5 和预发布版 1.0.6-beta.2 均使用 [a8fb29e](https://github.com/Andrew05213/wrapper/commit/a8fb29e78e078b4d73c07995af62410b1802fd31)。当前源码使用的版本见[运行组件锁定清单](native-runtime/inputs.lock.json)。项目源自 [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper)，保留上游 [MIT License](https://github.com/WorldObservationLog/wrapper/blob/2fd7e0eaef081f93cf687428b965674937832ba4/LICENSE) 声明。
 
 感谢上述项目的作者与贡献者。各上游代码保留其原有版权和适用许可；版本及许可记录见[上游来源](docs/UPSTREAMS.md)。
 
