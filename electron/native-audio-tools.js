@@ -31,7 +31,7 @@ async function prepare() {
   if (!fs.existsSync(archive) || hash(archive)!==archiveHash) {
     const tmp = archive+'.'+crypto.randomUUID()+'.partial';
     try {
-      const response = await fetch('https://www.gyan.dev/ffmpeg/builds/packages/'+build+'.7z', {signal:AbortSignal.timeout(180000)});
+      const response = await fetch('https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/'+build+'.7z', {signal:AbortSignal.timeout(180000)});
       if (!response.ok) throw Error('audio_tools_download_failed: '+response.status);
       await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tmp,{flags:'wx'}));
       if (hash(tmp)!==archiveHash) throw Error('audio_tools_archive_hash_mismatch');
