@@ -90,6 +90,23 @@ test('state polling classifies connection failures and bounds unresponsive reque
   await assert.rejects(service.api('/api/native/state',{},5),{message:'native_api_timeout'});
 });
 
+test('queue requests distinguish API rejections, connection errors and timeouts without leaking details', async t => {
+  const {child,service,receipt}=pendingService();
+  t.after(()=>child.emit('close',0));
+  receipt();
+  await service.ready;
+  const fetchMock=t.mock.method(globalThis,'fetch');
+  for (const route of ['/api/v1/browser-download/resolve','/api/v1/jobs']) {
+    const post={method:'POST'};
+    fetchMock.mock.mockImplementation(async()=>Response.json({error:{code:'invalid_request',message:'SENTINEL'}},{status:400}));
+    await assert.rejects(service.api(route,post),{message:'invalid_request'});
+    fetchMock.mock.mockImplementation(async()=>{throw new TypeError('SENTINEL');});
+    await assert.rejects(service.api(route,post),{message:'native_api_connection_failed'});
+    fetchMock.mock.mockImplementation(async(_url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true})));
+    await assert.rejects(service.api(route,post,5),{message:'native_api_timeout'});
+  }
+});
+
 test('runtime retry keeps the failure snapshot on the error without accepting HTTP 503 as success', async t => {
   const {child,service,receipt}=pendingService();
   t.after(()=>child.emit('close',0));

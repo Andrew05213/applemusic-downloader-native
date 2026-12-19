@@ -52,6 +52,71 @@ test('native browse, Enter search supersession, settings and queue receipt',asyn
   expect(errors).toEqual([]);expect(await page.locator('iframe,webview').count()).toBe(0);
 });
 
+test('manual share links keep the selected song and strip only known metadata before resolution',async({page})=>{
+  await install(page);
+  await expect(page.getByText('Fixture Song',{exact:true})).toBeVisible();
+  await page.locator('[data-view="tasks"]').click();
+  const album='https://music.apple.com/us/album/echoes/1065973614';
+  const selected=album+'?i=1065973623';
+  const cases=[
+    [selected+'&l=zh-Hans-CN&ls',selected],
+    [album+'?ls=1&itsct=music_box&itscg=30200&uo=4&i=1065973623',selected],
+    [album+'?l=en-US&ls',album],
+    ['https://music.apple.com/jp/song/123?app=music&at=abc&ct=test&mt=1','https://music.apple.com/jp/song/123'],
+    ['https://music.apple.com/cn/playlist/%E9%BB%91/pl.u-abc?ls&l=zh-Hans','https://music.apple.com/cn/playlist/%E9%BB%91/pl.u-abc'],
+    ['https://music.apple.com/us/library/playlist/p.123?ls','https://music.apple.com/us/library/playlist/p.123'],
+  ];
+  for (const [raw] of cases) {
+    await page.locator('#manual-url').fill(raw);
+    await page.locator('#manual-form button').click();
+  }
+  const posts=await page.evaluate(()=>calls.filter(c=>c.method==='POST'));
+  expect(posts.filter(c=>c.target==='/api/v1/browser-download/resolve').map(c=>c.body.url)).toEqual(cases.slice(0,-1).map(c=>c[1]));
+  expect(posts.filter(c=>c.target==='/api/v1/jobs').map(c=>c.body.urls)).toEqual(cases.map(c=>[c[1]]));
+  await expect(page.locator('#notice')).toHaveText('已加入下载队列。');
+  const rejected=['?i=&ls','?i=1&i=2','?i=bad&ls','?i=1&%69=2','?i=1&token=SENTINEL','?opaque=SENTINEL','?ls#SENTINEL','?ls&l=%ZZ'].map(suffix=>album+suffix);
+  rejected.push('https://music.apple.com.example.org/us/song/123?ls','https://user@music.apple.com/us/song/123?ls');
+  for (const raw of rejected) {
+    await page.locator('#manual-url').fill(raw);
+    await page.locator('#manual-form button').click();
+    await expect(page.locator('#notice')).toContainText('链接无效');
+  }
+  expect(await page.evaluate(()=>calls.filter(c=>c.method==='POST').length)).toBe(posts.length);
+});
+
+test('queue failures identify the failed step, suppress private errors and allow a later retry',async({page})=>{
+  await install(page);
+  const download=page.getByRole('button',{name:'下载 Fixture Song',exact:true});
+  await expect(download).toBeEnabled();
+  await page.evaluate(()=>{
+    const api=window.nativeDesktop.api;
+    window.nativeDesktop.api=async(target,options)=>{
+      if(options.method==='POST' && target===window.failRoute) {
+        if(window.failCode==='receipt')return {jobs:[{id:'123',url:'SENTINEL'}]};
+        throw Error("Error invoking remote method 'native:api': Error: "+window.failCode);
+      }
+      return api(target,options);
+    };
+  });
+  const resolve='/api/v1/browser-download/resolve', submit='/api/v1/jobs';
+  for (const [route,code,message] of [
+    [resolve,'invalid_request','链接无效'],[resolve,'browser_region_unavailable','下载地区'],
+    [resolve,'native_api_timeout','解析链接超时'],[resolve,'SENTINEL','链接解析失败'],
+    [resolve,'native_api_connection_failed','无法连接本机服务'],[submit,'native_api_connection_failed','避免重复提交'],
+    [submit,'invalid_request','任务参数无效'],[submit,'native_auth_required','重新验证'],
+    [submit,'service_maintenance','本机下载服务'],[submit,'native_api_timeout','避免重复提交'],
+    [submit,'receipt','未收到完整的任务确认'],[submit,'SENTINEL','无法确认任务'],
+  ]) {
+    await page.evaluate(([route,code])=>{window.failRoute=route;window.failCode=code;},[route,code]);
+    await download.click();
+    await expect(page.locator('#notice')).toContainText(message);
+    await expect(page.locator('#notice')).not.toContainText('SENTINEL');
+  }
+  await page.evaluate(()=>{window.failRoute='';});
+  await download.click();
+  await expect(page.locator('#notice')).toHaveText('已加入下载队列。');
+});
+
 test('new download default is ALAC, saved choices survive and reset restores ALAC',async({page})=>{
  await install(page);await expect(page.locator('#quality')).toHaveValue('alac');
  await page.getByRole('button',{name:'下载 Fixture Song',exact:true}).click();

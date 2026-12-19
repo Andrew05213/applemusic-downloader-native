@@ -91,19 +91,74 @@
   function detailPath(item, region=$('region').value) { const library=item.type==='library-playlists';return '/api/v1/catalog/'+(library?'library-detail':'detail')+'?'+new URLSearchParams({region,id:item.id,...(library?{}:{type:item.type}),offset:'0'}); }
   let prefetchActive=0;const prefetched=new Set();
   function preloadOnIntent(control, path) { if(!desktop.prefetchCatalog)return;let timer;const cancel=()=>{clearTimeout(timer);};const schedule=()=>{cancel();timer=setTimeout(()=>{const target=typeof path==='function'?path():path;if(prefetchActive>=2||prefetched.has(target)||navigator.connection?.saveData)return;prefetched.add(target);if(prefetched.size>256)prefetched.delete(prefetched.values().next().value);prefetchActive++;Promise.resolve(desktop.prefetchCatalog(target)).catch(()=>prefetched.delete(target)).finally(()=>prefetchActive--);},150);};control.addEventListener('pointerenter',schedule);control.addEventListener('focus',schedule);control.addEventListener('pointerleave',cancel);control.addEventListener('blur',cancel);control.addEventListener('click',cancel); }
-  async function queue(url, title = '') {
+  // Strip only known share metadata. Keep the original path for the backend's
+  // strict URL checks, and never turn an invalid track selector into an album.
+  function cleanShareURL(raw) {
+    if (typeof raw !== 'string' || raw.length > 2048 || /[#\\\u0000-\u001f]/.test(raw)
+        || !/^https:\/\/(?:beta\.|classical\.)?music\.apple\.com\//i.test(raw)) return '';
+    const start = raw.indexOf('?');
+    if (start < 0) return raw;
+    const seen = new Set();
+    let selected = '';
+    for (const [key, value] of new URLSearchParams(raw.slice(start))) {
+      if (seen.has(key)) return '';
+      seen.add(key);
+      if (key === 'i') {
+        if (!/^\d{1,20}$/.test(value)) return '';
+        selected = '?i=' + value;
+      } else if (key === 'ls') {
+        if (!/^(?:[01]|true|false)?$/.test(value)) return '';
+      } else if (key === 'l') {
+        if (!/^[a-zA-Z0-9._~-]{1,32}$/.test(value)) return '';
+      } else if (!['itsct','itscg','uo','at','ct','mt','app'].includes(key) || !/^[a-zA-Z0-9._~-]{1,128}$/.test(value)) {
+        return '';
+      }
+    }
+    return raw.slice(0, start) + selected;
+  }
+  const invalidShareNotice = '链接无效或含不支持的参数，请重新复制 Apple Music 歌曲、专辑或歌单链接。';
+  function queueFailureNotice(error, submitting) {
+    // Electron can prefix the error with the IPC method. Never echo raw errors or URLs.
+    const code = error?.message?.match(/\b[a-z_]+$/)?.[0];
+    switch (code) {
+      case 'invalid_request': return submitting ? '任务参数无效，请检查链接、音质和已有文件处理方式。' : invalidShareNotice;
+      case 'browser_region_unavailable': return '未能在下载地区匹配此内容，请检查「设置与状态」中的下载地区和网络连接。';
+      case 'native_auth_required':
+      case 'native_session_unverified': return '登录会话尚未验证，请在「账号与服务」中重新验证。';
+      case 'service_maintenance':
+      case 'native_api_unavailable':
+      case 'native_service_unavailable': return '本机下载服务尚未就绪，请稍后重试。';
+      case 'native_api_connection_failed': return submitting
+        ? '与本机服务的连接中断，请先刷新下载任务，避免重复提交。'
+        : '无法连接本机服务，请在「设置与状态」中检查服务状态。';
+      case 'native_api_timeout': return submitting
+        ? '提交任务超时，请先刷新下载任务，避免重复提交。'
+        : '解析链接超时，请检查网络后重试。';
+      case 'incomplete_receipt': return '未收到完整的任务确认，请先刷新下载任务，避免重复提交。';
+    }
+    if (submitting) return '无法确认任务是否已加入，请先刷新下载任务，避免重复提交。';
+    return '链接解析失败，请检查本机服务和网络后重试。';
+  }
+  async function queue(raw, title = '') {
+    const url = cleanShareURL(raw);
+    if (!url) { notice(invalidShareNotice); return; }
     if (state.session !== 'authenticated') { await desktop.openLogin(); return; }
     if (!state.canDownload) {notice('下载服务或所选音质尚未就绪，请稍后重试。');return;}
     const key = url + '|' + $('quality').value + '|' + $('existing').value; if (state.pending.has(key)) return; state.pending.add(key);
     notice('正在加入下载队列…');
+    let submitting = false;
     try {
       let canonical = url;
-      if (!/\/library\/playlists?\//.test(url)) canonical = (await api('/api/v1/browser-download/resolve', 'POST', { url })).url;
+      if (!/^https:\/\/[^/]+\/[a-z]{2}\/library\/playlists?\//i.test(url)) {
+        canonical = (await api('/api/v1/browser-download/resolve', 'POST', { url }))?.url;
+        if (typeof canonical !== 'string' || !canonical) throw new Error('native_api_response_invalid');
+      }
+      submitting = true;
       const result = await api('/api/v1/jobs', 'POST', { urls: [canonical], ...(title ? { titles: [title] } : {}), quality: $('quality').value, existingPolicy: $('existing').value });
-      if (!Array.isArray(result.jobs) || result.jobs.length !== 1 || !result.jobs[0].id || result.jobs[0].url !== canonical) throw new Error('incomplete_receipt');
+      if (!Array.isArray(result?.jobs) || result.jobs.length !== 1 || !result.jobs[0]?.id || result.jobs[0].url !== canonical) throw new Error('incomplete_receipt');
       if (title) rememberJobName(canonical, title);
       notice('已加入下载队列。');
-    } catch { notice('未能加入任务，请检查登录、地区与服务状态。'); }
+    } catch (error) { notice(queueFailureNotice(error, submitting)); }
     finally { state.pending.delete(key); }
   }
   function download(item, text = '') { const label='下载 ' + item.title,control = button('', () => queue(item.url, item.title), label);control.title=label;control.classList.add('download-action');control.append(icon('download'));if(text)control.append(node('span',text));control.dataset.download = ''; control.dataset.available = String(item.downloadable && item.type !== 'music-videos'); control.disabled = !state.canDownload || control.dataset.available !== 'true'; return control; }
