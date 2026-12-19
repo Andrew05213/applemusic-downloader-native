@@ -9,7 +9,8 @@ function testFiles(root=ROOT){
 async function contract(root=ROOT){
  require('../scripts/npm-build-compat').prepare(root,{checkOnly:true});
  const pkg=require(path.join(root,'package.json')),policy=require(path.join(root,'appliance/release-policy.json'));
- if(pkg.main!=='src/main/native-main.js'||!/^1\.0\./.test(pkg.version)||pkg.build.extends!=='./electron-builder.native.cjs'||policy.publicReleaseAllowed!==false)throw Error('native_ci_contract_invalid');
+ const {VERSION}=require(path.join(root,'electron/native-version.js'));
+ if(pkg.main!=='src/main/native-main.js'||pkg.version!==VERSION||pkg.build.extends!=='./electron-builder.native.cjs'||policy.publicReleaseAllowed!==false)throw Error('native_ci_contract_invalid');
  const config=require(path.join(root,'electron-builder.native.cjs'));
  if(config.electronVersion!=='45.0.0'||!config.nsis.allowToChangeInstallationDirectory||config.nsis.oneClick||config.publish!==null)throw Error('native_ci_packaging_invalid');
  const nativePolicy=require(path.join(root,'native-runtime/release-policy.json'));

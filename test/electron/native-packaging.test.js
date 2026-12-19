@@ -2,13 +2,13 @@
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');
 const root=path.resolve(__dirname,'../..');
 
-test('native 1.0 versions are validated independently of public release permission',()=>{
+test('native 1.0 and 1.1 versions are validated independently of public release permission',()=>{
  const vm=require('node:vm');const source=fs.readFileSync(path.join(root,'electron/native-version.js'),'utf8');
- for(const version of ['1.0.0','1.0.1','1.0.0-beta.1']){
+ for(const version of ['1.0.0','1.0.1','1.0.0-beta.1','1.1.0-beta.1','1.1.0']){
   const context={module:{exports:{}},require:name=>{assert.equal(name,'../package.json');return {version};}};
   vm.runInNewContext(source,context);assert.equal(context.module.exports.VERSION,version);
  }
- for(const version of ['1.0.00','1.4.3','1.0.0-beta.0','1.0.0-public','1.0.0\n','2.0.0','3.0.0']){
+ for(const version of ['1.0.00','1.1.00','1.2.0','1.4.3','1.0.0-beta.0','1.1.0-beta.0','1.1.0-beta.01','1.0.0-public','1.0.0\n','2.0.0','3.0.0']){
   assert.throws(()=>vm.runInNewContext(source,{module:{exports:{}},require:()=>({version})}),/native_version_invalid/);
  }
  assert.equal(require('../../appliance/release-policy.json').publicReleaseAllowed,false);
