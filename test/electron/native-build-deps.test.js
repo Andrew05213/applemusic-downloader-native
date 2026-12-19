@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {createRequire} = require('node:module');
+const {finished} = require('node:stream/promises');
 const {spawnSync} = require('node:child_process');
 const {prepare, PATCHES} = require('../../scripts/npm-build-compat');
 const root = path.resolve(__dirname, '../..');
@@ -205,7 +206,10 @@ test('all ASAR callers retain unpack patterns and exact round trips with the fix
   let i=0;
   for(const [relative] of modules('@electron/asar')){
     const asar=require(path.join(root,relative,'lib/asar.js'));const archive=path.join(fixture,`${i++}.asar`);
-    await asar.createPackageWithOptions(source,archive,{unpack:'*.node',unpackDir:'**/native'});
+    const writer=await asar.createPackageWithOptions(source,archive,{unpack:'*.node',unpackDir:'**/native'});
+    // ASAR 3 returns out.end() while the last write may still be pending.
+    // ASAR 4 waits for completion itself and resolves with no stream.
+    if(writer)await finished(writer,{cleanup:true});
     const listing=asar.listPackage(archive).map(file=>file.replaceAll('\\','/').replace(/^\/+/,''));
     for(const name of names)assert.ok(listing.includes(name),relative+': '+JSON.stringify(listing));
     assert.equal(asar.statFile(archive,path.join('bin','helper.node')).unpacked,true,relative);
