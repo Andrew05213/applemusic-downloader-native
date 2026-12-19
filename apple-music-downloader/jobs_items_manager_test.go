@@ -469,13 +469,7 @@ func cancelItemTestJob(t *testing.T, manager *JobManager, id string) {
 		t.Fatalf("cancel job: %v", err)
 	}
 	waitForItemTestJobStatus(t, manager, id, JobStatusCancelled)
-
-	// A terminal status is visible before the worker finishes polling for
-	// its next job. Drain the claim gate before cleanup cancels the worker
-	// so it cannot interrupt an idle SQLite query on Windows.
-	if err := manager.BeginMaintenance(context.Background()); err != nil {
-		t.Fatalf("drain item test worker: %v", err)
-	}
+	drainIdleJobTestWorker(t, manager)
 }
 
 func waitForItemTestJobStatus(t *testing.T, manager *JobManager, id string, want JobStatus) {
