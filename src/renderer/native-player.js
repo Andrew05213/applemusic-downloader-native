@@ -1,0 +1,401 @@
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  const root = $('player'), audio = $('audio'), seek = $('seek'), lines = $('lyric-lines');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let current, expanded = false, focusReturn, items = [], index = -1, manual = false;
+  const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0');
+  function fill(range) {
+    range.style.setProperty('--fill', (range.valueAsNumber / Number(range.max) * 100) + '%');
+  }
+  function update() {
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    seek.disabled = !duration;
+    seek.max = duration || 1;
+    seek.value = audio.currentTime || 0;
+    fill(seek);
+    $('elapsed').textContent = clock(audio.currentTime || 0);
+    $('duration').textContent = duration ? clock(duration) : '–:––';
+    seek.setAttribute('aria-valuetext', $('elapsed').textContent + ' / ' + $('duration').textContent);
+    root.classList.toggle('playing', !audio.paused && !audio.ended);
+    $('toggle-track').title = audio.paused ? '播放' : '暂停';
+    $('track-volume').value = audio.muted ? 0 : audio.volume;
+    fill($('track-volume'));
+    const silent = audio.muted || audio.volume === 0;
+    $('mute-track').setAttribute('aria-label', silent ? '取消静音' : '静音');
+    root.classList.toggle('muted', silent);
+    if (expanded) syncLyrics();
+  }
+  for (const event of ['timeupdate','durationchange','seeked','playing','pause','ended','volumechange','emptied','loadedmetadata']) {
+    audio.addEventListener(event,update);
+  }
+  $('play-rate').onchange = event => {
+    audio.defaultPlaybackRate = audio.playbackRate = Number(event.target.value);
+  };
+  $('toggle-track').onclick = () => {
+    if (!audio.paused) audio.pause();
+    else if (audio.src) audio.play().catch(() => { $('player-status').textContent = '暂时无法播放'; });
+  };
+  $('mute-track').onclick = () => {
+    if (!audio.volume) { audio.volume = .5; audio.muted = false; }
+    else audio.muted = !audio.muted;
+  };
+  $('track-volume').oninput = event => { audio.volume = event.target.valueAsNumber; audio.muted = false; };
+  seek.oninput = () => {
+    if (!seek.disabled) { audio.currentTime = seek.valueAsNumber; fill(seek); follow(); }
+  };
+  new MutationObserver(() => { $('now-status').textContent = $('player-status').textContent; })
+    .observe($('player-status'), {childList:true,characterData:true,subtree:true});
+
+  // The audio clock is authoritative, including pause, rate changes and seeks.
+  // Move the viewport once; animate only the rows around the new focal line.
+  const spring = 'linear(0, .06 5%, .24 12%, .48 20%, .74 32%, .91 46%, .98 61%, 1 78%, 1)';
+  let frameID, shifting = [];
+  function settle() {
+    for (const motion of shifting) motion.cancel();
+    shifting = [];
+  }
+  function centerLine(instant = false) {
+    if (manual || !expanded || !items.length) return;
+    settle();
+    const old = lines.scrollTop;
+    const line = items[index]?.element;
+    lines.scrollTop = line ? line.offsetTop + line.offsetHeight / 2 - lines.clientHeight * .45 : 0;
+    const delta = lines.scrollTop - old;
+    if (instant || reduced.matches || audio.seeking || !line || Math.abs(delta)<1 ||
+        Math.abs(delta)>lines.clientHeight/3) return;
+    for (let i = Math.max(0,index-6); i <= Math.min(index+6,items.length-1); i++) {
+      const delay = Math.min(6, Math.max(0, (i-index)*Math.sign(delta)+1))*25;
+      shifting.push(items[i].element.animate(
+        [{translate:'0 '+delta+'px'},{translate:'0 0'}],
+        {duration:480,delay,easing:spring,fill:'backwards'}));
+    }
+  }
+  function follow() {
+    manual = false;
+    lines.classList.remove('manual');
+    $('follow-line').hidden = true;
+    syncLyrics(true);
+    centerLine(true);
+  }
+  function manualScroll() {
+    if (!items.length || manual) return;
+    settle();
+    manual = true;
+    lines.classList.add('manual');
+    $('follow-line').hidden = false;
+  }
+  $('follow-line').onclick = follow;
+  lines.addEventListener('wheel',manualScroll,{passive:true});
+  lines.addEventListener('touchmove',manualScroll,{passive:true});
+  lines.addEventListener('keydown',e => {
+    if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manualScroll();
+  });
+  new ResizeObserver(() => centerLine(true)).observe(lines);
+
+  function paintWords(line, ms) {
+    if (!line?.words.length) return;
+    for (const part of line.words) {
+      const fraction = Math.min(1, Math.max(0, (ms-part.start)/(part.end-part.start)));
+      const progress = reduced.matches ? Number(ms>=part.start) : Math.round(fraction*1000)/1000;
+      if (part.progress === progress) continue;
+      part.progress = progress;
+      part.span.style.setProperty('--lit', (progress*122-11)+'%');
+      if (part.end-part.start >= 900 && !reduced.matches) {
+        const lift = Math.sin(progress*Math.PI);
+        part.span.style.transform = 'translateY('+(-.065*lift)+'em) scale('+(1+.036*lift)+')';
+        part.span.style.textShadow = '0 0 .48em rgba(255,255,255,'+(.52*lift)+')';
+      }
+    }
+  }
+  function syncLyrics(instant = false) {
+    const ms = audio.currentTime*1000;
+    let lo = 0, hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (items[mid].start <= ms) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo-1 !== index) {
+      for (const row of items.slice(Math.max(0,index-2),index+3)) {
+        row.element.removeAttribute('aria-current');
+        row.element.removeAttribute('data-near');
+      }
+      index = lo-1;
+      for (let i=index-2;i<=index+2;i++) {
+        items[i]?.element.setAttribute('data-near',String(Math.abs(i-index)));
+      }
+      items[index]?.element.setAttribute('aria-current','true');
+      centerLine(instant);
+    }
+    paintWords(items[index],ms);
+  }
+  function runClock() {
+    cancelAnimationFrame(frameID);
+    const active = expanded && !document.hidden && !audio.paused && !audio.ended;
+    root.classList.toggle('flowing',active);
+    if (!active || reduced.matches || !items.length) return;
+    const tick = () => {
+      syncLyrics();
+      frameID = requestAnimationFrame(tick);
+    };
+    frameID = requestAnimationFrame(tick);
+  }
+  for (const name of ['playing','pause','ended','emptied']) audio.addEventListener(name,runClock);
+  audio.addEventListener('waiting',()=>{cancelAnimationFrame(frameID);root.classList.remove('flowing');});
+  document.addEventListener('visibilitychange',runClock);
+  reduced.addEventListener('change',()=>{
+    settle();
+    for (const row of items) for (const word of row.words) {
+      word.span.removeAttribute('style');
+      word.progress = undefined;
+    }
+    if (expanded) syncLyrics(true);
+    runClock();
+  });
+
+  function renderLyrics(rows) {
+    index = -1;
+    items = [];
+    lines.replaceChildren();
+    lines.scrollTop = 0;
+    let previousEnd = 0;
+    for (const {text,start,end,words} of rows) {
+      if (!text) continue;
+      const timed = Number.isFinite(start) && start >= 0;
+      if (timed && previousEnd != null && start-previousEnd>=5000) {
+        const dots = document.createElement('div');
+        dots.className = 'interlude';
+        dots.setAttribute('role','img');
+        dots.setAttribute('aria-label',items.length?'间奏':'前奏');
+        for (let i=0;i<3;i++) dots.append(document.createElement('i'));
+        lines.append(dots);
+        items.push({start:previousEnd,element:dots,words:[]});
+      }
+      previousEnd = timed && end>start ? Math.max(previousEnd || 0,end) : null;
+      const line = document.createElement(timed ? 'button' : 'p');
+      const row = {start,element:line,words:[]};
+      if (timed && Array.isArray(words) && words.length) {
+        for (const part of words) {
+          if (part.start<0 || part.end<=part.start) {
+            line.append(part.text);
+            continue;
+          }
+          // Spaces must wrap outside the inline-block, especially in Latin lyrics.
+          if (part.text.startsWith(' ')) line.append(' ');
+          const span = document.createElement('span');
+          span.className = 'syllable';
+          span.textContent = part.text.trimStart();
+          line.append(span);
+          row.words.push({...part,span});
+        }
+      } else line.textContent = text;
+      if (timed) {
+        line.onclick = () => {
+          if (Number.isFinite(audio.duration) && start/1000 < audio.duration) {
+            audio.currentTime = start / 1000;
+            follow();
+          }
+        };
+        items.push(row);
+      }
+      lines.append(line);
+    }
+    items.sort((a,b) => a.start - b.start);
+    if (!lines.childElementCount) {
+      const msg = document.createElement('p');
+      msg.className = 'lyrics-empty';
+      msg.textContent = '暂无歌词';
+      lines.append(msg);
+    }
+    follow();
+    runClock();
+  }
+  async function loadLyrics(entry) {
+    if (entry.loaded) { follow(); runClock(); return; }
+    lines.textContent = '正在载入歌词…';
+    const {item,region} = entry;
+    let rows = [];
+    if (/^[1-9]\d{0,19}$/.test(item.id) && /^[a-z]{2}$/.test(region)) {
+      try {
+        entry.request ||= window.nativeDesktop.api('/api/native/lyrics/' + region + '/' + item.id);
+        const data = await entry.request;
+        if (Array.isArray(data.lines)) rows = data.lines;
+      } catch { entry.request = null; }
+    }
+    if (entry !== current || !expanded) return;
+    entry.loaded = !!rows.length;
+    renderLyrics(rows);
+  }
+
+  // Analyse a copy of the current stream. Never route the player's output
+  // through Web Audio: a denied capture must not mute playback.
+  let meter;
+  function stopMeter() {
+    if (!meter) return;
+    cancelAnimationFrame(meter.frame);
+    meter.stream.getTracks().forEach(t => t.stop());
+    meter.ctx.close().catch(()=>{});
+    meter = null;
+    $('ambient-glow').style.removeProperty('transform');
+    $('ambient-glow').style.removeProperty('opacity');
+  }
+  function startMeter() {
+    stopMeter();
+    if (!expanded || reduced.matches || audio.paused || document.hidden ||
+        !audio.src.startsWith('blob:') || !audio.captureStream || audio.readyState < 2) return;
+    try {
+      const stream = audio.captureStream();
+      if (!stream.getAudioTracks().length) return;
+      const ctx = new AudioContext();
+      meter = {ctx,stream};
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = .66;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const glow = $('ambient-glow');
+      let envelope = 0, last = 0;
+      function frame(now) {
+        if (!meter || meter.ctx !== ctx) return;
+        meter.frame = requestAnimationFrame(frame);
+        if (now-last < 33) return;
+        last = now;
+        analyser.getByteFrequencyData(bins);
+        const bass = (bins[1]+bins[2]+bins[3]+bins[4])/1020;
+        let peak = 0;
+        for (let i = 5; i < 32; i++) peak = Math.max(peak,bins[i]);
+        const energy = Math.max(bass,peak / 510);
+        envelope += (energy*energy - envelope) * .32;
+        glow.style.opacity = String(.22 + envelope * .6);
+        glow.style.transform = 'scale('+(1.02 + envelope*.18)+') translateX('+(envelope*7)+'%)';
+      }
+      meter.frame = requestAnimationFrame(frame);
+      ctx.resume().catch(() => { if (meter?.ctx === ctx) stopMeter(); });
+    } catch { stopMeter(); }
+  }
+  audio.addEventListener('playing',startMeter);
+  for (const event of ['pause','ended','waiting','emptied']) audio.addEventListener(event,stopMeter);
+  document.addEventListener('visibilitychange',startMeter);
+  reduced.addEventListener('change',startMeter);
+
+  // The transport stays in place in the DOM. Only move the real destination
+  // cover; do not clone the player, video decoder or its controls.
+  let flight;
+  function moveCover(from, target, opening) {
+    if (reduced.matches || !from.width || !target.clientWidth) return;
+    const to = target.getBoundingClientRect();
+    const scale = to.width / target.offsetWidth;
+    const dx = (from.left + from.width/2 - to.left - to.width/2)/scale;
+    const dy = (from.top + from.height/2 - to.top - to.height/2)/scale;
+    const ratio = from.width / to.width;
+    const frames = [1,.67,.33,0].map(t=>({
+      transform:'translate('+(dx*t)+'px,'+(dy*t-32*t*(1-t))+'px) scale('+(1+(ratio-1)*t)+')'
+    }));
+    flight = target.animate(frames,{duration:opening?510:370,easing:spring});
+  }
+
+  const fading = new Set();
+  function clearArtMotion() {
+    flight?.cancel();
+    for (const layer of fading) layer.remove();
+    fading.clear();
+  }
+  reduced.addEventListener('change',clearArtMotion);
+  function dissolve(id) {
+    const previous = $(id);
+    if (previous.hidden || !previous.naturalWidth || reduced.matches) return;
+    const layer = new Image();
+    layer.alt = '';
+    layer.src = previous.src;
+    layer.className = 'previous-art';
+    previous.parentElement.append(layer);
+    fading.add(layer);
+    const effect = layer.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(1.055)'}],
+      {duration:id==='now-art'?440:700,easing:'cubic-bezier(.4,0,.2,1)'});
+    effect.onfinish = effect.oncancel = ()=>{layer.remove();fading.delete(layer);};
+  }
+
+  function display() {
+    const {item,region,art} = current;
+    $('now-title').textContent = item.title;
+    $('now-artist').textContent = item.artist;
+    for (const id of ['now-art','ambient-art','ambient-glow']) {
+      const image = $(id);
+      image.hidden = !art;
+      image.onerror = () => { image.hidden = true; };
+      if (art) image.src = art;
+      else image.removeAttribute('src');
+    }
+    window.nativeCovers.player($('now-cover'),item,region);
+    void loadLyrics(current);
+    startMeter();
+  }
+  function expand(open) {
+    if (expanded === open || (open && !current)) return;
+    const from = $(open?'player-cover':'now-cover').getBoundingClientRect();
+    clearArtMotion();
+    expanded = open;
+    runClock();
+    if (open) focusReturn = document.activeElement;
+    for (const element of document.querySelectorAll('body > main,#sidebar,#app-header')) element.inert = open;
+    root.classList.toggle('expanded', open);
+    if (open) {
+      display();
+      $('collapse-player').focus({preventScroll:true});
+    } else {
+      settle();
+      stopMeter();
+      window.nativeCovers.player(null);
+      focusReturn?.focus({preventScroll:true});
+    }
+    moveCover(from,$(open?'now-cover':'player-cover'),open);
+  }
+  $('open-player').onclick = $('show-lyrics').onclick = () => expand(true);
+  $('collapse-player').onclick = () => expand(false);
+  document.addEventListener('keydown', e => {
+    if (!expanded || e.defaultPrevented) return;
+    if (e.key === 'Escape' && !$('play-rate').matches(':open')) {
+      e.preventDefault();
+      expand(false);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') expand(false);
+  });
+  window.nativePlayer = {
+    set(item,region,art,queue,play) {
+      settle();
+      cancelAnimationFrame(frameID);
+      clearArtMotion();
+      if (expanded && current?.art && current.art!==art) {
+        dissolve('now-art');
+        dissolve('ambient-art');
+      }
+      current = {item,region,art};
+      index = -1;
+      items = [];
+      lines.classList.remove('manual');
+      lines.replaceChildren();
+      $('follow-line').hidden = true;
+      const pos = queue.findIndex(v=>v.id===item.id);
+      for (const [id,delta] of [['previous-track',-1],['next-track',1]]) {
+        const target = pos < 0 ? null : queue[pos+delta];
+        $(id).disabled = !target;
+        $(id).onclick = target ? () => play(target,queue,region) : null;
+      }
+      if (expanded) display();
+      update();
+    },
+    close() {
+      expand(false);
+      clearArtMotion();
+      current = null;
+      focusReturn = null;
+      for (const id of ['previous-track','next-track']) $(id).onclick = null;
+      for (const id of ['now-art','ambient-art','ambient-glow','player-cover']) $(id).removeAttribute('src');
+      for (const id of ['now-title','now-artist','player-title']) $(id).textContent = '';
+      delete $('now-cover').dataset.motionKey;
+      items = [];
+      index = -1;
+      lines.replaceChildren();
+    }
+  };
+})();

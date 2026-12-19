@@ -12,7 +12,21 @@ func normalizeLibraryPlaylist(region string, raw browseRawResource) (BrowseResou
 	if raw.Type != "library-playlists" || !isPlaylistIDForKind(PlaylistSourceLibrary, raw.ID) {
 		return BrowseResource{}, ErrBrowseSchema
 	}
-	return BrowseResource{ID: raw.ID, Type: raw.Type, Title: browseText(raw.Attributes.Name, 512), Artist: browseText(raw.Attributes.CuratorName, 512), Artwork: browseArtwork(raw.Attributes.Artwork.URL), URL: "https://music.apple.com/" + region + "/library/playlist/" + raw.ID, Downloadable: true, TrackCount: raw.Attributes.TrackCount}, nil
+	item := BrowseResource{ID: raw.ID, Type: raw.Type, Title: browseText(raw.Attributes.Name, 512), Artist: browseText(raw.Attributes.CuratorName, 512), Artwork: browseArtwork(raw.Attributes.Artwork.URL), URL: "https://music.apple.com/" + region + "/library/playlist/" + raw.ID, Downloadable: true, TrackCount: raw.Attributes.TrackCount}
+	// Keep library navigation and downloads on the private identifier. Only
+	// use an explicit public relationship for artwork, never a title match.
+	for _, ref := range raw.Relationships.Catalog.Data {
+		if ref.Type == BrowseKindPlaylists && browseID(ref.Type, ref.ID) {
+			item.CoverPlaylistID = ref.ID
+			break
+		}
+	}
+	for _, id := range []string{raw.Attributes.PlayParams.GlobalID, raw.Attributes.PlayParams.CatalogID} {
+		if item.CoverPlaylistID == "" && browseID(BrowseKindPlaylists, id) {
+			item.CoverPlaylistID = id
+		}
+	}
+	return item, nil
 }
 
 func normalizeLibraryBrowseTrack(region string, raw browseRawResource) (BrowseResource, error) {

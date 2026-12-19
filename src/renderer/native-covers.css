@@ -1,0 +1,81 @@
+/* Keep the original poster underneath the first decoded frame. */
+.native-shell .release-hero {
+  position:relative; isolation:isolate; overflow:hidden;
+  align-items:center; gap:clamp(24px,3vw,52px); min-height:0;
+  margin:0 0 22px; padding:clamp(20px,2.4vw,42px);
+  border-radius:16px; background:#29292b;
+}
+.release-tint {
+  position:absolute; inset:0; width:100%; height:100%; z-index:-2;
+  object-fit:cover; filter:blur(42px) saturate(1.35); opacity:.65; pointer-events:none;
+}
+.release-hero::before {
+  content:""; position:absolute; inset:0; z-index:-1;
+  background:linear-gradient(110deg,#15151914,#15151996 43%,#151519d6);
+  box-shadow:inset 0 0 0 1px #ffffff0b; border-radius:inherit;
+}
+.release-cover {
+  width:clamp(216px,21vw,324px); flex:none; aspect-ratio:1;
+  position:relative; border-radius:11px; background:#29292b; overflow:hidden;
+  box-shadow:0 12px 32px #0005,0 2px 5px #0002;
+}
+.native-shell .release-cover .artwork {
+  width:100%; height:100%; object-fit:cover; display:block; border-radius:inherit;
+}
+.catalog-artwork-action[data-motion-key] {position:relative; border-radius:9px}
+.motion-cover {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+  pointer-events:none; opacity:0; transform:scale(1.025);
+  transition:opacity var(--motion-standard) var(--motion-ease), transform var(--motion-slow) var(--motion-ease);
+}
+.motion-cover.playing {opacity:1; transform:none}
+.release-cover .cover-toggle {
+  position:absolute; right:11px; bottom:11px; width:34px; height:34px;
+  display:grid; place-items:center; padding:0; border-radius:50%;
+  color:#fff; background:#101014a6; backdrop-filter:blur(14px);
+  box-shadow:inset 0 0 0 1px #ffffff26;
+}
+.release-cover .cover-toggle:hover {background:#101014d9}
+.cover-toggle::after {content:""; width:10px; height:12px; border-inline:3px solid; box-sizing:border-box}
+.cover-toggle[data-paused=true]::after {width:0; height:0; margin-left:2px; border:6px solid transparent; border-right:none; border-left:10px solid}
+.native-shell .release-hero .detail-info {padding:0; flex:1; width:auto}
+.release-kind {font-size:12px; font-weight:550; color:#ffffffbd; margin-bottom:10px; letter-spacing:.04em}
+.native-shell .release-hero h1 {font-size:clamp(28px,2.8vw,46px); color:#fff; letter-spacing:-.025em; line-height:1.14; overflow-wrap:anywhere; text-wrap:balance}
+.native-shell .release-hero .detail-artist {font-size:clamp(18px,1.65vw,24px); color:#ff375d; overflow-wrap:anywhere}
+.native-shell .release-hero .detail-traits {color:#ffffffbd; font-size:13px}
+.release-hero .card-actions {justify-content:flex-start; flex-wrap:wrap; gap:10px; padding-top:clamp(20px,2.6vw,40px)}
+.release-hero .card-actions button {font-size:14px; font-weight:550; padding:9px 20px; min-height:38px; border-radius:8px}
+.release-hero .card-actions button[data-download] {background:#ffffff21; color:#fff; backdrop-filter:blur(12px)}
+.release-hero .card-actions button[data-download]:hover:enabled {background:#ffffff35}
+.release-hero .card-actions button:first-child:not([data-download]):hover:enabled {background:#ff4769}
+.native-shell .release-hero + .track-list .track-row {min-height:48px; border-radius:7px; font-variant-numeric:tabular-nums}
+.release-hero + .track-list .track-row:nth-child(odd) {background:#ffffff06}
+.release-hero + .track-list .track-row:hover {background:#ffffff0d}
+#player-cover {width:42px; height:42px; border-radius:6px; object-fit:cover; flex:none}
+#player-title,#player-status {white-space:nowrap; text-overflow:ellipsis; overflow:hidden}
+.native-shell #auto-motion-cover {
+  appearance:none; width:40px; height:24px; padding:3px; background:#58585c;
+  border:0; border-radius:12px; cursor:pointer; flex:none;
+}
+#auto-motion-cover::after {content:""; display:block; width:18px; height:18px; border-radius:100%; background:white; transition:transform 160ms var(--motion-ease)}
+.native-shell #auto-motion-cover:checked {background:#fa3157}
+#auto-motion-cover:checked::after {transform:translateX(16px)}
+@media(max-width:900px) {
+  .release-cover {width:clamp(156px,25vw,210px)}
+  .native-shell .release-hero {gap:20px}
+  .release-hero .card-actions button {padding:8px 14px}
+}
+@media(max-width:650px) {
+  .native-shell .release-hero {flex-direction:column; align-items:center; text-align:center}
+  .native-shell .release-hero .detail-info {width:100%}
+  .release-cover {width:min(72%,238px)}
+  .release-hero .card-actions {justify-content:center}
+}
+@media(prefers-reduced-motion:reduce) {
+  .motion-cover {display:none}
+  #auto-motion-cover::after {transition:none}
+}
+@media(prefers-reduced-transparency:reduce) {
+  .release-tint {display:none}
+  .release-cover .cover-toggle {background:#17171a}
+}

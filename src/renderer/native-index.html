@@ -1,13 +1,24 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; frame-src 'none'; img-src 'self' data: amdl-artwork: https://*.mzstatic.com; media-src blob: http://127.0.0.1:* https://*.mzstatic.com https://audio-ssl.itunes.apple.com; style-src 'self'; script-src 'self'"><title>Music</title><link rel="stylesheet" href="native.css"><link rel="stylesheet" href="native-shell.css"><link rel="stylesheet" href="native-motion.css"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; frame-src 'none'; img-src 'self' data: amdl-artwork: https://*.mzstatic.com; media-src blob: http://127.0.0.1:* https://*.mzstatic.com https://audio-ssl.itunes.apple.com; style-src 'self'; script-src 'self'"><title>Music</title><link rel="stylesheet" href="native.css"><link rel="stylesheet" href="native-shell.css"><link rel="stylesheet" href="native-motion.css"><link rel="stylesheet" href="native-covers.css"><link rel="stylesheet" href="native-player.css"></head>
 <body class="native-shell">
 <header id="app-header">
-  <div class="window-brand"><button id="browse-back" type="button" aria-label="返回上一页" title="返回上一页（Esc）" disabled>←</button><img class="brand-mark" src="../assets/app-icon.png" alt="" width="21" height="21"><span class="app-name">Music 下载器</span><button id="nav-toggle" aria-label="展开侧边栏" aria-expanded="false" title="切换侧边栏"><span data-icon="sidebar"></span></button></div>
-  <div class="app-header-right"><button id="download-monitor" aria-label="查看下载进度"><span class="monitor-icon" data-icon="download"></span><span class="monitor-copy"><strong id="monitor-title">下载状态</strong><span id="monitor-detail">正在连接下载服务…</span></span><span id="monitor-speed">—</span><progress id="monitor-progress" max="1" value="0" aria-label="当前任务曲目进度"></progress></button><select id="region" aria-label="目录地区"><option value="us">美国</option><option value="cn">中国大陆</option><option value="hk">香港</option><option value="tw">台湾</option><option value="jp">日本</option><option value="kr">韩国</option><option value="gb">英国</option></select><button id="refresh-catalog" aria-label="刷新当前目录" title="刷新目录"><span data-icon="refresh"></span></button></div>
+  <div class="window-brand"><button id="browse-back" type="button" aria-label="返回上一页" title="返回上一页（Esc）" disabled><span data-icon="back"></span></button><img class="brand-mark" src="../assets/app-icon.png" alt="" width="24" height="24"><span class="app-name">Music 下载器</span><button id="nav-toggle" aria-label="展开侧边栏" aria-expanded="false" title="切换侧边栏"><span data-icon="sidebar"></span></button></div>
+  <div class="app-header-right">
+    <button id="download-monitor" aria-label="查看下载进度"><span class="monitor-icon" data-icon="download"></span><span class="monitor-copy"><strong id="monitor-title">下载状态</strong><span id="monitor-detail">正在连接下载服务…</span></span><span id="monitor-speed">—</span><progress id="monitor-progress" max="1" value="0" aria-label="当前任务曲目进度"></progress></button>
+    <div class="catalog-tools">
+      <div class="region-control"><span data-icon="globe"></span><select id="region" title="浏览地区" aria-label="目录地区"><option value="us">美国</option><option value="cn">中国大陆</option><option value="hk">香港</option><option value="tw">台湾</option><option value="jp">日本</option><option value="kr">韩国</option><option value="gb">英国</option></select></div>
+      <button id="refresh-catalog" aria-label="刷新当前目录" title="刷新目录"><span data-icon="refresh"></span></button>
+    </div>
+  </div>
 </header>
 <aside id="sidebar">
   <button id="sidebar-search-toggle" aria-label="展开搜索" title="搜索"><span data-icon="search"></span></button>
-  <form id="search-form" role="search"><input id="search-input" type="search" placeholder="搜索" aria-label="搜索 Apple Music"><button type="submit" aria-label="搜索"><span data-icon="search"></span></button></form>
+  <form id="search-form" role="search">
+    <input id="search-input" type="search" placeholder="搜索音乐" aria-label="搜索 Apple Music" aria-keyshortcuts="Control+k" autocomplete="off">
+    <kbd aria-hidden="true">Ctrl K</kbd>
+    <button type="button" id="search-clear" aria-label="清空搜索" title="清空搜索"><span data-icon="clear"></span></button>
+    <button type="submit" aria-label="搜索" title="搜索"><span data-icon="search"></span></button>
+  </form>
   <div class="sidebar-scroll"><nav aria-label="主导航">
     <button data-feed="home" aria-label="主页推荐" class="selected" aria-current="page"><span data-icon="home"></span><span class="nav-label">主页</span></button>
     <button data-feed="discover" aria-label="新发现"><span data-icon="grid"></span><span class="nav-label">新发现</span></button>
@@ -16,7 +27,7 @@
     <button data-view="tasks" aria-label="下载任务"><span data-icon="download"></span><span class="nav-label">下载任务</span><span id="sidebar-job-count" class="nav-count" hidden></span></button>
     <button data-view="settings" aria-label="设置与状态"><span data-icon="settings"></span><span class="nav-label">设置与状态</span></button>
   </nav><details id="sidebar-library" open><summary>播放列表</summary><div id="sidebar-playlists"></div></details></div>
-  <button id="session-light" class="session-light" aria-label="查看登录与状态"><span class="dot"></span><span class="nav-label"><strong>账号与服务</strong><small id="sidebar-session">正在恢复会话</small></span></button>
+  <button id="session-light" class="session-light" aria-label="查看登录与状态"><span class="session-avatar" data-icon="account"><span class="dot"></span></span><span class="nav-label"><strong>账号与服务</strong><small id="sidebar-session">正在恢复会话</small></span></button>
 </aside>
 <main class="native-content"><div id="compact-search" hidden></div><header class="native-toolbar"><h1 id="page-title">主页</h1></header>
 <p id="notice" role="status"></p><section id="browse-view"><div id="catalog-content"></div><button id="catalog-more" hidden>加载更多</button></section>
@@ -29,5 +40,35 @@
   <input id="folder-format" type="text" spellcheck="false" aria-describedby="folder-hint" placeholder="例如：{year} - {album}">
   <div id="folder-tokens"></div>
 </div>
-<div class="setting-row"><button id="save-settings" class="primary">保存设置</button><button id="reset-settings">恢复默认</button></div></section><section class="settings-group"><h2>缓存与预加载</h2><p id="cache-usage">正在读取缓存占用…</p><div class="setting-row"><label>缓存上限（MB）<input id="cache-limit" type="number" min="0" max="10240" step="50" value="500"></label><button id="save-cache-limit">调整容量</button><button id="clear-cache">清理缓存</button></div><p id="cache-feedback" role="status"></p></section></section>
-</main><footer id="player" hidden><div><strong id="player-title"></strong><span id="player-status"></span></div><audio id="audio" controls preload="none"></audio><button id="stop-playback" aria-label="停止播放">✕</button></footer><script src="native-stream.js"></script><script src="native-motion.js"></script><script src="native-renderer.js"></script></body></html>
+<div class="setting-row"><button id="save-settings" class="primary">保存设置</button><button id="reset-settings">恢复默认</button></div></section><section class="settings-group"><h2>显示</h2>
+<div class="setting-row"><div><h3><label for="auto-motion-cover">自动播放动态封面</label></h3><p id="motion-hint">详情页自动播放，停留在专辑或歌单封面上可预览。跟随系统减少动态效果。</p></div><input type="checkbox" role="switch" id="auto-motion-cover" aria-describedby="motion-hint" checked></div>
+</section><section class="settings-group"><h2>缓存与预加载</h2><p id="cache-usage">正在读取缓存占用…</p><div class="setting-row"><label>缓存上限（MB）<input id="cache-limit" type="number" min="0" max="10240" step="50" value="500"></label><button id="save-cache-limit">调整容量</button><button id="clear-cache">清理缓存</button></div><p id="cache-feedback" role="status"></p></section></section>
+</main>
+<footer id="player" hidden aria-label="播放器">
+  <audio id="audio" preload="none"></audio>
+  <div class="now-bg" aria-hidden="true"><img id="ambient-art" alt=""><img id="ambient-glow" alt=""></div>
+  <div class="now-top"><button id="collapse-player" aria-label="收起播放界面" title="收起（Esc）"><span data-icon="down"></span></button></div>
+  <div class="now-left">
+    <div id="now-cover" class="release-cover"><span data-icon="music"></span><img class="artwork" id="now-art" alt=""></div>
+    <div class="now-meta"><strong id="now-title"></strong><span id="now-artist"></span></div>
+    <button id="open-player" title="展开播放界面" aria-label="展开播放界面"><img id="player-cover" alt="" hidden><span><strong id="player-title"></strong><span id="player-status"></span></span></button>
+    <div class="transport">
+      <div class="position"><time id="elapsed">0:00</time><input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="播放进度"><time id="duration">–:––</time></div>
+      <div class="controls">
+        <button id="previous-track" aria-label="上一首" title="上一首"><span data-icon="previous"></span></button>
+        <button id="toggle-track" aria-label="播放或暂停"><span data-icon="start"></span><span data-icon="pause"></span></button>
+        <button id="next-track" aria-label="下一首" title="下一首"><span data-icon="next"></span></button>
+      </div>
+      <div class="sound">
+        <button id="mute-track" aria-label="静音"><span data-icon="volume"></span><span data-icon="mute"></span></button>
+        <input id="track-volume" aria-label="音量" type="range" min="0" max="1" step="0.01" value="1">
+        <select id="play-rate" aria-label="播放速度" title="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+        <button id="show-lyrics" aria-label="查看歌词" title="查看歌词"><span data-icon="lyrics"></span></button>
+        <button id="stop-playback" aria-label="停止播放" title="停止播放"><span data-icon="clear"></span></button>
+      </div>
+    </div>
+    <span id="now-status"></span>
+  </div>
+  <div id="lyrics-panel"><div id="lyric-lines" role="region" tabindex="0" aria-label="歌曲歌词"></div><button id="follow-line" hidden>回到当前歌词</button></div>
+</footer>
+<script src="native-stream.js"></script><script src="native-motion.js"></script><script src="native-covers.js"></script><script src="native-player.js"></script><script src="native-renderer.js"></script></body></html>

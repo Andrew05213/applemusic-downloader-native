@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('nativeDesktop', Object.freeze({
   refreshCatalog: () => ipcRenderer.invoke('native:catalog-refresh'),
   prefetchCatalog: target => ipcRenderer.invoke('native:catalog-prefetch',target),
   artworkURL: url => 'amdl-artwork://image/?url='+encodeURIComponent(url),
+  motionCover: key => ipcRenderer.invoke('native:motion-cover', key),
   api: (path, options) => ipcRenderer.invoke('native:api', path, options),
   playbackChunk: path => ipcRenderer.invoke('native:playback-chunk',path),
   cancelPlaybackChunks: base => ipcRenderer.invoke('native:playback-cancel',base),

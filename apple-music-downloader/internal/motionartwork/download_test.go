@@ -105,6 +105,14 @@ func TestDownloadRangedFMP4PreservesEverySampleAndTimeline(t *testing.T) {
 	if requests != 6 {
 		t.Fatalf("requests=%d, want two manifests and four ranges", requests)
 	}
+	preview, err := Preview(context.Background(), client, "https://video.music.apple.com/art/master.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	export, err := os.ReadFile(output.Name())
+	if err != nil || !bytes.Equal(preview, export) {
+		t.Fatal("preview and exported video differ")
+	}
 	if _, err := output.Seek(0, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -148,11 +156,26 @@ func TestVariantSelectionUsesMetadataAndBandwidthFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := selectVariant(p.(*m3u8.MasterPlaylist), base, 1080)
+			got, err := selectVariant(p.(*m3u8.MasterPlaylist), base, 1080, false)
 			if err != nil || got != base.ResolveReference(&url.URL{Path: test.want}).String() {
 				t.Fatalf("selection=%q,%v", got, err)
 			}
 		})
+	}
+}
+
+func TestPreviewPrefersAVCWithoutChangingExport(t *testing.T) {
+	base, _ := url.Parse("https://video.music.apple.com/art/master.m3u8")
+	raw := "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20,RESOLUTION=1080x1080,CODECS=\"hvc1\"\nhevc.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=720x720,CODECS=\"avc1\"\navc.m3u8\n"
+	p, _, err := m3u8.DecodeFrom(strings.NewReader(raw), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for preview, want := range map[bool]string{true: "avc.m3u8", false: "hevc.m3u8"} {
+		got, err := selectVariant(p.(*m3u8.MasterPlaylist), base, 1080, preview)
+		if err != nil || !strings.HasSuffix(got, "/"+want) {
+			t.Fatalf("preview=%t: %q, %v", preview, got, err)
+		}
 	}
 }
 
@@ -325,6 +348,20 @@ func TestDownloadRebasesAppleTimelineAndRemuxesAbsoluteOffsets(t *testing.T) {
 			}
 			index++
 		}
+	}
+}
+
+func TestPreviewLimits(t *testing.T) {
+	d := downloader{limit: maxPreview, received: maxPreview - 1}
+	if _, _, err := d.read(context.Background(), resource{url: "https://video.music.apple.com/clip", length: 2}, maxSegment); !errors.Is(err, ErrTooLarge) {
+		t.Fatal(err)
+	}
+	var b previewBuffer
+	if _, err := b.Seek(1, io.SeekStart); !errors.Is(err, ErrUnsupported) {
+		t.Fatal(err)
+	}
+	if _, err := b.Write(make([]byte, maxPreview+1)); !errors.Is(err, ErrTooLarge) {
+		t.Fatal(err)
 	}
 }
 

@@ -1,0 +1,260 @@
+'use strict';
+const { test, expect } = require('@playwright/test');
+const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const path = require('node:path');
+const channel = process.env.AMDL_STREAM_BROWSER;
+if (channel) test.use({channel});
+
+async function install(page, clip = '') {
+  await page.route('https://is1-ssl.mzstatic.com/fixture/**', route => route.fulfill({
+    contentType:'image/svg+xml',
+    body:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500">
+      <defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#43366d"/><stop offset=".6" stop-color="#fd8f77"/><stop offset="1" stop-color="#ffce8b"/></linearGradient></defs>
+      <rect width="500" height="500" fill="url(#g)"/><circle cx="250" cy="305" r="116" fill="#ffe4ae"/>
+      <path fill="#9c536a" d="M0 282L80 266 210 337 405 233 500 288V500H0Z"/>
+      <path fill="#45345d" d="M0 309L60 294 252 390 377 350 500 282V500H0Z"/>
+      <path fill="#211e3e" d="M0 366L151 420 374 374 500 410V500H0Z"/>
+      <text x="250" y="96" font-family="serif" font-size="42" letter-spacing="9" fill="#fff" text-anchor="middle">SOLSTICE</text></svg>`
+  }));
+  await page.addInitScript(video => {
+    const artwork = 'https://is1-ssl.mzstatic.com/fixture/sunset';
+    const album = {id:'42',type:'albums',title:'夏至 · Solstice',artist:'林间回声',artistId:'99',artwork,
+      artists:[{id:'99',name:'林间回声'}],genres:['独立音乐'],releaseDate:'2026-06-21',trackCount:6,downloadable:true,url:'https://music.apple.com/us/album/42'};
+    const tracks = ['第一束光','在海风里','夏至 · Solstice','逆光航线','橙色地平线','余晖'].map((title,i) =>
+      ({...album,id:String(100+i),title,type:'songs',trackNumber:i+1,duration:192000+i*7900,url:'https://music.apple.com/us/song/'+(100+i)}));
+    window.coverCalls = [];
+    window.nativeDesktop = {
+      getState: async () => ({state:'authenticated',region:'us',runtimeReady:true}), onSession(){},
+      motionCover: async key => {
+        window.coverCalls.push(key);
+        if (!video) return false;
+        return Uint8Array.from(atob(video), c => c.charCodeAt(0));
+      },
+      api: async target => {
+        if (target.startsWith('/api/native/lyrics/')) return {lines:['云从山的那边来','把清晨铺成一片海','光落在你的窗台','风穿过长长的街','带着夏日的回声','一路向南','在天黑之前'].map((text,i)=>({text,start:i*4000}))};
+        if (target === '/api/native/playback') return {ok:true,mode:'full',mediaURL:'http://127.0.0.1:45321/api/native/playback/'+'a'.repeat(32)};
+        switch (new URL(target,'http://fixture').pathname) {
+          case '/api/v1/capabilities': return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true}}};
+          case '/api/v1/catalog/home': return {groups:[{type:'albums',title:'最近播放',items:[album]}]};
+          case '/api/v1/catalog/detail': return {resource:album,tracks};
+          case '/api/v1/jobs': return {jobs:[]};
+          default: return {groups:[]};
+        }
+      }
+    };
+  }, clip);
+  await page.goto(pathToFileURL(path.resolve(__dirname,'../src/renderer/native-index.html')).href);
+  await expect(page.locator('.catalog-title-action').first()).toBeVisible();
+}
+
+test('a single muted cover previews on hover, supports pause, and respects reduced motion', async ({page}) => {
+  // CI uses Chrome for AVC. Unbranded Chromium can exercise MP4 via VP9.
+  const clip = spawnSync('ffmpeg',['-v','error','-nostdin','-f','lavfi','-i','testsrc2=size=64x64:rate=10:duration=1',
+    '-c:v',channel ? 'libx264' : 'libvpx-vp9','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1']);
+  test.skip(clip.error?.code === 'ENOENT' && !process.env.CI, 'Local playback fixture requires FFmpeg');
+  expect(clip.status, clip.stderr?.toString()).toBe(0);
+  await install(page, clip.stdout.toString('base64'));
+  expect(await page.evaluate(() => window.coverCalls)).toEqual([]);
+  await page.locator('.catalog-artwork-action').first().hover();
+  await expect(page.locator('.catalog-artwork-action video.playing')).toHaveCount(1);
+  expect(await page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
+  await page.locator('.catalog-title-action').first().click();
+  const video = page.locator('.release-cover video.playing');
+  await expect(video).toHaveCount(1);
+  expect(await video.evaluate(v => v.muted && v.loop && !v.paused && v.videoWidth > 0)).toBe(true);
+  expect(await page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42','us/albums/42']);
+  await expect(page.locator('#player')).toBeHidden();
+  await page.getByRole('button',{name:'暂停动态封面'}).click();
+  expect(await video.evaluate(v => v.paused)).toBe(true);
+  await page.locator('[data-view="settings"]').first().click();
+  await expect(page.locator('video')).toHaveCount(0);
+  const toggle = page.locator('#auto-motion-cover');
+  await toggle.uncheck();
+  await expect(page.locator('#player')).toBeHidden();
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await page.locator('[data-view="settings"]').first().click();
+  await toggle.check();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await page.locator('.catalog-title-action').first().click();
+  await page.getByRole('button',{name:'暂停动态封面'}).click();
+  await page.getByRole('button',{name:'播放动态封面'}).click();
+  await expect(page.getByRole('button',{name:'暂停动态封面'})).toBeVisible();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(page.locator('video')).toHaveCount(0);
+  await expect(page.locator('.release-hero .release-cover img')).toBeVisible();
+  expect(await page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
+});
+
+async function openPlayerFixture(page) {
+  await page.addInitScript(()=>{
+    let position=0,paused=true;
+    Object.defineProperties(HTMLMediaElement.prototype,{
+      currentTime:{get(){return position;},set(v){position=v;this.dispatchEvent(new Event('timeupdate'));}},
+      paused:{get(){return paused;}},
+      duration:{get(){return 192;}}
+    });
+    HTMLMediaElement.prototype.play=async function(){paused=false;this.dispatchEvent(new Event('playing'));};
+    HTMLMediaElement.prototype.pause=function(){paused=true;this.dispatchEvent(new Event('pause'));};
+    HTMLMediaElement.prototype.load=function(){position=0;};
+  });
+  await page.route('http://127.0.0.1:45321/**', route => route.fulfill({status:204}));
+  await install(page);
+  await page.locator('.catalog-title-action').first().click();
+  await page.locator('.track-row').nth(2).locator('button').first().click();
+  await page.locator('#audio').evaluate(a=>{window.sameAudio=a;a.currentTime=9;});
+}
+
+async function expectCentered(page) {
+  await expect.poll(()=>page.evaluate(()=>{
+    const rect=document.querySelector('#lyric-lines').getBoundingClientRect();
+    const line=document.querySelector('#lyric-lines [aria-current]').getBoundingClientRect();
+    return Math.abs(line.top+line.height/2-rect.top-rect.height*.45);
+  })).toBeLessThan(5);
+}
+
+test('late lyrics cannot replace the next track or make plain text seekable', async ({page}) => {
+  await openPlayerFixture(page);
+  await page.evaluate(()=>{
+    const api=window.nativeDesktop.api;
+    window.nativeDesktop.api=(target,...args)=>{
+      if (!target.startsWith('/api/native/lyrics/')) return api(target,...args);
+      if (target.endsWith('/102')) return new Promise(resolve=>{window.finishOld=resolve;});
+      return {lines:[{start:-1,text:'无时间轴'}]};
+    };
+  });
+  await page.locator('#open-player').click();
+  await expect(page.locator('#lyric-lines')).toHaveText('正在载入歌词…');
+  await page.locator('#next-track').click();
+  await expect(page.locator('#lyric-lines p')).toHaveText('无时间轴');
+  await page.evaluate(()=>window.finishOld({lines:[{start:0,text:'上一曲'}]}));
+  await expect(page.locator('#lyric-lines')).toHaveText('无时间轴');
+  await expect(page.locator('#lyric-lines button')).toHaveCount(0);
+});
+
+test('syllables follow audio time through holds, reverse seeks, interludes and reduced motion', async ({page},info) => {
+  await openPlayerFixture(page);
+  await page.evaluate(()=>{
+    const api=window.nativeDesktop.api;
+    window.nativeDesktop.api=(target,...args)=>{
+      if (!target.startsWith('/api/native/lyrics/')) return api(target,...args);
+      const text='风穿过长长的街';
+      return {lines:[
+        {text:'云从山的那边来',start:5000,end:8000},
+        {text:'把清晨铺成一片海',start:8000,end:12000},
+        {text,start:12000,end:16000,words:Array.from(text,(ch,i)=>({
+          text:ch,start:12000+i*500,end:i===6?16000:12500+i*500
+        }))},
+        {text:'带着夏日的回声',start:16000,end:19000},
+        {text:'一路向南',start:19000,end:21000},
+        {text:'在天黑之前',start:21000,end:24000},
+        {text:'再出发',start:32000}
+      ]};
+    };
+  });
+  const seek=seconds=>page.locator('#audio').evaluate((a,t)=>{a.currentTime=t;},seconds);
+  const active=page.locator('#lyric-lines [aria-current]');
+  const progress=()=>active.locator('.syllable').evaluateAll(spans=>spans.map(s=>s.style.getPropertyValue('--lit')));
+  await page.locator('#open-player').click();
+  await seek(13.75);
+  await expect.poll(progress).toEqual(['111%','111%','111%','50%','-11%','-11%','-11%']);
+  await page.mouse.move(10,10);
+  await page.screenshot({path:info.outputPath('word-progress.png'),animations:'disabled'});
+  await seek(15.5);
+  await expect(active.locator('.syllable').last()).not.toHaveCSS('transform','none');
+  await page.locator('#toggle-track').click();
+  await expect(page.locator('#ambient-art')).toHaveCSS('animation-play-state','paused');
+  await seek(25);
+  await expect(active).toHaveAttribute('aria-label','间奏');
+  await seek(2);
+  await expect(active).toHaveAttribute('aria-label','前奏');
+  await expectCentered(page);
+  await seek(32);
+  await expect(active).toHaveText('再出发');
+  await expectCentered(page);
+  await seek(12.25);
+  await expect.poll(progress).toEqual(['50%',...Array(6).fill('-11%')]);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect.poll(progress).toEqual(['111%',...Array(6).fill('-11%')]);
+  await expect(page.locator('#ambient-art')).toHaveCSS('animation-name','none');
+  await page.locator('#lyric-lines').dispatchEvent('wheel');
+  await page.locator('#follow-line').click();
+  await expect(page.locator('#follow-line')).toBeHidden();
+});
+
+test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and collapses', async ({page},info) => {
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await openPlayerFixture(page);
+  await page.locator('#play-rate').selectOption('1.25');
+  await expect(page.locator('#audio')).toHaveJSProperty('playbackRate',1.25);
+  await page.locator('#open-player').click();
+  const active=page.locator('#lyric-lines [aria-current]');
+  await expect(active).toHaveText('光落在你的窗台');
+  await page.locator('#lyric-lines button').nth(3).click();
+  await expect(page.locator('#audio')).toHaveJSProperty('currentTime',12);
+  await expect(page.locator('#collapse-player')).toBeVisible();
+  await expect(page.locator('#ambient-art')).toBeVisible();
+  await expect(page.locator('#now-title')).toBeVisible();
+  await expect(active).toHaveText('风穿过长长的街');
+  for(const [width,height] of [[1440,900],[760,560],[390,810]]){
+    await page.setViewportSize({width,height});
+    await expect(page.locator('#toggle-track')).toBeInViewport();
+    await expect(page.locator('#play-rate')).toBeInViewport();
+    await expect(active).toBeInViewport();
+    await expectCentered(page);
+    await page.screenshot({path:info.outputPath('playing-'+width+'.png'),animations:'disabled'});
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#open-player')).toBeVisible();
+  expect(await page.evaluate(()=>document.getElementById('audio')===window.sameAudio)).toBe(true);
+  await page.setViewportSize({width:1440,height:900});
+  await page.screenshot({path:info.outputPath('bottom.png'),animations:'disabled'});
+  await page.locator('#show-lyrics').click();
+  await page.locator('#next-track').click();
+  await expect(page.locator('#now-title')).toHaveText('逆光航线');
+  await page.locator('#stop-playback').click();
+  await expect(page.locator('#player')).toBeHidden();
+  await expect(page.locator('#now-title')).toBeEmpty();
+  await expect(page.locator('#lyric-lines')).toBeEmpty();
+  await expect(page.locator('#ambient-art')).not.toHaveAttribute('src');
+  await expect(page.locator('main')).not.toHaveAttribute('inert');
+  expect(errors).toEqual([]);
+});
+
+test('only an associated public playlist ID can request library motion artwork',async({page})=>{
+  await install(page);
+  expect(await page.evaluate(()=>{
+    const node=document.createElement('div');
+    return ['pl.public','p.private',undefined].map(coverPlaylistId=>{
+      window.nativeCovers.detail(node,{type:'library-playlists',id:'p.private',coverPlaylistId},'us');
+      return node.dataset.motionKey || '';
+    });
+  })).toEqual(['us/playlists/pl.public','','']);
+});
+
+test('a corrupt video never replaces the poster or breaks track actions', async ({page}) => {
+  await install(page, Buffer.from('invalid mp4').toString('base64'));
+  await page.locator('.catalog-title-action').first().click();
+  await expect.poll(() => page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
+  await expect(page.locator('video,.cover-toggle')).toHaveCount(0);
+  await expect(page.locator('.release-hero .release-cover img')).toBeVisible();
+  await expect(page.locator('.release-hero [data-download]')).toBeEnabled();
+});
+
+test('missing motion keeps a static cover and detail actions in view at all widths', async ({page}, info) => {
+  await install(page);
+  await page.locator('.catalog-title-action').first().click();
+  await expect.poll(() => page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
+  await expect(page.locator('.release-hero .release-cover img')).toBeVisible();
+  await expect(page.locator('video,.cover-toggle')).toHaveCount(0);
+  await expect(page.locator('.track-list .track-row')).toHaveCount(6);
+  for (const width of [1280,800,390]) {
+    await page.setViewportSize({width,height:850});
+    await expect(page.locator('.release-hero [data-download]')).toBeInViewport();
+    expect(await page.locator('.release-hero').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath('detail-'+width+'.png'), animations:'disabled'});
+  }
+});

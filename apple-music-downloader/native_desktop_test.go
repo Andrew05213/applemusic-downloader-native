@@ -89,6 +89,23 @@ func TestNativeRecoveredDownloadWaitsForSessionAndHonorsCancel(t *testing.T) {
 	}
 }
 
+func TestNativeMotionCoverRequiresCapabilityAndRespectsIsolation(t *testing.T) {
+	n := &nativeDesktop{isolated: true, manager: &JobManager{}, playback: newNativePlayer(context.Background())}
+	capability := strings.Repeat("a", 64)
+	router := n.routes(capability)
+	for token, want := range map[string]int{"": http.StatusUnauthorized, capability: http.StatusNotFound} {
+		req := httptest.NewRequest(http.MethodGet, "/api/native/motion-cover/us/albums/42", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != want {
+			t.Fatalf("isolated cover response: %d, want %d", out.Code, want)
+		}
+	}
+}
+
 func TestNativeSignOutRejectsQueuedJobs(t *testing.T) {
 	ctx := context.Background()
 	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))

@@ -42,6 +42,62 @@ func TestBrowseStorefrontUsesOnlyAccountEndpointAndSanitizesFailure(t *testing.T
 	}
 }
 
+func TestLibraryPlaylistCoverReference(t *testing.T) {
+	var raw browseRawResource
+	raw.ID, raw.Type = "p.private", "library-playlists"
+	raw.Attributes.PlayParams.GlobalID = "pl.public"
+	item, err := normalizeLibraryPlaylist("us", raw)
+	if err != nil || item.ID != raw.ID || item.CoverPlaylistID != "pl.public" {
+		t.Fatalf("%+v %v", item, err)
+	}
+	raw.Attributes.PlayParams.GlobalID = "p.private"
+	item, err = normalizeLibraryPlaylist("us", raw)
+	if err != nil || item.CoverPlaylistID != "" {
+		t.Fatal("private cover id exposed")
+	}
+}
+
+func TestBrowseMotionSource(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture" || r.Header.Get("Media-User-Token") != "" {
+			t.Error("unexpected catalog headers")
+		}
+		switch r.URL.Path {
+		case "/v1/catalog/jp/albums/123":
+			if r.URL.Query().Get("extend") != "editorialVideo" {
+				t.Error("missing extension")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"123","type":"albums","attributes":{"editorialVideo":{"motionDetailTall":{"video":"tall"},"motionSquareVideo1x1":{"video":"square"}}}}]}`)
+		case "/v1/catalog/jp/songs/321":
+			if r.URL.Query().Get("include") != "albums" || r.URL.Query().Get("extend[albums]") != "editorialVideo" {
+				t.Error("missing album extension")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"321","type":"songs","relationships":{"albums":{"data":[{"type":"albums","id":"123","attributes":{"editorialVideo":{"motionDetailSquare":{"video":"song"}}}}]}}}]}`)
+		case "/v1/catalog/jp/playlists/pl.example":
+			fmt.Fprint(w, `{"data":[{"id":"pl.example","type":"playlists","attributes":{"editorialVideo":{"motionTallVideo3x4":{"video":"tall"}}}}]}`)
+		case "/v1/catalog/jp/albums/456":
+			fmt.Fprint(w, `{"data":[{"id":"456","type":"albums"}]}`)
+		default:
+			t.Error("unexpected artwork lookup")
+		}
+	}))
+	defer server.Close()
+	client := NewClient(server.Client())
+	client.APIBaseURL = server.URL
+	for _, tc := range []struct {
+		kind, id, want string
+		err            error
+	}{
+		{"albums", "123", "square", nil}, {"songs", "321", "song", nil}, {"playlists", "pl.example", "tall", nil},
+		{"albums", "456", "", ErrBrowseMissing}, {"albums", "../123", "", ErrBrowseSchema}, {"artists", "123", "", ErrBrowseSchema},
+	} {
+		got, err := client.BrowseMotionSource(context.Background(), "fixture", "jp", tc.kind, tc.id)
+		if err != tc.err || got != tc.want {
+			t.Errorf("%s %s: %q %v", tc.kind, tc.id, got, err)
+		}
+	}
+}
+
 func TestBrowseCatalogUsesRegionalAPIWithoutUserTokenOrReturnedURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/catalog/us/search" || r.URL.Query().Get("term") != "HOYO-MiX" || r.URL.Query().Get("types") != "albums" {

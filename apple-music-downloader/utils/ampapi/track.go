@@ -7,6 +7,7 @@ type TrackPlayParams struct {
 	ID        string `json:"id"`
 	Kind      string `json:"kind,omitempty"`
 	CatalogID string `json:"catalogId,omitempty"`
+	GlobalID string `json:"globalId,omitempty"`
 	IsLibrary bool   `json:"isLibrary,omitempty"`
 }
 
