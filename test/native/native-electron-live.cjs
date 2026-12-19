@@ -1,8 +1,22 @@
 'use strict';
-const { _electron:electron }=require('playwright');const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const assert=require('node:assert/strict');
-const {expect}=require('@playwright/test');
+const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..');
+function assertStartupTrace(events){
+ const stages=events.map(event=>event.stage);
+ const prefix=['entry','ready','single_instance','cache','windows','load_pages'];
+ assert.deepEqual(stages.slice(0,prefix.length),prefix);
+ // Page loads race service startup. The shell needs the splash and the
+ // control service, but the runtime may become ready before or after reveal.
+ const tail=stages.slice(prefix.length);
+ assert.deepEqual([...tail].sort(),['main_visible','runtime_ready','service_ready','splash_visible']);
+ assert.ok(tail.indexOf('splash_visible')<tail.indexOf('main_visible'));
+ assert.ok(tail.indexOf('service_ready')<tail.indexOf('main_visible'));
+ assert.ok(tail.indexOf('service_ready')<tail.indexOf('runtime_ready'));
+ assert.ok(events.every((event,i)=>event.outcome===(i===0?'begin':'reached')));
+}
 async function main(){
+ const { _electron:electron }=require('playwright');
+ const {expect}=require('@playwright/test');
  const [executable,manifest,mode]=process.argv.slice(2);assert.equal(JSON.parse(fs.readFileSync(manifest)).isolated,true);
  const profile=path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'.native-fixture'),'synthetic-only\n');
  // Synthetic prior failure only; no Apple provisioning/authentication attempt.
@@ -64,8 +78,7 @@ async function main(){
   const mainPid=await app.evaluate(()=>process.pid);
   assert.ok(Number.isSafeInteger(mainPid)&&mainPid>0);
   const own=milestones.filter(event=>event.pid===mainPid);
-  assert.deepEqual(own.map(event=>event.stage),['entry','ready','single_instance','cache','windows','load_pages','splash_visible','main_visible']);
-  assert.ok(own.every(event=>event.outcome!=='failed'));
+  assertStartupTrace(own);
   evidence.visibleMainAndStartupTraceVerified=true;
   await owner.getByRole('button',{name:'设置与状态',exact:true}).click();await owner.getByRole('button',{name:'登录',exact:true}).click();
   assert.equal(app.windows().filter(win=>win.url().endsWith('/native-login.html')).length,1);
@@ -235,4 +248,5 @@ async function main(){
   throw error;
  }finally{if(!exited)await app.close();fs.writeFileSync(path.join(profile,'evidence.json'),JSON.stringify(evidence,null,2)+'\n');process.stdout.write(JSON.stringify({...evidence,evidence:path.join(profile,'evidence.json')})+'\n');}
 }
-main().catch(error=>{process.stderr.write('native_electron_fixture_failed: '+error.message+'\n');process.exitCode=1;});
+if(require.main===module)main().catch(error=>{process.stderr.write('native_electron_fixture_failed: '+error.message+'\n');process.exitCode=1;});
+module.exports={assertStartupTrace};

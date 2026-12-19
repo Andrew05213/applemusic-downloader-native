@@ -87,6 +87,22 @@ test('early desktop trace is bounded, does not contain raw errors, and cannot br
   assert.doesNotThrow(()=>startupTrace(file).mark('windows'));
 });
 
+test('packaged startup checks both concurrent paths without assuming which one finishes first', () => {
+  const {assertStartupTrace} = require('../native/native-electron-live.cjs');
+  const trace = (...tail) => ['entry','ready','single_instance','cache','windows','load_pages',...tail]
+    .map((stage,i) => ({stage,outcome:i===0?'begin':'reached'}));
+  const cloud = trace('splash_visible','service_ready','main_visible','runtime_ready');
+  assertStartupTrace(cloud);
+  assertStartupTrace(trace('service_ready','runtime_ready','splash_visible','main_visible'));
+  assertStartupTrace(trace('service_ready','splash_visible','main_visible','runtime_ready'));
+  assert.throws(() => assertStartupTrace(cloud.slice(0,-1)));
+  assert.throws(() => assertStartupTrace([...cloud,cloud.at(-1)]));
+  assert.throws(() => assertStartupTrace(trace('splash_visible','main_visible','service_ready','runtime_ready')));
+  assert.throws(() => assertStartupTrace(trace('service_ready','main_visible','splash_visible','runtime_ready')));
+  assert.throws(() => assertStartupTrace(trace('splash_visible','runtime_ready','service_ready','main_visible')));
+  assert.throws(() => assertStartupTrace(cloud.map(e => e.stage==='service_ready'?{...e,outcome:'failed'}:e)));
+});
+
 test('startup defaults to a movable normal window, not fullscreen or frameless', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/native-main.js'), 'utf8');
   const options = source.match(/startupWindow = new BrowserWindow\(\{([^\n]+)\}\);/)[1];
