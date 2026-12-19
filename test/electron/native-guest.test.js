@@ -6,10 +6,28 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { verifyFile, makeManifest } = require('../../electron/build-native-runtime');
+const { copyQemu, verifyFile, makeManifest } = require('../../electron/build-native-runtime');
 const { compareBundles } = require('../native/native-guest-repro.cjs');
 
 const root = path.resolve(__dirname, '../..');
+
+test('native BIOS bundle omits UEFI flash images but keeps boot ROMs and notices', t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-firmware-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const extracted = path.join(temp, 'input'), output = path.join(temp, 'output');
+  fs.mkdirSync(path.join(extracted, 'share'), { recursive: true });
+  fs.mkdirSync(path.join(output, 'notices'), { recursive: true });
+  const keep = ['bios-256k.bin', 'edk2-licenses.txt', 'efi-e1000.rom', 'linuxboot_dma.bin'];
+  for (const name of [...keep, 'edk2-arm-vars.fd', 'edk2-x86_64-code.fd']) {
+    fs.writeFileSync(path.join(extracted, 'share', name), name);
+  }
+  for (const name of ['COPYING', 'COPYING.LIB', 'qemu-system-x86_64.exe']) {
+    fs.writeFileSync(path.join(extracted, name), name);
+  }
+  copyQemu(extracted, output);
+  assert.deepEqual(fs.readdirSync(path.join(output, 'qemu', 'share')).sort(), keep);
+  assert.deepEqual(fs.readdirSync(path.join(output, 'notices')).sort(), ['qemu-COPYING', 'qemu-COPYING.LIB']);
+});
 
 test('native guest inputs pin sources, package snapshot and QEMU publisher digest', () => {
   const lock = require('../../native-runtime/inputs.lock.json');

@@ -13,6 +13,42 @@ import (
 	"time"
 )
 
+// Register before worker cleanup so the worker is joined first (LIFO).
+// Only use for a private database under t.TempDir().
+func cleanupJobStoreFixture(t *testing.T, store *JobStore, databasePath string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close fixture store: %v", err)
+			return
+		}
+		if open := store.db.Stats().OpenConnections; open != 0 {
+			t.Errorf("fixture store retained %d driver connections", open)
+			return
+		}
+		if runtime.GOOS == "windows" {
+			// A Windows file handle can briefly outlive the connection pool.
+			// Retry only sharing violations before TempDir runs RemoveAll.
+			for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+				path := databasePath + suffix
+				deadline := time.Now().Add(3 * time.Second)
+				for {
+					err := os.Remove(path)
+					if err == nil || errors.Is(err, os.ErrNotExist) {
+						break
+					}
+					const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+					if !errors.Is(err, sharingViolation) || !time.Now().Before(deadline) {
+						t.Errorf("fixture store did not release %s: %v", filepath.Base(path), err)
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+		}
+	})
+}
+
 type restartRecoveryExecutor struct {
 	started chan string
 	release chan struct{}
@@ -104,36 +140,7 @@ func TestRestartRecoveryInterruptsInflightAndResumesQueuedJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen store after restart: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := afterRestart.Close(); err != nil {
-			t.Errorf("close restarted store: %v", err)
-			return
-		}
-		if open := afterRestart.db.Stats().OpenConnections; open != 0 {
-			t.Errorf("restarted store retained %d driver connections", open)
-			return
-		}
-		if runtime.GOOS == "windows" {
-			// Pool bookkeeping can reach zero before SQLite finishes releasing
-			// OS handles. Wait for actual release before TempDir's RemoveAll.
-			for _, suffix := range []string{"", "-wal", "-shm"} {
-				path := databasePath + suffix
-				deadline := time.Now().Add(3 * time.Second)
-				for {
-					err := os.Remove(path)
-					if err == nil || errors.Is(err, os.ErrNotExist) {
-						break
-					}
-					const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
-					if !errors.Is(err, sharingViolation) || !time.Now().Before(deadline) {
-						t.Errorf("restarted store did not release %s: %v", filepath.Base(path), err)
-						break
-					}
-					time.Sleep(10 * time.Millisecond)
-				}
-			}
-		}
-	})
+	cleanupJobStoreFixture(t, afterRestart, databasePath)
 
 	executor := &restartRecoveryExecutor{
 		started: make(chan string, 1),

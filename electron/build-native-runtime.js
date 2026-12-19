@@ -85,6 +85,9 @@ function copyQemu(extracted, output) {
   copyDLLs(extracted);
   const share = path.join(extracted, 'share');
   for (const name of fs.readdirSync(share).sort()) {
+    // The x86_64 guest boots the kernel through SeaBIOS, never UEFI/pflash.
+    // Omit flash images before manifest generation, not during verification.
+    if (/^edk2-.*\.fd$/i.test(name)) continue;
     const file = path.join(share, name);
     if (fs.lstatSync(file).isFile()) fs.copyFileSync(file, path.join(target, 'share', name));
   }
@@ -186,7 +189,7 @@ function buildNativeRuntime(options = {}) {
   return output;
 }
 
-module.exports = { buildNativeRuntime, buildGuest, verifyFile, makeManifest, runtimeOutput, guestSourceInventory };
+module.exports = { buildNativeRuntime, buildGuest, copyQemu, verifyFile, makeManifest, runtimeOutput, guestSourceInventory };
 
 if (require.main === module) {
   try {
