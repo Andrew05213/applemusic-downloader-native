@@ -301,7 +301,7 @@ for (const width of [1280, 390]) {
     await artwork(page, 'Fixture Album').click();
     await expect(page.locator('.detail-hero h1')).toHaveText('Fixture Album');
     const close = page.getByRole('button', { name: '返回上一页', exact: true });
-    await expect(close).toHaveText('←');
+    await expect(close.locator('[data-icon="back"] svg')).toBeVisible();
     const bounds = await close.boundingBox();
     const header = await page.locator('#app-header').boundingBox();
     expect(bounds).not.toBeNull();

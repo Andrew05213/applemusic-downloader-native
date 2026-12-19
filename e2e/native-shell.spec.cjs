@@ -36,6 +36,46 @@ async function install(page,{clock=false}={}){
  });
  await page.goto(renderer);await expect(page.getByRole('heading',{name:'最近播放',exact:true})).toBeVisible();await expect(page.locator('#monitor-speed')).toHaveText('2.0 MiB/s');
 }
+test('search keeps the magnifier at the right edge while typing and clearing',async({page},info)=>{
+ await install(page);
+ for(const width of [1280,800,390]){
+  await page.setViewportSize({width,height:850});
+  await page.keyboard.press('Control+k');
+  const input=page.getByRole('searchbox'),submit=page.locator('#search-form [type=submit]'),clear=page.locator('#search-clear');
+  await expect(input).toBeFocused();
+  await expect(clear).toBeHidden();
+  const start=await submit.boundingBox();
+  await input.fill('夏至 · Solstice');
+  await expect(clear).toBeVisible();
+  expect((await submit.boundingBox()).x).toBeCloseTo(start.x);
+  const box=await clear.boundingBox();
+  expect(box.x+box.width).toBeLessThanOrEqual(start.x);
+  await page.screenshot({path:info.outputPath('search-'+width+'.png'),clip:{x:0,y:0,width,height:190}});
+  await clear.click();
+  await expect(input).toHaveValue('');
+  await expect(input).toBeFocused();
+  await expect(clear).toBeHidden();
+ }
+});
+test('toolbar picker and refresh remain accessible beside the active monitor',async({page},info)=>{
+ await install(page);
+ await page.locator('#region').click();
+ await expect(page.locator('#region:open')).toBeVisible();
+ await page.screenshot({path:info.outputPath('regions.png'),clip:{x:0,y:0,width:1280,height:400}});
+ await page.getByRole('option',{name:'中国大陆',exact:true}).click();
+ await expect(page.locator('#region')).toHaveValue('cn');
+ await page.locator('#refresh-catalog').click();
+ await expect.poll(()=>page.evaluate(()=>window.shellFixture.refreshed)).toBe(true);
+ for(const width of [1280,901,760,390]){
+  await page.setViewportSize({width,height:850});
+  const monitor=await page.locator('#download-monitor').boundingBox();
+  const tools=await page.locator('.catalog-tools').boundingBox();
+  expect(monitor.x+monitor.width).toBeLessThanOrEqual(tools.x);
+  expect(tools.x+tools.width).toBeLessThanOrEqual(width-(width>=760?138:0));
+  await expect(page.locator('#refresh-catalog')).toBeInViewport();
+ }
+});
+
 for(const width of [1800,1280,800,390])test(`official-style sidebar and download chrome fit ${width}px`,async({page})=>{
  await page.setViewportSize({width,height:900});await install(page);
  await expect(page.locator('.browse-tabs')).toHaveCount(0);
@@ -110,6 +150,24 @@ test('settings changes the 500 MB budget, rejects blank input and clears only ca
  await page.locator('#cache-limit').fill('250');await page.getByRole('button',{name:'调整容量',exact:true}).click();await expect(page.locator('#cache-usage')).toContainText('250 MB');
  await page.getByRole('button',{name:'清理缓存',exact:true}).click();await expect(page.locator('#cache-usage')).toContainText('0 B');await expect(page.locator('#cache-feedback')).toContainText('下载文件与登录会话不受影响');
 });
+test('sidebar moves together with content and preserves the search across both layouts',async({page})=>{
+ await page.setViewportSize({width:1280,height:900});
+ await install(page);
+ const toggle=page.locator('#nav-toggle'), search=page.locator('#search-input');
+ await search.fill('Solstice');
+ const side=page.locator('#sidebar');
+ const full=await side.boundingBox();
+ await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-expanded','false');
+ await expect.poll(async()=>(await side.boundingBox()).width).toBeLessThan(full.width/2);
+ await expect(page.locator('main')).toHaveCSS('view-transition-name','catalog');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await expect(search).toHaveValue('Solstice');
+ await expect(side).toHaveCSS('view-transition-name','none');
+});
+
 test('reduced motion disables reveal animation while normal chrome uses partial glass',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await install(page);expect(await page.locator('#catalog-content').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');expect(await page.locator('#app-header').evaluate(el=>getComputedStyle(el).backdropFilter)).toContain('blur');
 });

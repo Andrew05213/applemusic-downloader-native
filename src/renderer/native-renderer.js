@@ -16,7 +16,18 @@
   const notice = text => { $('notice').textContent = text; motion?.feedback($('notice'),text); };
   const node = (tag, text, className) => { const value = document.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value; };
   const button = (text, action, label = text) => { const value = node('button', text); value.type = 'button'; value.setAttribute('aria-label', label); value.onclick = () => Promise.resolve().then(action).catch(() => notice('操作暂未完成，请检查状态后重试。')); return value; };
-  function image(url) { const value = node('img', undefined, 'artwork'); value.alt = ''; value.loading = 'lazy'; if (/^https:\/\/[^/]+\.mzstatic\.com\//.test(url || '')) value.src = desktop.artworkURL ? desktop.artworkURL(url) : url; return value; }
+  function artworkURL(url) {
+    if (!/^https:\/\/[^/]+\.mzstatic\.com\//.test(url || '')) return '';
+    return desktop.artworkURL ? desktop.artworkURL(url) : url;
+  }
+  function image(url) {
+    const value = node('img', undefined, 'artwork');
+    value.alt = '';
+    value.loading = 'lazy';
+    const src = artworkURL(url);
+    if (src) value.src = src;
+    return value;
+  }
   function observe(session) {
     const previousSession=state.session;
     state.session = sessionNames[session?.state] ? session.state : 'runtime_unavailable';
@@ -163,7 +174,7 @@
   }
   function download(item, text = '') { const label='下载 ' + item.title,control = button('', () => queue(item.url, item.title), label);control.title=label;control.classList.add('download-action');control.append(icon('download'));if(text)control.append(node('span',text));control.dataset.download = ''; control.dataset.available = String(item.downloadable && item.type !== 'music-videos'); control.disabled = !state.canDownload || control.dataset.available !== 'true'; return control; }
   function safePreview(url) { try { const value = new URL(url); return value.protocol === 'https:' && !value.username && !value.password && !value.port && !value.hash && (value.hostname.endsWith('.mzstatic.com') || value.hostname === 'audio-ssl.itunes.apple.com') ? value.href : ''; } catch { return ''; } }
-  async function stopPlayback(invalidate = true) { if(invalidate) { ++state.playbackGeneration; ++collectionPlayRequest; } releaseStream(); state.playing = ''; state.playbackItem=null; $('audio').pause(); $('audio').removeAttribute('src'); $('audio').load(); $('player').hidden = true; playbackStopBarrier = Promise.all([playbackStopBarrier,api('/api/native/playback', 'DELETE').catch(() => {})]); await playbackStopBarrier; }
+  async function stopPlayback(invalidate = true) { if(invalidate) { window.nativePlayer.close(); ++state.playbackGeneration; ++collectionPlayRequest; } releaseStream(); state.playing = ''; state.playbackItem=null; $('audio').pause(); $('audio').removeAttribute('src'); $('audio').load(); if(invalidate) $('player').hidden = true; playbackStopBarrier = Promise.all([playbackStopBarrier,api('/api/native/playback', 'DELETE').catch(() => {})]); await playbackStopBarrier; }
   function preview(item,generation){
     if(state.previewGeneration===generation)return state.previewPromise;
     state.previewGeneration=generation;
@@ -183,15 +194,26 @@
     })();
     return state.previewPromise;
   }
-  async function play(item) {
+  function visibleQueue(row) {
+    return [...(row?.parentNode?.children || [])].map(node => node.song).filter(item => item?.type === 'songs' && !item.unavailableReason);
+  }
+  async function play(item, queue = [], region = $('region').value) {
     ++collectionPlayRequest;
     if (state.playing === item.id && $('audio').src) { if ($('audio').paused) await $('audio').play(); else $('audio').pause(); return; }
     const generation = ++state.playbackGeneration; await stopPlayback(false); if(generation !== state.playbackGeneration) return; state.playing = item.id; state.playbackItem=item;
+    const thumbnail = $('player-cover');
+    const posterURL = artworkURL(item.artwork);
+    window.nativePlayer.set(item, region, posterURL, queue, play);
+    thumbnail.hidden = true;
+    thumbnail.onload = () => { thumbnail.hidden = false; };
+    thumbnail.onerror = () => { thumbnail.hidden = true; };
+    if (posterURL) thumbnail.src = posterURL;
+    else thumbnail.removeAttribute('src');
     $('player').hidden = false; motion?.enter($('player'),'panel'); $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备完整播放…';
     let full = false;
     if (state.session === 'authenticated') {
       try {
-        const result = await api('/api/native/playback', 'POST', { id: item.id, region: $('region').value });
+        const result = await api('/api/native/playback', 'POST', { id: item.id, region });
         if (generation !== state.playbackGeneration) return;
         if (result.ok === true && result.mode === 'stream') {
           const current = () => generation === state.playbackGeneration && state.previewGeneration !== generation;
@@ -217,7 +239,7 @@
       if (request !== collectionPlayRequest || region !== $('region').value) return;
       const first = (data.tracks || []).find(track => track.type === 'songs' && !track.unavailableReason);
       if (!first) { notice('此歌单暂无可播放的歌曲，请进入详情查看。'); return; }
-      await play(first);
+      await play(first, data.tracks.filter(t => t.type==='songs' && !t.unavailableReason), region);
     } catch { if (request === collectionPlayRequest) notice('暂时无法播放此歌单，请进入详情重试。'); }
     finally { control.disabled = false; control.removeAttribute('aria-busy'); }
   }
@@ -243,6 +265,7 @@
     {
       const label = '查看 ' + item.title + ' 详情';
       const cover = button('', () => detail(item), label); cover.className = 'catalog-artwork-action'; cover.append(image(item.artwork));
+      window.nativeCovers.card(cover, item, $('region').value);
       const title = node('h3'); const link = button(item.title, () => detail(item), label); link.className = 'catalog-title-action'; title.append(link);
       preloadOnIntent(cover,()=>detailPath(item));preloadOnIntent(link,()=>detailPath(item));
       value.append(cover, title);
@@ -250,12 +273,13 @@
     value.append(node('p',item.type==='artists'?'艺人':related&&/^\d{4}/.test(item.releaseDate||'')?item.releaseDate.slice(0,4)+'年':item.artist));
     if (item.type === 'songs') {
       const actions = node('div', undefined, 'card-actions');
-      actions.append(button('▶', () => play(item), '播放 ' + item.title), download(item));
+      value.song = item;
+      actions.append(button('▶', () => play(item, visibleQueue(value)), '播放 ' + item.title), download(item));
       value.append(actions);
     }
     return value;
   }
-  function track(item, index) { const row = node('div', undefined, 'track-row'); row.append(node('span', String(index + 1), 'muted'), node('span', item.title), node('span', item.artist, 'muted artist'), node('span', item.duration ? Math.floor(item.duration / 60000) + ':' + String(Math.floor(item.duration / 1000) % 60).padStart(2, '0') : '', 'muted duration'), button('▶', () => play(item), '播放 ' + item.title), download(item)); return row; }
+  function track(item, index) { const row = node('div', undefined, 'track-row'); row.song=item; row.append(node('span', String(index + 1), 'muted'), node('span', item.title), node('span', item.artist, 'muted artist'), node('span', item.duration ? Math.floor(item.duration / 60000) + ':' + String(Math.floor(item.duration / 1000) % 60).padStart(2, '0') : '', 'muted duration'), button('▶', () => play(item, visibleQueue(row)), '播放 ' + item.title), download(item)); return row; }
   function searchSongRow(item, subtitle=item.artist) {
     const row=node('article',undefined,'search-song-row');row.setAttribute('role','listitem');
     const label='查看 '+item.title+' 详情';
@@ -264,7 +288,8 @@
     const copy=node('div',undefined,'search-song-copy');const mobileArtist=node('p',subtitle,'search-song-mobile-artist');copy.append(title,mobileArtist);
     const artist=node('span',item.artist,'search-song-artist');artist.title=item.artist||'';
     const duration=node('span',item.duration>0?Math.floor(item.duration/60000)+':'+String(Math.floor(item.duration/1000)%60).padStart(2,'0'):'—','search-song-duration');
-    const playButton=button('▶',()=>play(item),'播放 '+item.title);playButton.className='search-song-play';
+    row.song = item;
+    const playButton=button('▶',()=>play(item, visibleQueue(row)),'播放 '+item.title);playButton.className='search-song-play';
     const downloadButton=download(item);downloadButton.className='search-song-download';
     preloadOnIntent(cover,()=>detailPath(item));preloadOnIntent(link,()=>detailPath(item));
     row.append(cover,copy,artist,duration,playButton,downloadButton);return row;
@@ -306,6 +331,32 @@
       content.append(overview);
     }
   }
+  function detailHeader(item, tracks = []) {
+    const hero = node('div', undefined, 'detail-hero release-hero');
+    hero.resource = item;
+    const cover = node('div', undefined, 'release-cover');
+    const poster = image(item.artwork);
+    poster.loading = 'eager';
+    cover.append(poster);
+    if (poster.src) {
+      const tint = poster.cloneNode();
+      tint.className = 'release-tint';
+      hero.append(tint);
+    }
+    window.nativeCovers.detail(cover, item, $('region').value);
+    const info = node('div', undefined, 'detail-info');
+    const type = {albums:'专辑', songs:'歌曲', playlists:'歌单', 'library-playlists':'歌单', 'music-videos':'音乐视频'}[item.type];
+    const count = item.trackCount || tracks.length;
+    const caption = [type, count > 1 && count + ' 首歌曲'].filter(Boolean).join(' · ');
+    if (caption) info.append(node('span', caption, 'release-kind'));
+    info.append(node('h1', item.title), detailArtist(item), node('p', detailTraits(item), 'detail-traits'));
+    const actions = node('div', undefined, 'card-actions');
+    if (tracks.length) actions.append(button('▶ 播放', () => play(tracks.find(track => !track.unavailableReason) || tracks[0], visibleQueue(hero.nextElementSibling))));
+    actions.append(download(item, item.type === 'songs' ? '下载' : '下载全部'));
+    info.append(actions);
+    hero.append(cover, info);
+    return hero;
+  }
   function detailTraits(item) {const parts=[...(item.genres||[]).slice(0,1)];if(/^\d{4}/.test(item.releaseDate||''))parts.push(item.releaseDate.slice(0,4)+'年');const variants=item.audioVariants||[];if(variants.includes('hi-res-lossless'))parts.push('高解析度无损');else if(variants.includes('lossless'))parts.push('无损');if(variants.includes('dolby-atmos'))parts.push('Dolby Atmos');if(item.contentRating==='explicit')parts.push('E');return parts.join(' · ');}
   function drawDetailMetadata(content) { const item=content.querySelector('.detail-hero')?.resource;if(!item)return;const lines=[];if(/^\d{4}-\d{2}-\d{2}/.test(item.releaseDate||'')){const date=new Date(item.releaseDate.slice(0,10)+'T00:00:00Z');if(!Number.isNaN(date.getTime()))lines.push(new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'}).format(date));}const list=content.querySelector('.track-list');const count=list.childElementCount,total=item.trackCount||count;const minutes=Math.floor([...list.children].reduce((sum,row)=>sum+Number(row.dataset.duration||0),0)/60000);if(total)lines.push(total+' 首歌曲'+(count>=total&&minutes?' · '+minutes+' 分钟':''));if(item.copyright)lines.push(item.copyright);if(item.recordLabel&&!(item.copyright||'').includes(item.recordLabel))lines.push(item.recordLabel);content.querySelector('.detail-metadata').textContent=lines.join('\n'); }
   async function relatedWorks(item, slot, generation) {
@@ -317,6 +368,7 @@
     const label = '查看 ' + item.title + ' 详情';
     const cover = button('',()=>detail(item),label);
     cover.className='catalog-artwork-action discover-feature-cover';
+    window.nativeCovers.card(cover, item, $('region').value);
     const artwork = image(item.artwork);
     if(index<2)artwork.loading='eager';
     cover.append(artwork);
@@ -431,7 +483,12 @@
       if (discoveryPage) {
         renderDiscover(content,data);
       } else if ((data.resource&&data.resource.type!=='artists')||appendingTracks) {
-        if (!append) { const hero = node('div', undefined, 'detail-hero');hero.resource=data.resource; const info = node('div',undefined,'detail-info'); info.append(node('h1', data.resource.title), detailArtist(data.resource),node('p',detailTraits(data.resource),'detail-traits')); const actions = node('div', undefined, 'card-actions'); if (data.tracks?.length) actions.append(button('▶ 播放', () => play(data.tracks.find(item=>!item.unavailableReason)||data.tracks[0]))); actions.append(download(data.resource, '下载全部')); info.append(actions); hero.append(image(data.resource.artwork), info);const related=node('section',undefined,'detail-related');related.hidden=true;content.append(hero, node('div', undefined, 'track-list'),node('p','','detail-metadata'),related);void relatedWorks(data.resource,related,generation); }
+        if (!append) {
+          const related = node('section', undefined, 'detail-related');
+          related.hidden = true;
+          content.append(detailHeader(data.resource, data.tracks || []), node('div', undefined, 'track-list'), node('p', '', 'detail-metadata'), related);
+          void relatedWorks(data.resource, related, generation);
+        }
         const list = content.querySelector('.track-list'); const start = list.childElementCount; for (const [index, item] of (data.tracks || []).entries()){const row=track(item,start+index);row.dataset.duration=String(Math.max(0,item.duration||0));list.append(row);}drawDetailMetadata(content);
       } else {
         if(data.resource?.type==='artists'&&!append)artistHome(content,data);
@@ -662,6 +719,7 @@
     const progress=$('monitor-progress'),title=$('monitor-title'),detail=$('monitor-detail'),speed=$('monitor-speed');
     const current=monitorJobs.find(job=>job.status==='running')||monitorJobs.find(job=>job.status==='cancelling')||monitorJobs[0];
     const stale=!monitorAt||Date.now()-monitorAt>4500;
+    $('download-monitor').classList.toggle('idle', !current && !stale && !monitorFailed);
     $('sidebar-job-count').hidden=!monitorJobs.length;$('sidebar-job-count').textContent=String(monitorJobs.length)+(monitorJobs.length===100?'+':'');
     if(stale||monitorFailed){title.textContent='下载状态暂未更新';detail.textContent=monitorFailed?'连接中断，正在重试…':'等待下载服务响应…';speed.textContent='—';progress.removeAttribute('value');progress.setAttribute('aria-valuetext','状态暂不可用');return;}
     if(!current){title.textContent='暂无下载任务';detail.textContent='当前没有活动下载';speed.textContent='0 B/s';progress.max=1;progress.value=0;progress.setAttribute('aria-valuetext','暂无活动下载');return;}
@@ -952,7 +1010,7 @@
     if(inlineSearch)$('compact-search').append(form);
     else if(form.parentElement!==$('sidebar'))$('sidebar').insertBefore(form,document.querySelector('.sidebar-scroll'));
     if(changed)requestAnimationFrame(syncDiscoveryShelves);
-    if(changed&&expanded)motion?.enter(document.querySelector('.sidebar-scroll'),'panel');
+    if(changed&&expanded&&!save)motion?.enter(document.querySelector('.sidebar-scroll'),'panel');
     if(save){sidebarPreference=expanded?'expanded':'collapsed';try{localStorage.setItem('native-v2-sidebar',sidebarPreference);}catch{}}
   }
   function syncSidebar(){
@@ -963,8 +1021,32 @@
   }
   compactSidebar.addEventListener('change',syncSidebar);syncSidebar();
   for(const control of document.querySelectorAll('#sidebar nav button'))control.title=control.getAttribute('aria-label');
-  $('nav-toggle').onclick = () => setSidebar(!document.body.classList.contains('nav-open'),true);
-  $('sidebar-search-toggle').onclick=()=>{compactSearchOpen=compactSidebar.matches;setSidebar(!compactSidebar.matches);$('search-input').focus();};
+  let sidebarTransition;
+  $('nav-toggle').onclick = () => {
+    const toggle = () => setSidebar(!document.body.classList.contains('nav-open'),true);
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return toggle();
+    sidebarTransition?.skipTransition();
+    sidebarTransition = document.startViewTransition(toggle);
+    sidebarTransition.ready.catch(() => {});
+  };
+  function focusSearch() {
+    compactSearchOpen = compactSidebar.matches;
+    setSidebar(!compactSidebar.matches);
+    $('search-input').focus();
+    $('search-input').select();
+  }
+  $('sidebar-search-toggle').onclick = focusSearch;
+  $('search-clear').onclick = () => {
+    $('search-input').value = '';
+    $('search-input').focus();
+  };
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      focusSearch();
+    }
+  });
   for(const control of document.querySelectorAll('[data-feed]'))preloadOnIntent(control,()=>feedPath(control.dataset.feed));
   $('quality').onchange=()=>gate();
   $('session-light').onclick = () => { view('settings'); if(state.session !== 'authenticated') void desktop.openLogin().catch(()=>notice('登录窗口暂不可用。')); }; $('open-login').onclick = () => desktop.openLogin().catch(()=>notice('登录窗口暂不可用。')); $('recheck').onclick = () => desktop.recheck().catch(() => notice('验证暂不可用，请检查网络。'));
@@ -991,6 +1073,18 @@
     .catch(() => { if (!receivedSessionEvent) observe({state:'runtime_unavailable'}); });
   const icons={home:['m3 10 9-7 9 7','M5 9v12h5v-7h4v7h5V9'],grid:['M3 3h7v7H3z','M14 3h7v7h-7z','M3 14h7v7H3z','M14 14h7v7h-7z'],library:['M5 3h14v18H5z','M8 7h8','M8 11h8','m9 16 2 2 4-4'],download:['M12 3v12','m7 10 5 5 5-5','M4 16v5h16v-5'],settings:['M10 2h4l.5 3 1.5 1 3-1 2 3.5-2.5 2v3l2.5 2-2 3.5-3-1-1.5 1-.5 3h-4l-.5-3-1.5-1-3 1-2-3.5 2.5-2v-3L3 8.5 5 5l3 1 1.5-1Z','M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0'],search:['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14','m15 15 6 6'],sidebar:['M3 4h18v16H3z','M8 4v16'],music:['M9 18V5l10-2v13','m9 9 10-2','M5 16a3 2 0 1 0 0 4 3 2 0 0 0 0-4','M15 14a3 2 0 1 0 0 4 3 2 0 0 0 0-4'],refresh:['M20 11a8 8 0 1 0-2 6','M20 4v7h-7']};
   function icon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');svg.classList.add('ui-icon');for(const d of icons[name]||[]){const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}return svg;}
+  icons.back = ['M15 5l-7 7 7 7'];
+  icons.down = ['m5 9 7 7 7-7'];
+  icons.start = ['M6 4v16l13-8z'];
+  icons.pause = ['M6 4h4v16H6zM14 4h4v16h-4z'];
+  icons.next = ['M4 5v14l12-7zM17 5h2v14h-2z'];
+  icons.previous = ['M20 5v14L8 12zM5 5h2v14H5z'];
+  icons.volume = ['M3 9h4l5-4v14l-5-4H3z','M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14'];
+  icons.mute = ['M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5'];
+  icons.lyrics = ['M6 4h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z','M7 9h10M7 14h6'];
+  icons.account = ['M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0','M4 20c.5-3.8 3.5-5.5 8-5.5s7.5 1.7 8 5.5'];
+  icons.clear = ['M7 7l10 10M17 7L7 17'];
+  icons.globe = ['M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0','M2 12h20','M12 2c-5.5 5-5.5 15 0 20 5.5-5 5.5-15 0-20Z'];
   for(const target of document.querySelectorAll('[data-icon]'))target.append(icon(target.dataset.icon));
   void feed('home'); void refreshMonitor();
   setInterval(() => {void refreshMonitor();drawMonitor();if (state.view === 'tasks') {void jobs();for(const card of jobCards.values())drawJobTransfer(card);} }, 1000);

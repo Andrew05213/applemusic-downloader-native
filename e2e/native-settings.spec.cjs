@@ -75,7 +75,8 @@ test('all settings dropdowns share native custom styling, including the open pic
  await page.setViewportSize({width:1280,height:900});await install(page);
  const appearances=await page.locator('#settings-view select').evaluateAll(controls=>controls.map(control=>({appearance:getComputedStyle(control).appearance,height:control.getBoundingClientRect().height,radius:getComputedStyle(control).borderRadius})));
  expect(appearances).toHaveLength(11);for(const style of appearances){expect(style).toEqual({appearance:'base-select',height:40,radius:'8px'});}
- expect(await page.locator('#region').evaluate(control=>getComputedStyle(control).appearance)).not.toBe('base-select');
+ await expect(page.locator('#region')).toHaveCSS('appearance','base-select');
+ await expect(page.locator('#region')).toHaveCSS('height','34px');
  const quality=page.getByLabel('默认音质');await quality.click();await expect(page.locator('#quality:open')).toBeVisible();
  const picker=await quality.evaluate(control=>{const style=getComputedStyle(control,'::picker(select)');return {appearance:style.appearance,radius:style.borderRadius,padding:style.padding,background:style.backgroundColor};});
  expect(picker.appearance).toBe('base-select');expect(picker.radius).toBe('10px');expect(picker.padding).toBe('5px');expect(picker.background).toMatch(/41, 41, 45/);

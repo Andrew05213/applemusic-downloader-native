@@ -15,6 +15,31 @@ function pendingService() {
   return {child,service,receipt};
 }
 
+test('motion artwork is fetched only by catalog ID through a bounded private endpoint', async t => {
+  const {service, child, receipt} = pendingService();
+  receipt();
+  await service.ready;
+  t.after(() => child.emit('close', 0));
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls++;
+    assert.equal(url, service.origin + '/api/native/motion-cover/us/albums/42');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Bearer ' + service.token);
+    if (calls === 2) return new Response(null, {status:204});
+    return new Response('test', {headers:{'content-type':'video/mp4','content-length':calls === 1 ? '4' : '99999999'}});
+  });
+  for (const key of ['us/albums/../42','us/playlists/p.private','us/songs/2?token=x','https://invalid.example/']) {
+    await assert.rejects(service.motionCover(key), /invalid_cover/);
+  }
+  assert.equal(calls, 0);
+  assert.equal(allowedAPI('GET','/api/native/motion-cover/us/albums/42'), false);
+  assert.equal((await service.motionCover('us/albums/42')).data.toString(), 'test');
+  assert.equal(await service.motionCover('us/albums/42'), null);
+  await assert.rejects(service.motionCover('us/albums/42'), /invalid_cover/);
+  assert.equal(service.requests.size, 0);
+});
+
 test('bootstrap deadline fails closed and ignores late receipts without resetting its timer', async t => {
   t.mock.timers.enable({apis:['setTimeout']});
   const {child,service,receipt} = pendingService();

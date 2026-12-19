@@ -188,6 +188,20 @@ function bindIPC() {
     try { const result=await action(event, ...args);if(stage)journal?.record(stage,'ok');return result; } catch(error) { if(stage)journal?.record(stage,'failed',error?.message);throw new Error(/^[a-z][a-z0-9_]{0,79}$/.test(error?.message)?error.message:'native_operation_failed'); }
   });
   handle('native:state', desktopState);
+  handle('native:motion-cover', async (event, key) => {
+    if (!owns(event, owner, nativeURL) || typeof key !== 'string' || key.length > 160) throw Error('native_sender_rejected');
+    if (!runtimeReady || !service || !cache) return null;
+    try {
+      const cover = await cache.getOrLoad('motion-cover:v1:' + key, 'artwork', async () => {
+        const result = await service.motionCover(key);
+        if (!result) throw Error('no_motion_cover');
+        return result;
+      });
+      return cover.mime === 'video/mp4' && cover.data.length <= 12 * 1024 * 1024 ? cover.data : null;
+    } catch (error) {
+      return error.message === 'no_motion_cover' ? false : null;
+    }
+  });
   handle('native:playback-chunk',(event,target)=>{if(!owns(event,owner,nativeURL))throw Error('native_sender_rejected');return service.playbackChunk(target);});
   handle('native:playback-cancel',(event,base)=>{if(!owns(event,owner,nativeURL)||typeof base!=='string'||!/^\/api\/native\/playback\/[a-f0-9]{32}$/.test(base))throw Error('native_sender_rejected');service.cancelPlaybackChunks(base);return true;});
   handle('native:open-login', () => { login.open(); return true; });

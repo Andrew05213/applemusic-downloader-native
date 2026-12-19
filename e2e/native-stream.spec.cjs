@@ -73,6 +73,23 @@ test('switching songs aborts old pending fragments without falling back the new 
  await expect(page.locator('#audio')).toHaveAttribute('data-mode','完整播放');expect(await page.evaluate(()=>pendingChunks.length)).toBe(0);expect(errors).toEqual([]);
 });
 
+test('the expanded player follows real decoded audio and stops analysis on pause',async({page})=>{
+ await install(page);
+ await page.getByRole('button',{name:'播放 Stream A',exact:true}).click();
+ const audio=page.locator('#audio'), glow=page.locator('#ambient-glow');
+ await expect.poll(()=>audio.evaluate(a=>a.currentTime)).toBeGreaterThan(.1);
+ await page.locator('#open-player').click();
+ await expect.poll(()=>glow.evaluate(el=>Number(el.style.opacity))).toBeGreaterThan(.23);
+ await page.locator('#toggle-track').click();
+ await expect(audio).toHaveJSProperty('paused',true);
+ await expect.poll(()=>glow.evaluate(el=>el.style.opacity)).toBe('');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.locator('#toggle-track').click();
+ await expect(audio).toHaveJSProperty('paused',false);
+ await expect.poll(()=>audio.evaluate(a=>a.currentTime)).toBeGreaterThan(1);
+ expect(await glow.evaluate(el=>el.style.opacity)).toBe('');
+});
+
 test('returning to an old buffered range refills the gap after it',async({page})=>{
  await install(page);await page.getByRole('button',{name:'播放 Stream A',exact:true}).click();
  await expect.poll(()=>page.locator('#audio').evaluate(a=>a.currentTime)).toBeGreaterThan(.1);await page.locator('#audio').evaluate(a=>a.pause());

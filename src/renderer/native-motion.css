@@ -13,9 +13,20 @@
 .native-shell .catalog-artwork-action:active:enabled .artwork,.native-shell .personal-mix-cover:active:enabled .personal-mix-artwork{scale:.99;transition-duration:80ms}
 .personal-mix-card .personal-mix-play{transition:opacity var(--motion-quick) var(--motion-ease),transform var(--motion-quick) var(--motion-ease),background-color var(--motion-quick) var(--motion-ease)}
 .native-shell input,.native-shell select,.login-page input{transition:border-color var(--motion-quick) var(--motion-ease),background-color var(--motion-quick) var(--motion-ease)}
-#sidebar nav button:before{transform-origin:center;transition:opacity var(--motion-quick) var(--motion-ease),transform var(--motion-standard) var(--motion-ease)}
-#sidebar nav button:not([aria-current=page]):before{content:"";position:absolute;left:-5px;top:9px;bottom:9px;width:3px;border-radius:2px;background:#fa3b60;opacity:0;transform:scaleY(.4)}
-#sidebar nav button[aria-current=page]:before{opacity:1;transform:scaleY(1)}
+#search-form{transition:background-color var(--motion-quick) var(--motion-ease),box-shadow var(--motion-quick) var(--motion-ease)}
+/* Animate compositor snapshots, not every grid column and row on every frame. */
+@media(prefers-reduced-motion:no-preference) {
+ #sidebar{view-transition-name:rail}
+ #app-header{view-transition-name:chrome}
+ #player{view-transition-name:transport}
+ .native-content{view-transition-name:catalog}
+ ::view-transition-group(*){animation-duration:300ms;animation-timing-function:cubic-bezier(.22,.7,.18,1)}
+ ::view-transition-image-pair(rail),::view-transition-image-pair(catalog){overflow:clip}
+ ::view-transition-old(rail),::view-transition-new(rail),::view-transition-old(catalog),::view-transition-new(catalog){height:100%;object-fit:none;object-position:left top}
+ ::view-transition-old(*){animation-duration:180ms}
+ ::view-transition-new(*){animation-duration:260ms}
+}
+@media(prefers-reduced-motion:reduce){#search-form{transition:none}}
 .native-shell .track-row,.native-shell .search-song-row{transition:background-color var(--motion-quick) var(--motion-ease)}
 .native-shell .dot{transition:background-color var(--motion-standard) var(--motion-ease)}
 .native-shell .job progress::-webkit-progress-value,#monitor-progress::-webkit-progress-value{transition:width var(--motion-standard) linear}

@@ -9,7 +9,7 @@ function allowedAPI(method, target) {
   if (typeof target !== 'string' || target.length > 4096 || !target.startsWith('/api/') || /[\r\n\\#]/.test(target)) return false;
   const path = target.split('?')[0];
   if (method === 'POST' && path === '/api/native/sign-out') return true;
-  if (method === 'GET') return /^\/api\/(?:native\/(?:state|processing|interaction|jobs\/[a-f0-9-]+\/location)|v1\/(?:catalog\/(?:session|search|discover|home|detail|library|library-detail|recommendation|artist-albums)|capabilities|settings\/download(?:-concurrency)?|jobs(?:\/[a-f0-9-]+(?:\/(?:files|items))?)?|files))$/.test(path);
+  if (method === 'GET') return /^\/api\/(?:native\/(?:state|processing|interaction|lyrics\/[a-z]{2}\/[1-9][0-9]{0,19}|jobs\/[a-f0-9-]+\/location)|v1\/(?:catalog\/(?:session|search|discover|home|detail|library|library-detail|recommendation|artist-albums)|capabilities|settings\/download(?:-concurrency)?|jobs(?:\/[a-f0-9-]+(?:\/(?:files|items))?)?|files))$/.test(path);
   if (method === 'POST') return /^\/api\/(?:native\/(?:login|interaction|two-factor|cancel-login|recheck|retry|playback)|v1\/(?:jobs(?:\/[a-f0-9-]+\/(?:retry|cancel))?|browser-download\/resolve))$/.test(path);
   if (method === 'PUT') return path==='/api/native/download-directory'||/^\/api\/v1\/settings\/download(?:-concurrency)?$/.test(path);
   if (method === 'DELETE') return path === '/api/native/playback' || /^\/api\/v1\/(?:jobs\/[a-f0-9-]+(?:\/record)?|settings\/download(?:-concurrency)?)$/.test(path);
@@ -101,6 +101,30 @@ class NativeService extends EventEmitter {
     } finally { clearTimeout(timer); this.requests.delete(abort); if (catalogSlot && this[catalogSlot] === abort) this[catalogSlot] = null;if(this.playbackPrepare===abort)this.playbackPrepare=null; }
   }
   cancelPlaybackChunks(base) {for(const [abort,target] of this.playbackRequests)if(!base||target.startsWith(base+'/'))abort.abort();}
+  async motionCover(key) {
+    if (typeof key !== 'string' || !/^[a-z]{2}\/(?:(?:albums|songs)\/[1-9]\d{0,19}|playlists\/pl\.[A-Za-z0-9._-]{1,125})$/.test(key)) throw Error('invalid_cover');
+    await this.ready;
+    if (this.closed || this.failed) throw Error('cover_unavailable');
+    const abort = new AbortController();
+    this.requests.add(abort);
+    const timer = setTimeout(() => abort.abort(), 16000);
+    try {
+      const response = await fetch(this.origin + '/api/native/motion-cover/' + key, {
+        redirect:'error', headers:{Authorization:'Bearer ' + this.token}, signal:abort.signal
+      });
+      if (response.status === 204) return null;
+      const size = Number(response.headers.get('content-length'));
+      if (response.status !== 200 || response.headers.has('content-encoding') || response.headers.get('content-type') !== 'video/mp4' ||
+          !Number.isSafeInteger(size) || size <= 0 || size > 12 * 1024 * 1024) throw Error('invalid_cover');
+      const data = Buffer.from(await response.arrayBuffer());
+      if (data.length !== size) throw Error('invalid_cover');
+      return { data, mime:'video/mp4' };
+    } finally {
+      abort.abort();
+      clearTimeout(timer);
+      this.requests.delete(abort);
+    }
+  }
   async playbackChunk(target) {
     if(this.closed||typeof target!=='string'||!/^\/api\/native\/playback\/[a-f0-9]{32}\/(?:init|segment\/[0-9]{1,4})$/.test(target))throw Error('native_playback_path_invalid');
     await this.ready;if(this.closed||this.playbackRequests.size>=4)throw Error('native_playback_unavailable');const abort=new AbortController();this.playbackRequests.set(abort,target);const timer=setTimeout(()=>abort.abort(),45000);
