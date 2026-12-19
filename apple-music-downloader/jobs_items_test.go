@@ -39,7 +39,10 @@ func TestJobStorePersistsItemsAndRetriesOnlyFailedOrInterrupted(t *testing.T) {
 		Succeeded: 1,
 		Failed:    1,
 		Items: []JobItemInput{
-			{SourceID: "track-succeeded", Name: "Succeeded", Status: JobItemStatusSucceeded, Timing: &transfer.TrackTiming{Fragments: 3, ReadMS: 17, Requests: 6, Queued: 2, QueueMS: 22, ReplyMS: 31, MuxMS: 9}},
+			{SourceID: "track-succeeded", Name: "Succeeded", Status: JobItemStatusSucceeded, Timing: &transfer.TrackTiming{
+				Fragments: 3, ReadMS: 17, Requests: 6, Queued: 2, QueueMS: 22, ReplyMS: 31, MuxMS: 9,
+				HTTP2Resets: 1, ResumeAttempts: 1, Resumes: 1, ResumeOffset: 352240323, ResumeStatus: 206,
+			}},
 			{SourceID: "track-failed", Name: "Failed", Status: JobItemStatusFailed, ErrorCode: "network", ErrorMessage: "Authorization: Bearer track-secret", Timing: &transfer.TrackTiming{Requests: 1, Queued: 1, QueueMS: 10}},
 			{SourceID: "track-interrupted", Name: "Interrupted", Status: JobItemStatusInterrupted},
 		},
@@ -65,7 +68,8 @@ func TestJobStorePersistsItemsAndRetriesOnlyFailedOrInterrupted(t *testing.T) {
 		t.Fatalf("persisted job = %#v", persisted)
 	}
 	itemsBySource := indexItemsBySourceID(persisted.Items)
-	if timing := itemsBySource["track-succeeded"].Timing; timing == nil || timing.QueueMS != 22 || timing.ReplyMS != 31 || timing.Fragments != 3 {
+	if timing := itemsBySource["track-succeeded"].Timing; timing == nil || timing.QueueMS != 22 || timing.ReplyMS != 31 || timing.Fragments != 3 ||
+		timing.HTTP2Resets != 1 || timing.ResumeAttempts != 1 || timing.Resumes != 1 || timing.ResumeOffset != 352240323 || timing.ResumeStatus != 206 {
 		t.Fatalf("lost timing after reopen: %+v", timing)
 	}
 	if itemsBySource["track-succeeded"].Status != JobItemStatusSucceeded || itemsBySource["track-failed"].Status != JobItemStatusFailed || itemsBySource["track-interrupted"].Status != JobItemStatusInterrupted {

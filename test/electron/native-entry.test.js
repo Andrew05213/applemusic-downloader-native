@@ -131,6 +131,20 @@ test('task read failure does not erase the rest of the export or imply zero fail
  assert.deepEqual(out.downloadTasks,{available:false});assert.equal(out.runtime.phase,'ready');assert.doesNotMatch(raw,/PRIVATE/);
 });
 
+test('download diagnostics retain only safe resume metrics and fixed failure codes',()=>{
+ const {safeDownloadTasks}=require('../../electron/native-diagnostics');
+ const base={fragments:0,readMs:0,requests:0,queuedRequests:0,queueMs:0,replyMs:0,muxWriteMs:0};
+ const resume={http2Resets:2,resumeAttempts:2,resumes:1,resumeOffset:352240323,resumeStatus:206};
+ const reasons=['media_http2_transient','media_resume_unavailable_transient','media_resume_rejected','media_resume_exhausted'];
+ const items=reasons.map(errorCode=>({status:'failed',errorCode,timing:{...base,...resume,etag:'SENTINEL',url:'SENTINEL'}}));
+ items.push({status:'succeeded',timing:{...base,http2Resets:'SENTINEL',resumeAttempts:1,resumes:2,resumeOffset:-1,resumeStatus:999}});
+ const [job]=safeDownloadTasks({jobs:[{items}]}).jobs;
+ assert.deepEqual(job.items.map(i=>i.reason),reasons);
+ assert.deepEqual(job.trackTimings[0],{position:1,...base,...resume});
+ assert.deepEqual(job.trackTimings[4],{position:5,...base,resumeAttempts:1});
+ assert.doesNotMatch(JSON.stringify(job),/SENTINEL/);
+});
+
 test('timings include successful tracks, use only aggregate numbers and reject malformed metrics',()=>{
  const {safeDownloadTasks}=require('../../electron/native-diagnostics');
  const metrics={readMs:9,queueMs:50,replyMs:21,muxWriteMs:3,requests:9,queuedRequests:6,fragments:2,transportRequests:6,batchRequests:1};
