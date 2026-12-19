@@ -9,6 +9,7 @@ import (
 
 	"github.com/Andrew05213/applemusic_downloader/internal/guestclient"
 	"github.com/Andrew05213/applemusic_downloader/internal/nativeauth"
+	"github.com/Andrew05213/applemusic_downloader/internal/transfer"
 )
 
 var failureHTTPStatus = regexp.MustCompile(`(?i)(?:http(?:/[0-9.]+)?\s+|status(?:_code)?[=: ]+)(401|403|404|429|5\d\d)\b`)
@@ -28,6 +29,14 @@ func downloadItemDiagnostic(stage string, err error) (string, string) {
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, transfer.ErrHTTP2Reset):
+			return "media_http2_transient", "media HTTP/2 stream was reset; retry is available"
+		case errors.Is(err, transfer.ErrResumeUnavailable):
+			return "media_resume_unavailable_transient", "media transfer interrupted without a safe resume point; retry the track"
+		case errors.Is(err, transfer.ErrResumeRejected):
+			return "media_resume_rejected", "server did not confirm the same media range; stopped without appending"
+		case errors.Is(err, transfer.ErrResumeExhausted):
+			return "media_resume_exhausted", "media transfer interrupted repeatedly; resume limit reached"
 		case errors.Is(err, guestclient.ErrBatchOutcomeUnknown):
 			return "native_batch_response_unknown", "the batch reply could not be verified; this track stopped without replaying the request"
 		case errors.Is(err, guestclient.ErrBatchGrantRevoked):

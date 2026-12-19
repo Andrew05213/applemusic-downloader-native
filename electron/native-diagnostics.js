@@ -95,6 +95,16 @@ class DiagnosticJournal{
 // A shareable task snapshot must never contain titles, source IDs, paths or raw errors.
 const downloadReasons = new Set(('catalog_track_missing track_source_missing track_type_unsupported duplicate_track playlist_no_downloadable_tracks track_unavailable playlist_access_denied playlist_auth_required playlist_not_found playlist_pagination_failed session_verification_pending session_rejected resource_forbidden resource_not_found catalog_token_failed disk_full permission_denied decryption_failed download_result_missing credentials_failed metadata_failed manifest_failed manifest_queue_timeout_transient manifest_empty_transient manifest_response_invalid quality_unavailable media_failed output_failed lyrics_failed tagging_failed muxing_failed publish_failed validation_failed license_failed interrupted').split(' '));
 const downloadStates = new Set(['queued','running','cancelling','succeeded','partial','failed','cancelled','interrupted']);
+for (const code of ['media_http2_transient','media_resume_unavailable_transient','media_resume_rejected','media_resume_exhausted']) downloadReasons.add(code);
+function safeResumeMetrics(timing) {
+  const out = {};
+  for (const key of ['http2Resets', 'resumeOffset', 'resumeAttempts']) {
+    if (Number.isSafeInteger(timing[key]) && timing[key] > 0) out[key] = timing[key];
+  }
+  if (Number.isInteger(timing.resumes) && timing.resumes > 0 && timing.resumes <= out.resumeAttempts) out.resumes = timing.resumes;
+  if (out.resumeAttempts && Number.isInteger(timing.resumeStatus) && timing.resumeStatus >= 100 && timing.resumeStatus <= 599) out.resumeStatus = timing.resumeStatus;
+  return out;
+}
 function safeDownloadReason(code) {
   if (downloadReasons.has(code) || ['native_batch_response_unknown','native_batch_grant_revoked','native_batch_stopped'].includes(code)) return code;
   if (typeof code === 'string' && /^(metadata|manifest|media)_(timeout_|dns_|connection_)?transient$/.test(code)) return code;
@@ -116,7 +126,7 @@ function safeDownloadTasks(input) {
         timed++;
         const counts = Number.isSafeInteger(timing.transportRequests) && timing.transportRequests>=0 && timing.transportRequests<=timing.requests
           ? {transportRequests:timing.transportRequests,...(Number.isSafeInteger(timing.batchRequests) && timing.batchRequests>=0 && timing.batchRequests<=timing.transportRequests ? {batchRequests:timing.batchRequests} : {})} : {};
-        if(trackTimings.length<1024) trackTimings.push({position:index+1,...Object.fromEntries(keys.map(k=>[k,timing[k]])),...counts});
+        if(trackTimings.length<1024) trackTimings.push({position:index+1,...Object.fromEntries(keys.map(k=>[k,timing[k]])),...counts,...safeResumeMetrics(timing)});
       }
       if (!['failed','unavailable','interrupted'].includes(item?.status) && !(item?.status==='skipped' && item.errorCode)) continue;
       const reason=safeDownloadReason(item.errorCode);
