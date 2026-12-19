@@ -14,9 +14,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Andrew05213/applemusic_downloader/internal/musicdns"
 	"github.com/Andrew05213/applemusic_downloader/internal/nativebatch"
@@ -194,31 +196,74 @@ func LoadBundle(ctx context.Context, manifestPath string) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, identity := range b.Files {
-		file, err := b.resolve(name)
-		if err != nil {
-			return nil, err
-		}
-		f, err := os.Open(file)
-		if err != nil {
-			return nil, ErrBundleInvalid
-		}
-		stat, err := f.Stat()
-		if err != nil || !stat.Mode().IsRegular() || stat.Size() != identity.Size {
-			_ = f.Close()
-			return nil, ErrBundleIdentity
-		}
-		hash := sha256.New()
-		err = copyContext(ctx, hash, f)
-		_ = f.Close()
-		if errors.Is(err, ErrCancelled) {
-			return nil, ErrCancelled
-		}
-		if err != nil || hex.EncodeToString(hash.Sum(nil)) != identity.SHA256 {
-			return nil, ErrBundleIdentity
-		}
+	if err := b.verifyFiles(ctx); err != nil {
+		return nil, err
 	}
 	return b, nil
+}
+
+// Check large payloads first so a single large image doesn't become the tail
+// of the queue. Bound disk concurrency and join all readers before launch.
+func (b *Bundle) verifyFiles(ctx context.Context) error {
+	names := make([]string, 0, len(b.Files))
+	for name := range b.Files {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool { return b.Files[names[i]].Size > b.Files[names[j]].Size })
+	work, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	files := make(chan string, len(names))
+	for _, name := range names {
+		files <- name
+	}
+	close(files)
+	var wg sync.WaitGroup
+	for range min(4, runtime.GOMAXPROCS(0), len(names)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range files {
+				if work.Err() != nil {
+					return
+				}
+				if err := b.verifyFile(work, name); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ErrCancelled
+	}
+	return context.Cause(work)
+}
+
+func (b *Bundle) verifyFile(ctx context.Context, name string) error {
+	file, err := b.resolve(name)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ErrBundleInvalid
+	}
+	defer f.Close()
+	identity := b.Files[name]
+	stat, err := f.Stat()
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() != identity.Size {
+		return ErrBundleIdentity
+	}
+	hash := sha256.New()
+	err = copyContext(ctx, hash, f)
+	if errors.Is(err, ErrCancelled) {
+		return ErrCancelled
+	}
+	if err != nil || hex.EncodeToString(hash.Sum(nil)) != identity.SHA256 {
+		return ErrBundleIdentity
+	}
+	return nil
 }
 
 func prepareState(ctx context.Context, b *Bundle, stateDir string) (io.Closer, error) {

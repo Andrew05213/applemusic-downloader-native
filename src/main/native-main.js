@@ -147,6 +147,31 @@ async function start() {
   }
   if (!closing) await refresh();
 }
+function scheduleRefresh() {
+  if (closing) return;
+  // Avoid a two-second handoff delay on startup. Keep the normal cadence
+  // after the first result (including errors), and never stack API calls.
+  const preparing = !mainRevealed && startup.phase === 'loading';
+  timer = setTimeout(async () => {
+    try { await refresh(); }
+    finally { scheduleRefresh(); }
+  }, preparing ? (runtimeReady ? 250 : 500) : 2000);
+}
+async function loadAndStart(boot) {
+  bootTrace?.mark('load_pages');
+  const splash = boot.loadURL(startupURL).then(() => {
+    if (closing || boot.isDestroyed()) return;
+    boot.show();
+    bootTrace?.mark('splash_visible');
+  });
+  // A fast service may restore the session before either renderer is loaded.
+  // Keep the window handoff ordered, but don't serialize service boot on paint.
+  mainLoaded = Promise.all([owner.loadURL(nativeURL), splash]);
+  mainLoaded.catch(() => startup.fail());
+  const launched = start().catch(() => { /* start has already reported the failure. */ });
+  await Promise.all([splash, launched]);
+  scheduleRefresh();
+}
 function bindIPC() {
   for (const [name, action] of [
     ['native:startup-state', () => startup.snapshot()],
@@ -321,20 +346,12 @@ app.whenReady().then(async () => {
   boot.setMenuBarVisibility(false); isolated(boot, startupURL);
   boot.once('closed', () => { if (startupWindow !== boot) return; startupWindow = null; if (!mainRevealed && !closing) app.quit(); });
   bindIPC();
-  bootTrace.mark('load_pages');
-  mainLoaded = owner.loadURL(nativeURL);
-  mainLoaded.catch(() => startup.fail());
-  await boot.loadURL(startupURL);
-  if (closing || boot.isDestroyed()) return;
-  boot.show();
-  bootTrace.mark('splash_visible');
-  try { await start(); } catch { /* start already persisted and presented the failure. */ }
-  if (!closing) timer = setInterval(refresh, 2000);
+  await loadAndStart(boot);
 }).catch(startupFailed);
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', (event) => {
   if (closing) return;
-  event.preventDefault(); closing = true; clearInterval(timer); login?.dispose();
+  event.preventDefault(); closing = true; clearTimeout(timer); login?.dispose();
   startup?.dispose(); if (startupWindow && !startupWindow.isDestroyed()) startupWindow.hide();
   // Snapshot the guest's retained history before shutting it down. Bound this
   // final read; an unresponsive guest must not keep the application open.

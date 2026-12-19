@@ -55,6 +55,28 @@ func TestBundleCheckAndMutation(t *testing.T) {
 	}
 }
 
+func TestParallelBundleVerificationChecksEveryPayload(t *testing.T) {
+	manifest := testBundle(t)
+	b, err := LoadBundle(context.Background(), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := b.verifyFiles(ctx); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("cancelled verification: %v", err)
+	}
+	for name, identity := range b.Files {
+		changed := identity
+		changed.SHA256 = strings.Repeat("0", 64)
+		b.Files[name] = changed
+		if err := b.verifyFiles(context.Background()); !errors.Is(err, ErrBundleIdentity) {
+			t.Fatalf("missed same-size mutation of %s: %v", name, err)
+		}
+		b.Files[name] = identity
+	}
+}
+
 func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")

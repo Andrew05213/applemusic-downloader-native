@@ -158,6 +158,50 @@ test('closing during the pending main-page load cannot reveal windows later', as
   assert.deepEqual(f.calls, []);
 });
 
+test('service starts alongside the pages; even an instant result waits for both windows', async () => {
+  const f = mainFixture();
+  let splashReady, mainReady;
+  f.boot.loadURL = () => new Promise(resolve => { splashReady = resolve; });
+  f.owner.loadURL = () => new Promise(resolve => { mainReady = resolve; });
+  const delays = [];
+  f.context.setTimeout = (_, delay) => delays.push(delay);
+  const pending = vm.runInContext(`
+    startup.phase='loading';
+    start=async()=>{fixtureCalls.push('launch');startup.phase='complete';void revealMain();};
+    loadAndStart(fixtureBoot);
+  `, f.context);
+  assert.deepEqual(f.calls, ['launch']);
+  mainReady();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls, ['launch']);
+  splashReady();
+  await pending;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls, ['launch','splash-show','splash-close','main-show','main-focus','login']);
+  assert.deepEqual(delays, [2000]);
+});
+
+test('fast startup checks wait for the previous response and stop on shutdown', async () => {
+  const f = mainFixture();
+  const pending = [];
+  f.context.setTimeout = (fn, ms) => pending.push({fn, ms});
+  let release;
+  f.context.reply = new Promise(resolve => { release = resolve; });
+  vm.runInContext("startup.phase='loading';refresh=async()=>{await reply;runtimeReady=true};scheduleRefresh()", f.context);
+  assert.equal(pending[0].ms, 500);
+  const first = pending.shift().fn();
+  assert.equal(pending.length, 0);
+  release();
+  await first;
+  assert.equal(pending[0].ms, 250);
+  vm.runInContext("startup.phase='failed'", f.context);
+  await pending.shift().fn();
+  assert.equal(pending[0].ms, 2000);
+  vm.runInContext('closing=true', f.context);
+  await pending.shift().fn();
+  assert.equal(pending.length, 0);
+});
+
 test('recheck disposes failed bootstrap before one replacement, including concurrent clicks', async () => {
   const f = mainFixture(); let release;
   f.context.fixtureClose = new Promise(resolve => { release = resolve; });
