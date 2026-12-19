@@ -209,7 +209,8 @@
     thumbnail.onerror = () => { thumbnail.hidden = true; };
     if (posterURL) thumbnail.src = posterURL;
     else thumbnail.removeAttribute('src');
-    $('player').hidden = false; motion?.enter($('player'),'panel'); $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备完整播放…';
+    if ($('player').hidden) { $('player').hidden = false; motion?.enter($('player'),'panel'); }
+    $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备完整播放…';
     let full = false;
     if (state.session === 'authenticated') {
       try {

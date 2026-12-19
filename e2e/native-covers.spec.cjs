@@ -88,9 +88,7 @@ test('a single muted cover previews on hover, supports pause, and respects reduc
   expect(await page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
 });
 
-test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and collapses', async ({page},info) => {
-  const errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
+async function openPlayerFixture(page) {
   await page.addInitScript(()=>{
     let position=0,paused=true;
     Object.defineProperties(HTMLMediaElement.prototype,{
@@ -107,6 +105,89 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
   await page.locator('.catalog-title-action').first().click();
   await page.locator('.track-row').nth(2).locator('button').first().click();
   await page.locator('#audio').evaluate(a=>{window.sameAudio=a;a.currentTime=9;});
+}
+
+async function expectCentered(page) {
+  await expect.poll(()=>page.evaluate(()=>{
+    const rect=document.querySelector('#lyric-lines').getBoundingClientRect();
+    const line=document.querySelector('#lyric-lines [aria-current]').getBoundingClientRect();
+    return Math.abs(line.top+line.height/2-rect.top-rect.height*.45);
+  })).toBeLessThan(5);
+}
+
+test('late lyrics cannot replace the next track or make plain text seekable', async ({page}) => {
+  await openPlayerFixture(page);
+  await page.evaluate(()=>{
+    const api=window.nativeDesktop.api;
+    window.nativeDesktop.api=(target,...args)=>{
+      if (!target.startsWith('/api/native/lyrics/')) return api(target,...args);
+      if (target.endsWith('/102')) return new Promise(resolve=>{window.finishOld=resolve;});
+      return {lines:[{start:-1,text:'无时间轴'}]};
+    };
+  });
+  await page.locator('#open-player').click();
+  await expect(page.locator('#lyric-lines')).toHaveText('正在载入歌词…');
+  await page.locator('#next-track').click();
+  await expect(page.locator('#lyric-lines p')).toHaveText('无时间轴');
+  await page.evaluate(()=>window.finishOld({lines:[{start:0,text:'上一曲'}]}));
+  await expect(page.locator('#lyric-lines')).toHaveText('无时间轴');
+  await expect(page.locator('#lyric-lines button')).toHaveCount(0);
+});
+
+test('syllables follow audio time through holds, reverse seeks, interludes and reduced motion', async ({page},info) => {
+  await openPlayerFixture(page);
+  await page.evaluate(()=>{
+    const api=window.nativeDesktop.api;
+    window.nativeDesktop.api=(target,...args)=>{
+      if (!target.startsWith('/api/native/lyrics/')) return api(target,...args);
+      const text='风穿过长长的街';
+      return {lines:[
+        {text:'云从山的那边来',start:5000,end:8000},
+        {text:'把清晨铺成一片海',start:8000,end:12000},
+        {text,start:12000,end:16000,words:Array.from(text,(ch,i)=>({
+          text:ch,start:12000+i*500,end:i===6?16000:12500+i*500
+        }))},
+        {text:'带着夏日的回声',start:16000,end:19000},
+        {text:'一路向南',start:19000,end:21000},
+        {text:'在天黑之前',start:21000,end:24000},
+        {text:'再出发',start:32000}
+      ]};
+    };
+  });
+  const seek=seconds=>page.locator('#audio').evaluate((a,t)=>{a.currentTime=t;},seconds);
+  const active=page.locator('#lyric-lines [aria-current]');
+  const progress=()=>active.locator('.syllable').evaluateAll(spans=>spans.map(s=>s.style.getPropertyValue('--lit')));
+  await page.locator('#open-player').click();
+  await seek(13.75);
+  await expect.poll(progress).toEqual(['111%','111%','111%','50%','-11%','-11%','-11%']);
+  await page.mouse.move(10,10);
+  await page.screenshot({path:info.outputPath('word-progress.png'),animations:'disabled'});
+  await seek(15.5);
+  await expect(active.locator('.syllable').last()).not.toHaveCSS('transform','none');
+  await page.locator('#toggle-track').click();
+  await expect(page.locator('#ambient-art')).toHaveCSS('animation-play-state','paused');
+  await seek(25);
+  await expect(active).toHaveAttribute('aria-label','间奏');
+  await seek(2);
+  await expect(active).toHaveAttribute('aria-label','前奏');
+  await expectCentered(page);
+  await seek(32);
+  await expect(active).toHaveText('再出发');
+  await expectCentered(page);
+  await seek(12.25);
+  await expect.poll(progress).toEqual(['50%',...Array(6).fill('-11%')]);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect.poll(progress).toEqual(['111%',...Array(6).fill('-11%')]);
+  await expect(page.locator('#ambient-art')).toHaveCSS('animation-name','none');
+  await page.locator('#lyric-lines').dispatchEvent('wheel');
+  await page.locator('#follow-line').click();
+  await expect(page.locator('#follow-line')).toBeHidden();
+});
+
+test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and collapses', async ({page},info) => {
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await openPlayerFixture(page);
   await page.locator('#play-rate').selectOption('1.25');
   await expect(page.locator('#audio')).toHaveJSProperty('playbackRate',1.25);
   await page.locator('#open-player').click();
@@ -123,11 +204,7 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
     await expect(page.locator('#toggle-track')).toBeInViewport();
     await expect(page.locator('#play-rate')).toBeInViewport();
     await expect(active).toBeInViewport();
-    await expect.poll(()=>page.evaluate(()=>{
-      const rect=document.querySelector('#lyric-lines').getBoundingClientRect();
-      const line=document.querySelector('#lyric-lines [aria-current]').getBoundingClientRect();
-      return Math.abs(line.top+line.height/2-rect.top-rect.height*.45);
-    })).toBeLessThan(5);
+    await expectCentered(page);
     await page.screenshot({path:info.outputPath('playing-'+width+'.png'),animations:'disabled'});
   }
   await page.keyboard.press('Escape');

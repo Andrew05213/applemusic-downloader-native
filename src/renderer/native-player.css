@@ -61,6 +61,7 @@ body:has(#player.expanded) {overflow:hidden}
 #player #collapse-player .ui-icon {width:24px;height:24px}
 #player.expanded .now-left {flex-direction:column;justify-self:center;align-items:stretch;width:min(100%,max(215px,calc(100vh - 340px)),54vh,590px);gap:0}
 #player.expanded #now-cover {display:grid;place-items:center;width:100%;border-radius:clamp(12px,1.5vw,22px);box-shadow:0 20px 50px #09040c4d;background:#ffffff0d}
+#now-cover>.previous-art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 #now-cover>.artwork {position:absolute;inset:0}
 #player #now-cover>[data-icon=music] .ui-icon {width:84px;height:84px;opacity:.5}
 #player #now-cover .cover-toggle {border-radius:50%;background:#10101490}
@@ -83,14 +84,25 @@ body:has(#player.expanded) {overflow:hidden}
 #player.expanded #now-status {display:block;text-align:center;font-size:11px;color:#ffffffa6;min-height:16px;margin-top:3px}
 
 #player.expanded #lyrics-panel {display:block;position:relative;height:100%;min-height:0;width:100%;max-width:none}
-#lyric-lines {position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;
-  padding-block:40vh;mask-image:linear-gradient(transparent,#000 18%,#000 77%,transparent);
+#lyric-lines {position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;
+  mask-image:linear-gradient(transparent,#000 18%,#000 77%,transparent);
   font-size:clamp(24px,2.65vw,54px);font-weight:700;letter-spacing:-.025em;color:#ffffff78}
+#lyric-lines::before,#lyric-lines::after {content:"";display:block;height:45%}
+#lyric-lines::after {height:55%}
 #player #lyric-lines>* {display:block;margin:0;padding:clamp(10px,1.7vh,24px) 0;height:auto;width:100%;background:none;
   font:inherit;text-align:left;line-height:1.3;overflow-wrap:anywhere;text-wrap:balance;color:inherit;transform-origin:left center}
 #player #lyric-lines button:hover:not([aria-current]) {background:none;color:#ffffffba}
 #player #lyric-lines [aria-current],#player #lyric-lines .lyrics-empty {color:#fff}
 #player #lyric-lines p:not(.lyrics-empty) {color:#ffffffbe}
+#player #lyric-lines .syllable {display:inline-block;max-width:100%;font:inherit;color:inherit}
+#player #lyric-lines :not([aria-current])>.syllable {transform:none!important;text-shadow:none!important}
+#player #lyric-lines [aria-current]>.syllable {
+  background:linear-gradient(90deg,#fff calc(var(--lit,-11%) - 9%),#ffffff67 calc(var(--lit,-11%) + 9%));
+  background-clip:text;-webkit-text-fill-color:transparent;
+}
+#player #lyric-lines .interlude {display:flex;align-items:center;gap:.24em;min-height:1.8em;opacity:.5}
+#player #lyric-lines .interlude[aria-current] {opacity:1}
+.interlude i {width:.27em;aspect-ratio:1;border-radius:50%;background:currentColor}
 #player #follow-line {position:absolute;bottom:10px;width:auto;padding:0 15px;background:#15121b80;backdrop-filter:blur(18px);border-radius:20px}
 @media(max-width:1050px){
   #player:not(.expanded) #track-volume {display:none}
@@ -115,7 +127,6 @@ body:has(#player.expanded) {overflow:hidden}
   #player.expanded .position{grid-column:1/-1}
   #player.expanded .controls{gap:0}
   #player.expanded #lyrics-panel{flex:1}
-  #lyric-lines{padding-block:28vh}
 }
 @media(max-height:700px) and (min-width:691px){
   #player.expanded .now-left{width:min(100%,calc(100vh - 282px),49vh)}
@@ -123,10 +134,29 @@ body:has(#player.expanded) {overflow:hidden}
   #player.expanded .now-meta{margin:10px 0 0}
 }
 @media(prefers-reduced-motion:no-preference){
-  #player.expanded .now-left,#player.expanded #lyrics-panel{animation:now-enter 380ms var(--motion-ease) backwards}
-  #player.expanded #lyrics-panel{animation-delay:65ms}
-  #player #lyric-lines button{transition:color 300ms ease,transform 380ms var(--motion-ease);transform:scale(.946)}
-  #player #lyric-lines [aria-current]{transform:scale(1)}
-  @keyframes now-enter{from{transform:translateY(18px) scale(.98);opacity:.2}}
+  #player.expanded :is(.now-meta,.transport,#lyrics-panel) {animation:now-enter 440ms var(--motion-ease) backwards}
+  #player.expanded .transport {animation-delay:45ms}
+  #player.expanded #lyrics-panel {animation-delay:85ms}
+  @keyframes now-enter {from{transform:translateY(20px) scale(.98);opacity:0}}
+  #player.expanded #now-cover {transition:scale 460ms var(--motion-ease),box-shadow 460ms ease}
+  #player.expanded:not(.playing) #now-cover {scale:.91;box-shadow:0 8px 20px #09040c33}
+  #player.expanded #ambient-art {animation:drift 23s ease-in-out infinite alternate}
+  #player.expanded #ambient-glow {animation:eddy 17s ease-in-out infinite alternate}
+  @keyframes drift {from{translate:-4% 3%;rotate:-6deg}to{translate:5% -4%;rotate:7deg}}
+  @keyframes eddy {from{translate:4% -5%;rotate:150deg}to{translate:-8% 6%;rotate:215deg}}
+  #player #lyric-lines button {transition:color 260ms ease,scale 440ms var(--motion-ease),filter 360ms ease}
+  #player #lyric-lines:not(.manual) button:not([aria-current],:hover,:focus-visible) {scale:.94;filter:blur(2.2px)}
+  #player #lyric-lines:not(.manual) button[data-near="2"]:not(:hover,:focus-visible) {filter:blur(1.1px)}
+  #player #lyric-lines:not(.manual) button[data-near="1"]:not(:hover,:focus-visible) {filter:none;scale:.96}
+  #player #lyric-lines .interlude[aria-current] i {animation:breath 1.45s ease-in-out infinite both}
+  #player #lyric-lines .interlude[aria-current] i:nth-child(2) {animation-delay:160ms}
+  #player #lyric-lines .interlude[aria-current] i:nth-child(3) {animation-delay:320ms}
+  @keyframes breath {0%,75%,100%{opacity:.4;scale:.84}35%{opacity:1;scale:1.1}}
+  #player.expanded:not(.flowing) :is(#ambient-art,#ambient-glow),
+  #player:not(.flowing) #lyric-lines .interlude[aria-current] i {animation-play-state:paused}
+}
+@media(forced-colors:active){
+  #player #lyric-lines [aria-current]>.syllable {-webkit-text-fill-color:currentColor}
+  #player #lyric-lines [aria-current] {text-decoration:underline}
 }
 @media(prefers-reduced-transparency:reduce){#player.expanded .now-bg{display:none}}
