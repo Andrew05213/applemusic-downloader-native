@@ -19,14 +19,6 @@ diff --git a/lite/lite_main.cpp b/lite/lite_main.cpp
  static bool g_login_stdin = false;
  static std::string g_login_credentials;
  static std::string g_proxy;
-@@ -188,6 +192,7 @@ static WebTokens get_web_tokens() {
-     if (g_tokens.music_token.empty()) g_tokens.music_token = get_music_token();
-     if (g_tokens.storefront_id.empty()) g_tokens.storefront_id = get_storefront();
-     g_tokens.storefront_id = normalize_storefront_id(g_tokens.storefront_id);
-+    if (g_tokens.music_token.empty()) return WebTokens{};
-     /* leave storefront empty when not logged in; do not invent "us" */
- 
-     auto now = std::chrono::steady_clock::now();
 @@ -234,6 +239,7 @@ static std::string b64_encode(const uint8_t* data, size_t len) {
  /*     HTTP Handlers              */
  /* ============================== */

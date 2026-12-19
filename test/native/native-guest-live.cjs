@@ -98,7 +98,7 @@ async function main() {
   const before = templateDigest();
   const port = await unusedPort();
   const control = controller(manifest, state, port);
-  const evidence = { schemaVersion: 1, runtime: 'native-lite', isolated: true, sessionVerified: false, loginsAttempted: 0, mediaRequestsAttempted: 0, bootMilliseconds: [] };
+  const evidence = { schemaVersion: 1, runtime: 'native-lite', isolated: true, sessionVerified: false, loginsAttempted: 0, mediaRequestsAttempted: 0, bootMilliseconds: [], startupStages: [] };
   try {
     await control.request('check', 30000);
     process.stdout.write('native_fixture_check_passed\n');
@@ -118,6 +118,10 @@ async function main() {
       evidence.bootMilliseconds.push(Math.round(performance.now() - begin));
       assert.equal(ready.state.runtime, 'native-lite');
       assert.equal(ready.state.phase, 'ready');
+      const {accelerator, bundleVerifyMs, statePrepareMs, guestBootMs} = ready.state;
+      assert.ok(['whpx','tcg'].includes(accelerator));
+      assert.ok([bundleVerifyMs, statePrepareMs, guestBootMs].every(ms => Number.isSafeInteger(ms) && ms >= 0));
+      evidence.startupStages.push({accelerator, bundleVerifyMs, statePrepareMs, guestBootMs});
       assert.equal(ready.state.sessionVerified, false);
       assert.deepEqual(ready.state.regions, []);
       if(document.controlProtocol===1){const session=await control.request('session');assert.equal(session.session.state,'needs_login');evidence.emptySessionDetected=true;process.stdout.write('native_fixture_empty_session_passed\n');}

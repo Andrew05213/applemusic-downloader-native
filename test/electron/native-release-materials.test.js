@@ -49,6 +49,9 @@ test('nested guest inventory rejects traversal and duplication, and records defe
  const p=temp(t),f=path.join(p,'initramfs.cpio.gz'),write=entries=>fs.writeFileSync(f,zlib.gzipSync(Buffer.concat([...entries,newc('TRAILER!!!')])));
  write([newc('./bin/busybox',Buffer.from('busybox')),newc('./system/lib64/a.so',Buffer.from('deferred'))]);const result=materials.guestFiles(f);
  assert.equal(Object.keys(result.files).length,1);assert.equal(result.deferredSystemEntries,1);assert.equal(result.files['bin/busybox'].sha256,digest(Buffer.from('busybox')));
+ const zst=path.join(p,'initramfs.cpio.zst');
+ fs.writeFileSync(zst,zlib.zstdCompressSync(zlib.gunzipSync(fs.readFileSync(f))));
+ assert.deepEqual(materials.guestFiles(zst),result);
  write([newc('../escape')]);assert.throws(()=>materials.guestFiles(f),/path_invalid/);
  write([newc('./bin/busybox'),newc('bin/busybox')]);assert.throws(()=>materials.guestFiles(f),/cpio_duplicate/);
  fs.writeFileSync(f,zlib.gzipSync(newc('bin/busybox')));assert.throws(()=>materials.guestFiles(f),/cpio_invalid/);

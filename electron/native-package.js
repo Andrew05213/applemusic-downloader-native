@@ -54,12 +54,44 @@ function copyTree(source,destination){
  for(const relative of Object.keys(walk(source))){const target=path.join(destination,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(source,relative),target,fs.constants.COPYFILE_EXCL);}
 }
 function verifyReceipt(root,receipt){if(receipt.schemaVersion!==1||receipt.version!==VERSION||receipt.publicReleaseAllowed!==false||receipt.electronVersion!==ELECTRON||!receipt.files||!receipt.ui)throw new Error('native_package_receipt_invalid');for(const [relative,identity]of Object.entries(receipt.files)){if(path.posix.normalize(relative)!==relative||relative.startsWith('../')||path.isAbsolute(relative)||relative.includes('\\'))throw new Error('native_package_path_invalid');const file=path.join(root,relative);if(!fs.lstatSync(file).isFile()||fs.statSync(file).size!==identity.size||hash(file)!==identity.sha256)throw new Error('native_package_identity_mismatch');}return true;}
-function createReceipt(stage,bundle,repository=ROOT){
+function verifiedNetworkManifest(bundle,repository){
  const manifest=JSON.parse(fs.readFileSync(path.join(bundle,'bundle.json'),'utf8'));const computed=makeManifest(bundle,{isolated:false});
  if(manifest.isolated!==false||manifest.controlProtocol!==1||JSON.stringify(manifest)!==JSON.stringify(computed))throw new Error('native_network_bundle_invalid');
  const build=JSON.parse(fs.readFileSync(path.join(bundle,'evidence/build.json'),'utf8'));const lock=JSON.parse(fs.readFileSync(path.join(repository,'native-runtime/inputs.lock.json'),'utf8'));
  if(build.publicReleaseAllowed!==false||build.wrapperCommit!==lock.wrapper.commit||build.sourceSHA256!==lock.wrapper.sha256)throw new Error('native_bundle_provenance_invalid');
  verifyBundleSources(bundle,repository);
+ return {manifest,lock};
+}
+
+// Never edit the exported input or sign off on a rehash of arbitrary staged
+// files. Project the *verified* manifest, retaining every other file identity.
+function stageRuntime(bundle,destination,repository=ROOT){
+ const {manifest}=verifiedNetworkManifest(bundle,repository);
+ const {unusedQemuFlash}=require('./build-native-runtime');
+ const omitted=new Set(Object.keys(manifest.files).filter(name=>
+  path.posix.dirname(name)===manifest.firmware && unusedQemuFlash(path.posix.basename(name))));
+ for(const relative of omitted)delete manifest.files[relative];
+ for(const name of ['guest','qemu','notices','evidence']){
+  const source=path.join(bundle,name);
+  for(const relative of Object.keys(walk(source))){
+   if(omitted.has(name+'/'+relative))continue;
+   const target=path.join(destination,name,relative);
+   fs.mkdirSync(path.dirname(target),{recursive:true});
+   fs.copyFileSync(path.join(source,relative),target,fs.constants.COPYFILE_EXCL);
+  }
+ }
+ const output=path.join(destination,'bundle.json');
+ if(!omitted.size){
+  fs.copyFileSync(path.join(bundle,'bundle.json'),output,fs.constants.COPYFILE_EXCL);
+  return;
+ }
+ fs.writeFileSync(output,JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
+ const evidence=path.join(destination,'evidence/build.json');
+ const build=JSON.parse(fs.readFileSync(evidence,'utf8'));
+ fs.writeFileSync(evidence,JSON.stringify({...build,inputManifestSHA256:build.manifestSHA256,manifestSHA256:hash(output)},null,2)+'\n');
+}
+function createReceipt(stage,bundle,repository=ROOT){
+ const {lock}=verifiedNetworkManifest(bundle,repository);
  const runtime=path.join(repository,'node_modules/electron/dist');if(fs.readFileSync(path.join(runtime,'version'),'utf8').trim()!==ELECTRON)throw new Error('native_electron_identity_invalid');
  const ui=Object.fromEntries(UI_FILES.map(file=>[file,hash(path.join(repository,file))]));
  const files={...Object.fromEntries(Object.entries(walk(path.join(stage,'bin'))).map(([p,v])=>['bin/'+p,v])),...Object.fromEntries(Object.entries(walk(path.join(stage,'native-runtime'))).map(([p,v])=>['native-runtime/'+p,v]))};
@@ -68,7 +100,8 @@ function createReceipt(stage,bundle,repository=ROOT){
 function prepare(stage,bundle){if(fs.existsSync(stage))throw new Error('native_stage_must_be_new');fs.mkdirSync(path.join(stage,'bin'),{recursive:true});for(const name of ['amdl-service.exe','amdl-desktop.exe'])fs.copyFileSync(path.join(ROOT,'electron/bin',name),path.join(stage,'bin',name));
  // Copy explicitly selected immutable trees; never a repository/config/profile glob.
  require('./native-audio-tools').stage(path.join(ROOT,'electron/bin/audio-tools'),path.join(stage,'bin/audio-tools'));
- for(const name of ['guest','qemu','notices','evidence']){const source=path.join(bundle,name);for(const relative of Object.keys(walk(source))){const target=path.join(stage,'native-runtime',name,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(source,relative),target);}}
- fs.copyFileSync(path.join(bundle,'bundle.json'),path.join(stage,'native-runtime/bundle.json'));const receipt=createReceipt(stage,bundle);fs.writeFileSync(path.join(stage,'native-package.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});verifyStage(stage);return receipt;}
+ const runtime=path.join(stage,'native-runtime');
+ stageRuntime(bundle,runtime);
+ const receipt=createReceipt(stage,runtime);fs.writeFileSync(path.join(stage,'native-package.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});verifyStage(stage);return receipt;}
 function verifyStage(stage){const receipt=JSON.parse(fs.readFileSync(path.join(stage,'native-package.json'),'utf8'));verifyReceipt(stage,receipt);verifyBundleSources(path.join(stage,'native-runtime'));for(const [file,digest]of Object.entries(receipt.ui))if(hash(path.join(ROOT,file))!==digest)throw new Error('native_ui_changed_after_staging');if(hash(path.join(ROOT,'node_modules/electron/dist/electron.exe'))!==receipt.electronOriginalEXESHA256)throw new Error('native_electron_changed_after_staging');return receipt;}
-module.exports={createReceipt,verifyReceipt,verifyGuestSources,verifyBundleSources,prepare,verifyStage,hash,walk,copyTree,UI_FILES,ELECTRON,ROOT};
+module.exports={createReceipt,verifyReceipt,verifyGuestSources,verifyBundleSources,prepare,stageRuntime,verifyStage,hash,walk,copyTree,UI_FILES,ELECTRON,ROOT};

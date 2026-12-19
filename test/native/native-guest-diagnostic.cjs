@@ -25,6 +25,7 @@ const absolute = (name) => path.join(bundle, name);
 if (relativeAll) {
   fs.copyFileSync(absolute(document.kernel), path.join(directory, 'vmlinuz'));
   fs.copyFileSync(absolute(document.initramfs), path.join(directory, 'initramfs'));
+  fs.copyFileSync(absolute(document.systemDisk), path.join(directory, 'system.qcow2'));
   fs.mkdirSync(path.join(directory, 'firmware'));
   for (const name of fs.readdirSync(absolute(document.firmware))) {
     const source = path.join(absolute(document.firmware), name);
@@ -37,7 +38,10 @@ const command = ['-L', relativeAll ? 'firmware' : absolute(document.firmware), '
   '-kernel', relativeAll ? 'vmlinuz' : absolute(document.kernel), '-initrd', relativeAll ? 'initramfs' : absolute(document.initramfs),
   '-append', 'console=ttyS0 net.ifnames=0 biosdevname=0 lite_args_b64=' + Buffer.from(guestArgs).toString('base64'),
   '-display', 'none', '-serial', 'file:' + (relativeData ? 'serial.log' : path.join(directory, 'serial.log')), '-monitor', 'none', '-no-reboot',
-  '-nic', 'user,model=e1000,restrict=on', '-drive', 'file=' + (relativeData ? 'data.img' : image.replaceAll(',', ',,')) + ',format=raw,if=virtio'];
+  '-nic', 'user,model=virtio-net-pci,restrict=on', '-drive', 'file=' + (relativeData ? 'data.img' : image.replaceAll(',', ',,')) + ',format=raw,if=none,id=userdata',
+  '-device','virtio-blk-pci,drive=userdata,serial=amdl-data',
+  '-drive','file='+(relativeAll?'system.qcow2':absolute(document.systemDisk).replaceAll(',',',,'))+',format=qcow2,if=none,id=systemdisk,readonly=on',
+  '-device','virtio-blk-pci,drive=systemdisk,serial=amdl-system'];
 if(document.controlProtocol===1){
   fs.writeFileSync(path.join(directory,'control.secret'),crypto.randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});
   command.push('-fw_cfg','name=opt/amdl/control,file='+(relativeData?'control.secret':path.join(directory,'control.secret')));

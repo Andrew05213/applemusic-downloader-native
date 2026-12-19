@@ -29,6 +29,9 @@ type State struct {
 	GracefulStop        bool            `json:"gracefulStop,omitempty"`
 	Accelerator         qemuAccelerator `json:"accelerator,omitempty"`
 	AcceleratorFallback string          `json:"acceleratorFallback,omitempty"`
+	BundleVerifyMS      int64           `json:"bundleVerifyMs,omitempty"`
+	StatePrepareMS      int64           `json:"statePrepareMs,omitempty"`
+	GuestBootMS         int64           `json:"guestBootMs,omitempty"`
 }
 
 type statusProbe interface {
@@ -173,6 +176,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 		return err
 	}
 	setStage("runtime_bundle")
+	verifyStart := time.Now()
 	bundle, err := LoadBundle(prepare, c.manifestPath)
 	if err != nil {
 		return err
@@ -184,6 +188,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 		return ErrCancelled
 	}
 	setStage("runtime_state")
+	stateStart := time.Now()
 	lease, err = prepareState(prepare, bundle, c.stateDir)
 	if err != nil {
 		return err
@@ -222,6 +227,9 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	}
 	finishPrepare()
 	setStage("runtime_boot")
+	// Include accelerator probing and any WHPX -> TCG fallback. Guest
+	// authentication runs concurrently and is measured separately.
+	bootStart := time.Now()
 	preferred := acceleratorTCG
 	if c.supportsWHPX() {
 		preferred = acceleratorWHPX
@@ -261,6 +269,9 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			c.musicDNS = dnsBridge
 			c.cancel = nil
 			c.state = State{Runtime: "native-lite", Phase: "ready", Regions: append([]string{}, status.Regions...), Accelerator: accelerator, AcceleratorFallback: fallback}
+			c.state.BundleVerifyMS = stateStart.Sub(verifyStart).Milliseconds()
+			c.state.StatePrepareMS = bootStart.Sub(stateStart).Milliseconds()
+			c.state.GuestBootMS = time.Since(bootStart).Milliseconds()
 			c.mu.Unlock()
 			go c.watch(process, generation)
 			return nil

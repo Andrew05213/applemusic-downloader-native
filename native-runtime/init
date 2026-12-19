@@ -15,7 +15,7 @@ echo '[amdl-guest] init_start'
 /bin/busybox mount -t sysfs sysfs /sys || fail sys_mount_failed
 /bin/busybox mount -t tmpfs tmpfs /run || fail run_mount_failed
 /bin/busybox hostname amdl-native
-for module in e1000 virtio_pci virtio_blk crc32c_generic ext4 qemu_fw_cfg; do
+for module in virtio_pci virtio_blk virtio_net crc32c_generic ext4 qemu_fw_cfg; do
   /bin/busybox modprobe "$module" || fail module_load_failed
 done
 echo '[amdl-guest] modules_ready'
@@ -24,12 +24,31 @@ echo '[amdl-guest] modules_ready'
 /bin/busybox ip addr add 10.0.2.15/24 dev eth0 || fail network_address_failed
 /bin/busybox ip route add default via 10.0.2.2 dev eth0 || fail network_route_failed
 echo '[amdl-guest] network_ready'
+# Never infer the account disk from enumeration order. Require the exact
+# serial and access mode before mounting either volume.
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  test -b /dev/vda && break
+  test -b /dev/vda && test -b /dev/vdb && break
   /bin/busybox sleep 1
 done
-test -b /dev/vda || fail state_device_missing
-/bin/busybox mount -t ext4 /dev/vda /data || fail data_mount_failed
+system=
+data=
+for disk in vda vdb; do
+  test -b "/dev/$disk" || fail state_device_missing
+  # VirtIO serial attributes need not have a terminating newline.
+  serial=$(/bin/busybox cat "/sys/block/$disk/serial") || fail disk_serial_missing
+  read -r ro < "/sys/block/$disk/ro" || fail disk_mode_missing
+  case "$serial:$ro" in
+    amdl-system:1) system="/dev/$disk" ;;
+    amdl-data:0) data="/dev/$disk" ;;
+    *) fail disk_identity_invalid ;;
+  esac
+done
+test -n "$system" && test -n "$data" || fail disk_identity_invalid
+/bin/busybox mount -t ext4 -o ro,noload "$system" /system || fail system_mount_failed
+/bin/busybox grep -q "^$system /system ext4 ro," /proc/mounts || fail system_mode_invalid
+test -x /system/bin/lite || fail system_lite_missing
+/bin/busybox mount -t ext4 -o rw "$data" /data || fail data_mount_failed
+/bin/busybox grep -q "^$data /data ext4 rw," /proc/mounts || fail data_mode_invalid
 echo '[amdl-guest] state_mounted'
 test -r /usr/local/android/cert.pem || fail ca_bundle_missing
 bootstrap=/sys/firmware/qemu_fw_cfg/by_name/opt/amdl/control/raw
@@ -46,5 +65,6 @@ code=$?
 /bin/busybox sync
 echo '[amdl-guest] service_exited'
 /bin/busybox umount /data
+/bin/busybox umount /system
 /bin/busybox poweroff -f
 exit "$code"

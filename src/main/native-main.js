@@ -82,7 +82,10 @@ function observe(input) {
   if (state.state === 'runtime_unavailable') runtimeReady = false;
   if(previousState==='authenticated'&&state.state==='needs_login')void cache?.clear('personal').catch(()=>{});
   if(journal)state=safeSession({...state,diagnostics:journal.snapshot(128)});
-  if (mainRevealed) login?.observe(state);
+  if (mainRevealed) {
+    login?.observe(state);
+    if (state.state === 'needs_2fa' && previousState !== 'needs_2fa') login?.open();
+  }
   else startup?.observe(state);
   if (owner && !owner.isDestroyed()) owner.webContents.send('native:session-state', desktopState());
 }
@@ -96,6 +99,7 @@ async function refresh() {
     if (closing || revision !== sessionRevision || service !== currentService || currentService === retiringService || currentService.closed) return;
     const runtime = safeRuntime(current.runtime);
     if (!runtime || (!current.session && runtime.phase !== 'failed')) throw new Error('native_api_response_invalid');
+    if (!runtimeReady && runtime.phase === 'ready') bootTrace?.mark('runtime_ready');
     runtimeReady = runtime.phase === 'ready';
     if (runtime.phase === 'failed') runtimeFailed(runtime);
     else { trackRuntime(runtime); observe(current.session); }
@@ -141,6 +145,7 @@ async function start() {
       if (!closing && service === started && started !== retiringService && started.origin) runtimeFailed({stage:'desktop_service',code:'native_service_closed',processExitCode});
     });
     await started.ready;
+    bootTrace?.mark('service_ready');
   } catch(error) {
     if (!closing) runtimeFailed({stage:'desktop_service',code:error?.message,processExitCode:started?.exitCode});
     throw error;
@@ -151,18 +156,22 @@ function scheduleRefresh() {
   if (closing) return;
   // Avoid a two-second handoff delay on startup. Keep the normal cadence
   // after the first result (including errors), and never stack API calls.
-  const preparing = !mainRevealed && startup.phase === 'loading';
+  const preparing = startup.phase === 'loading' ||
+    (mainRevealed && state.state === 'checking' && Date.now() < fastPollUntil);
   timer = setTimeout(async () => {
     try { await refresh(); }
     finally { scheduleRefresh(); }
   }, preparing ? (runtimeReady ? 250 : 500) : 2000);
 }
+let fastPollUntil = 0;
 async function loadAndStart(boot) {
+  let revealAt;
   bootTrace?.mark('load_pages');
   const splash = boot.loadURL(startupURL).then(() => {
     if (closing || boot.isDestroyed()) return;
     boot.show();
     bootTrace?.mark('splash_visible');
+    revealAt = Date.now() + 650;
   });
   // A fast service may restore the session before either renderer is loaded.
   // Keep the window handoff ordered, but don't serialize service boot on paint.
@@ -170,6 +179,16 @@ async function loadAndStart(boot) {
   mainLoaded.catch(() => startup.fail());
   const launched = start().catch(() => { /* start has already reported the failure. */ });
   await Promise.all([splash, launched]);
+  // Show the shell after local control is up. Catalog and media still wait
+  // for the actual runtime/session, including when the account is restored.
+  if (startup.phase === 'loading' && service?.origin && revealAt) {
+    setTimeout(() => {
+      if (!closing && !mainRevealed && startup.phase === 'loading' && !service?.failed) {
+        fastPollUntil = Date.now() + 90000;
+        startup.finish();
+      }
+    }, Math.max(0, revealAt - Date.now()));
+  }
   scheduleRefresh();
 }
 function bindIPC() {

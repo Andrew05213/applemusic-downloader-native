@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,7 +22,7 @@ func testBundle(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]FileIdentity{}
-	for _, name := range []string{"bin/qemu-system-x86_64.exe", "firmware/bios-256k.bin", "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/blank.img"} {
+	for _, name := range []string{"bin/qemu-system-x86_64.exe", "firmware/bios-256k.bin", "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/system.qcow2", "guest/blank.img"} {
 		content := []byte("synthetic fixture " + name)
 		sum := sha256.Sum256(content)
 		files[name] = FileIdentity{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(content))}
@@ -33,7 +34,7 @@ func testBundle(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	b := Bundle{SchemaVersion: 1, WrapperCommit: WrapperCommit, QEMU: "bin/qemu-system-x86_64.exe", Firmware: "firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", DataTemplate: "guest/blank.img", Files: files}
+	b := Bundle{SchemaVersion: 1, WrapperCommit: WrapperCommit, QEMU: "bin/qemu-system-x86_64.exe", Firmware: "firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", SystemDisk: "guest/system.qcow2", DataTemplate: "guest/blank.img", Files: files}
 	raw, _ := json.Marshal(b)
 	manifest := filepath.Join(root, "bundle.json")
 	if err := os.WriteFile(manifest, raw, 0600); err != nil {
@@ -128,6 +129,8 @@ func TestBundleRejectsInvalidSchemaAndPaths(t *testing.T) {
 		{"absolute", func(b *Bundle) { b.Kernel = "C:/outside" }},
 		{"missing-role", func(b *Bundle) { delete(b.Files, b.Initramfs) }},
 		{"same-role", func(b *Bundle) { b.Initramfs = b.Kernel }},
+		{"missing-system", func(b *Bundle) { b.SystemDisk = "" }},
+		{"system-is-data", func(b *Bundle) { b.SystemDisk = b.DataTemplate }},
 		{"wrong-digest", func(b *Bundle) { f := b.Files[b.Kernel]; f.SHA256 = "not-a-digest"; b.Files[b.Kernel] = f }},
 		{"missing-firmware", func(b *Bundle) { delete(b.Files, "firmware/bios-256k.bin") }},
 	} {
@@ -198,8 +201,13 @@ func TestCommandAndStateImage(t *testing.T) {
 			t.Fatal("QEMU arguments contain a Unicode path")
 		}
 	}
-	if !strings.Contains(joined, "-accel tcg,tb-size=64 ") || !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:12340-:12340") || !strings.Contains(joined, "file=data.img,format=raw,if=virtio") {
+	if !strings.Contains(joined, "-accel tcg,tb-size=64 ") || !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:12340-:12340") || !strings.Contains(joined, "file=data.img,format=raw,if=none,id=userdata") {
 		t.Fatalf("incorrect command: %s", joined)
+	}
+	for _, part := range []string{"model=virtio-net-pci", "serial=amdl-data", "system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on", "serial=amdl-system"} {
+		if !strings.Contains(joined, part) {
+			t.Fatalf("missing disk or network constraint %s", part)
+		}
 	}
 	disk := filepath.Join(state, "data.img")
 	original, _ := os.ReadFile(disk)
@@ -247,7 +255,7 @@ func TestRuntimeInputsCopyVerifyAndPreserveBundle(t *testing.T) {
 	if err := prepareRuntimeInputs(context.Background(), b, state); err != nil {
 		t.Fatal(err)
 	}
-	cache := filepath.Join(state, b.runtimeInputsDirectory(), "kernel")
+	cache := filepath.Join(state, b.runtimeInputsDirectory(state), "kernel")
 	data, err := os.ReadFile(cache)
 	if err != nil {
 		t.Fatal(err)
@@ -263,12 +271,32 @@ func TestRuntimeInputsCopyVerifyAndPreserveBundle(t *testing.T) {
 	if _, err := LoadBundle(context.Background(), manifest); err != nil {
 		t.Fatalf("cache mutated immutable bundle: %v", err)
 	}
-	old := b.runtimeInputsDirectory()
+	old := b.runtimeInputsDirectory(state)
 	id := b.Files[b.Kernel]
 	id.SHA256 = strings.Repeat("a", 64)
 	b.Files[b.Kernel] = id
-	if b.runtimeInputsDirectory() == old {
+	if b.runtimeInputsDirectory(state) == old {
 		t.Fatal("upgrade reuses old runtime inputs")
+	}
+}
+
+func TestDeepWindowsInputPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows QEMU path limit")
+	}
+	b, err := LoadBundle(context.Background(), testBundle(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := b.runtimeInputsDirectory("C:\\state")
+	deep := "C:\\" + strings.Repeat("x", 165)
+	compact := b.runtimeInputsDirectory(deep)
+	if len(short) != 72 || len(compact) != 54 || len(filepath.Join(deep, compact, "firmware", "linuxboot_dma.bin")) >= 260 {
+		t.Fatalf("unexpected cache names %q %q", short, compact)
+	}
+	cmd := b.command(deep, 12340, 0, acceleratorTCG)
+	if cmd.Args[1] != compact+"/firmware" {
+		t.Fatal("QEMU must load from the same compact directory used by preparation")
 	}
 }
 
@@ -287,7 +315,7 @@ func TestRuntimeInputsCancellationAndUnexpectedDirectory(t *testing.T) {
 	if len(files) != 0 {
 		t.Fatal("cancelled preparation created inputs")
 	}
-	if err := os.WriteFile(filepath.Join(state, b.runtimeInputsDirectory()), []byte("unrelated"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, b.runtimeInputsDirectory(state)), []byte("unrelated"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := prepareRuntimeInputs(context.Background(), b, state); !errors.Is(err, ErrInvalidState) {
@@ -347,6 +375,21 @@ func TestControllerReadinessIsNotAuthentication(t *testing.T) {
 	}
 	if c.Snapshot().Phase != "stopped" {
 		t.Fatal("not stopped")
+	}
+}
+
+func TestStartupTimingsMeasureGuestReadiness(t *testing.T) {
+	c := testController(t)
+	c.probe = fakeStatus(func(context.Context) (wrapperlite.Status, error) {
+		time.Sleep(5 * time.Millisecond)
+		return wrapperlite.Status{}, nil
+	})
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := c.Snapshot()
+	if s.GuestBootMS < 5 || s.StatePrepareMS < 0 || s.BundleVerifyMS < 0 || s.SessionVerified {
+		t.Fatalf("invalid startup timings: %+v", s)
 	}
 }
 

@@ -59,8 +59,8 @@ func TestOwnedProcessBootDiagnosticDrainedBeforeExit(t *testing.T) {
 	}
 }
 
-// Optional offline smoke with an unpacked, pinned installer runtime. A guest
-// launched without any data disk must report a missing device or mount failure.
+// Optional offline smoke with an unpacked, pinned installer runtime. The guest
+// must fail closed when disk identity, access mode or filesystem is incorrect.
 func TestQEMUGuestBootDiagnosticFixture(t *testing.T) {
 	manifest := os.Getenv("AMDL_QEMU_BOOT_FIXTURE")
 	if manifest == "" {
@@ -85,23 +85,43 @@ func TestQEMUGuestBootDiagnosticFixture(t *testing.T) {
 	if _, err := prepareBootCapability(state); err != nil {
 		t.Fatal(err)
 	}
-	params := bundle.command(state, freePort(t), 0, acceleratorTCG)
-	drive := slices.Index(params.Args, "-drive")
-	if drive < 0 || drive+1 >= len(params.Args) {
-		t.Fatal("fixture is missing the data-drive argument")
-	}
-	params.Args = slices.Delete(params.Args, drive, drive+2)
-	p, err := startProcess(params)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Stop()
-	select {
-	case <-p.Done():
-	case <-ctx.Done():
-		t.Fatal("isolated guest did not exit after mount failure")
-	}
-	if got := processBootEvent(p); got != "data_mount_failed" && got != "state_device_missing" {
-		t.Fatalf("real QEMU did not deliver the guest disk diagnostic: %q", got)
+	for _, tc := range []struct{ name, want string }{
+		{"no-data", "state_device_missing"},
+		{"wrong-serial", "disk_identity_invalid"},
+		{"data-readonly", "disk_identity_invalid"},
+		{"bad-system", "system_mount_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := bundle.command(state, freePort(t), 0, acceleratorTCG)
+			args := params.Args
+			drive := slices.Index(args, "-drive")
+			if drive < 0 || drive+8 > len(args) || args[drive+4] != "-drive" {
+				t.Fatal("fixture missing drive/device pairs")
+			}
+			switch tc.name {
+			case "no-data":
+				params.Args = slices.Delete(args, drive, drive+4)
+			case "wrong-serial":
+				args[drive+3] = strings.Replace(args[drive+3], "amdl-data", "other", 1)
+			case "data-readonly":
+				args[drive+1] += ",readonly=on"
+			case "bad-system":
+				// Present the QCOW2 container itself as a read-only, non-ext4 volume.
+				args[drive+5] = strings.Replace(args[drive+5], "format=qcow2", "format=raw", 1)
+			}
+			p, err := startProcess(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Stop()
+			select {
+			case <-p.Done():
+			case <-ctx.Done():
+				t.Fatal("isolated guest did not exit after mount failure")
+			}
+			if got := processBootEvent(p); got != tc.want {
+				t.Fatalf("real QEMU disk diagnostic: got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

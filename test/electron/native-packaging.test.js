@@ -83,7 +83,7 @@ function freshnessFixture(t){
  }
  write(path.join(repository,'node_modules/electron/dist/version'),'45.0.0');write(path.join(repository,'node_modules/electron/dist/electron.exe'),'fixture electron');
  for(const file of UI_FILES)write(path.join(repository,file),'fixture '+file);
- for(const file of ['qemu/qemu-system-x86_64.exe','qemu/share/bios-256k.bin','guest/vmlinuz','guest/initramfs.cpio.gz','guest/data.img','notices/wrapper-LICENSE'])write(path.join(bundle,file),file);
+ for(const file of ['qemu/qemu-system-x86_64.exe','qemu/share/bios-256k.bin','guest/vmlinuz','guest/initramfs.cpio.zst','guest/system.qcow2','guest/data.img','notices/wrapper-LICENSE'])write(path.join(bundle,file),file);
  write(path.join(bundle,'bundle.json'),JSON.stringify(makeManifest(bundle,{isolated:false})));
  const guestSource={goVersion:'go version '+agentLock.goVersion+' fixture/amd64',binarySHA256:'c'.repeat(64),sources};
  write(path.join(bundle,'evidence/guest-agent-source.json'),JSON.stringify(guestSource));
@@ -103,6 +103,7 @@ test('cloud guest transfer binds commit, independent receipt hash, bytes and cur
  const {verifyGuestSources,verifyBundleSources}=require('../../electron/native-package');
  const f=freshnessFixture(t),directory=path.join(path.dirname(f.bundle),'exported');fs.mkdirSync(directory);
  for(const name of ['guest','notices','evidence'])require('../../electron/native-package').copyTree(path.join(f.bundle,name),path.join(directory,name));
+ fs.renameSync(path.join(directory,'guest/system.qcow2'),path.join(directory,'guest/system.raw'));
  // A guest export is not yet a Windows runtime and must not pass that gate.
  delete f.evidence.manifestSHA256;f.write(path.join(directory,'evidence/build.json'),JSON.stringify(f.evidence));
  assert.doesNotThrow(()=>verifyGuestSources(directory,f.repository));
@@ -111,12 +112,49 @@ test('cloud guest transfer binds commit, independent receipt hash, bytes and cur
  assert.equal(verifyGuestExport(directory,commit,digest,f.repository).commit,commit);
  assert.throws(()=>verifyGuestExport(directory,'b'.repeat(40),digest,f.repository),/payload_mismatch/);
  assert.throws(()=>verifyGuestExport(directory,commit,'0'.repeat(64),f.repository),/receipt_mismatch/);
- const payload=path.join(directory,'guest/initramfs.cpio.gz'),original=fs.readFileSync(payload);fs.appendFileSync(payload,'tampered');
+ const payload=path.join(directory,'guest/initramfs.cpio.zst'),original=fs.readFileSync(payload);fs.appendFileSync(payload,'tampered');
  assert.throws(()=>verifyGuestExport(directory,commit,digest,f.repository),/payload_mismatch/);fs.writeFileSync(payload,original);
  f.write(path.join(directory,'notices/added.txt'),'unlisted');assert.throws(()=>verifyGuestExport(directory,commit,digest,f.repository),/payload_mismatch/);fs.unlinkSync(path.join(directory,'notices/added.txt'));
  f.write(path.join(directory,'.env'),'must never transfer');assert.throws(()=>verifyGuestExport(directory,commit,digest,f.repository),/extra_root/);fs.unlinkSync(path.join(directory,'.env'));
  const production=path.join(f.repository,'apple-music-downloader/internal/guestagent/fixture.go');fs.appendFileSync(production,'changed');
  assert.throws(()=>verifyGuestExport(directory,commit,digest,f.repository),/native_bundle_source_stale/);
+});
+
+test('staging an older runtime omits only unused flash and preserves the verified source',t=>{
+ const {stageRuntime,createReceipt,hash}=require('../../electron/native-package');
+ const {makeManifest}=require('../../electron/build-native-runtime');
+ const {repository,bundle,stage,write,evidence}=freshnessFixture(t);
+ const source=path.join(bundle,'bundle.json'),output=path.join(stage,'native-runtime');
+ const flash='qemu/share/edk2-arm-vars.fd';
+ for(const file of [flash,'qemu/share/edk2-licenses.txt','qemu/share/efi-e1000.rom','notices/edk2-test.fd']){
+  write(path.join(bundle,file),'fixture');
+ }
+ const original=makeManifest(bundle,{isolated:false});
+ write(source,JSON.stringify(original));
+ evidence.manifestSHA256=hash(source);
+ write(path.join(bundle,'evidence/build.json'),JSON.stringify(evidence));
+ stageRuntime(bundle,output,repository);
+ assert.equal(hash(source),evidence.manifestSHA256);
+ assert.ok(fs.existsSync(path.join(bundle,flash)));
+ assert.ok(!fs.existsSync(path.join(output,flash)));
+ delete original.files[flash];
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output,'bundle.json'))),original);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(output,'evidence/build.json'))).inputManifestSHA256,evidence.manifestSHA256);
+ assert.equal(createReceipt(stage,output,repository).runtimeManifestSHA256,hash(path.join(output,'bundle.json')));
+ write(path.join(output,'guest/vmlinuz'),'changed');
+ assert.throws(()=>createReceipt(stage,output,repository),/native_network_bundle_invalid/);
+ write(path.join(bundle,flash),'changed');
+ assert.throws(()=>stageRuntime(bundle,path.join(stage,'other'),repository),/native_network_bundle_invalid/);
+});
+
+test('staging an already slim runtime preserves the manifest and evidence bytes',t=>{
+ const {stageRuntime,hash}=require('../../electron/native-package');
+ const {repository,bundle,stage}=freshnessFixture(t);
+ const dest=path.join(stage,'clean');
+ stageRuntime(bundle,dest,repository);
+ for(const name of ['bundle.json','evidence/build.json']){
+  assert.equal(hash(path.join(bundle,name)),hash(path.join(dest,name)));
+ }
 });
 
 test('native package accepts only a guest whose store and complete device-login sources match this checkout',t=>{

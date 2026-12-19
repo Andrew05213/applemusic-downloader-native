@@ -33,8 +33,8 @@ test('native guest inputs pin sources, package snapshot and QEMU publisher diges
   const lock = require('../../native-runtime/inputs.lock.json');
   assert.equal(lock.wrapper.repository, 'https://github.com/Andrew05213/wrapper');
   assert.equal(lock.wrapper.branch, 'work');
-  assert.equal(lock.wrapper.commit, 'a8fb29e78e078b4d73c07995af62410b1802fd31');
-  assert.equal(lock.wrapper.sha256, 'b5432266299425d9541977311eb479833111014e326b20af15a9ad6e3992ea0b');
+  assert.equal(lock.wrapper.commit, 'ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88');
+  assert.equal(lock.wrapper.sha256, '8fabf98b701557928ede2cfb11fed21487034e00c0a367e9599b5abf64f8db39');
   assert.equal(lock.wrapper.caBundleSHA256, '427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285');
   assert.equal(lock.wrapper.url, 'https://codeload.github.com/Andrew05213/wrapper/tar.gz/'+lock.wrapper.commit);
   assert.equal(lock.wrapper.cacheName, 'wrapper-andrew05213-'+lock.wrapper.commit.slice(0,8)+'.tar.gz');
@@ -62,7 +62,7 @@ test('native input hashing refuses mutations without exposing a raw path', (t) =
 test('native guest manifest is deterministic, isolated and contains only immutable bundle trees', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-native-manifest-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.gz', 'guest/data.img', 'notices/wrapper-LICENSE']) {
+  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img', 'notices/wrapper-LICENSE']) {
     fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
     fs.writeFileSync(path.join(directory, name), name);
   }
@@ -71,11 +71,13 @@ test('native guest manifest is deterministic, isolated and contains only immutab
   assert.deepEqual(a, makeManifest(directory));
   assert.equal(a.isolated, true);
   assert.equal(a.controlProtocol,1);
+  assert.equal(a.systemDisk,'guest/system.qcow2');
+  assert.equal(a.initramfs,'guest/initramfs.cpio.zst');
   assert.equal(makeManifest(directory,{isolated:false}).isolated,false);
   assert.equal(a.qemu, 'qemu/qemu-system-x86_64.exe');
   assert.equal(a.files['build-evidence.json'], undefined);
   assert.deepEqual(Object.keys(a.files), Object.keys(a.files).toSorted());
-  fs.unlinkSync(path.join(directory, 'guest/vmlinuz'));
+  fs.unlinkSync(path.join(directory, 'guest/system.qcow2'));
   assert.throws(() => makeManifest(directory), /^Error: native_bundle_incomplete$/);
 });
 
@@ -91,7 +93,10 @@ test('native guest recipe preserves strict TLS, source pins and a fail-closed da
   assert.match(dockerfile, /CMAKE_BUILD_TYPE=Release/);
   assert.match(dockerfile, /FETCHCONTENT_FULLY_DISCONNECTED=ON/);
   assert.match(fs.readFileSync(path.join(root,'native-runtime/toolchain/Dockerfile'),'utf8'), /snapshot\.debian\.org/);
-  assert.match(init, /mount -t ext4 \/dev\/vda \/data \|\| fail/);
+  assert.match(init, /amdl-system:1/);
+  assert.match(init, /amdl-data:0/);
+  assert.match(init, /mount -t ext4 -o ro,noload "\$system" \/system \|\| fail/);
+  assert.match(init, /mount -t ext4 -o rw "\$data" \/data \|\| fail/);
   assert.match(init, /crc32c_generic ext4/);
   const assembly = fs.readFileSync(path.join(root, 'native-runtime/build-guest.sh'), 'utf8');
   assert.match(assembly, /\$source\/rootfs\/system\/etc\/security\/cacert\.pem/);
@@ -125,7 +130,7 @@ test('guest export comparison refuses changed bytes or reused assembly evidence'
     patchSHA256: 'patch', recipeSHA256: 'recipe', initSHA256: 'init', assemblySHA256: 'assembly', inputsLockSHA256: 'lock', sessionPatchSHA256:'session',nativeLoginSHA256:'login',nativeServiceSHA256:'service',guestAgentSHA256:'agent',guestAgentSourceSHA256:'source',
     storeBridgeSHA256:'store',storeBridgePatchSHA256:'store-patch',networkCheckSHA256:'network-check' };
   for (const bundle of bundles) {
-    for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.gz', 'guest/data.img', 'notices/wrapper-LICENSE']) {
+    for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img', 'notices/wrapper-LICENSE']) {
       fs.mkdirSync(path.dirname(path.join(bundle, name)), { recursive: true });
       fs.writeFileSync(path.join(bundle, name), name);
     }
