@@ -339,12 +339,20 @@ func (e outputEventBeforeCompletionExecutor) Execute(ctx context.Context, _ Job,
 	return JobResult{}, ctx.Err()
 }
 
-func TestManagerPersistsAndStreamsDurableItemEvents(t *testing.T) {
-	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
+func openItemManagerTestStore(t *testing.T) *JobStore {
+	t.Helper()
+	databasePath := filepath.Join(t.TempDir(), "jobs.db")
+	store, err := OpenJobStore(databasePath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { _ = store.Close() })
+	// Register before the worker so cleanup joins it before closing SQLite.
+	cleanupJobStoreFixture(t, store, databasePath)
+	return store
+}
+
+func TestManagerPersistsAndStreamsDurableItemEvents(t *testing.T) {
+	store := openItemManagerTestStore(t)
 	executor := itemReportingExecutor{started: make(chan struct{})}
 	manager, err := NewJobManager(store, executor)
 	if err != nil {
@@ -388,18 +396,11 @@ func TestManagerPersistsAndStreamsDurableItemEvents(t *testing.T) {
 		t.Fatalf("streamed durable item = %#v, events = %#v", streamed, events)
 	}
 
-	if _, err := manager.Cancel(context.Background(), jobs[0].ID); err != nil {
-		t.Fatalf("cancel job: %v", err)
-	}
-	waitForItemTestJobStatus(t, manager, jobs[0].ID, JobStatusCancelled)
+	cancelItemTestJob(t, manager, jobs[0].ID)
 }
 
 func TestManagerPersistsRegisteredFilesWhenCancelledAfterOutput(t *testing.T) {
-	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := openItemManagerTestStore(t)
 	executor := fileReportingCancelledExecutor{started: make(chan struct{})}
 	manager, err := NewJobManager(store, executor)
 	if err != nil {
@@ -419,10 +420,7 @@ func TestManagerPersistsRegisteredFilesWhenCancelledAfterOutput(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("executor did not start")
 	}
-	if _, err := manager.Cancel(context.Background(), jobs[0].ID); err != nil {
-		t.Fatalf("cancel job: %v", err)
-	}
-	waitForItemTestJobStatus(t, manager, jobs[0].ID, JobStatusCancelled)
+	cancelItemTestJob(t, manager, jobs[0].ID)
 	files, err := manager.Files(context.Background(), jobs[0].ID)
 	if err != nil {
 		t.Fatalf("list cancelled job files: %v", err)
@@ -433,11 +431,7 @@ func TestManagerPersistsRegisteredFilesWhenCancelledAfterOutput(t *testing.T) {
 }
 
 func TestManagerPersistsExplicitOutputEventBeforeJobCompletion(t *testing.T) {
-	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := openItemManagerTestStore(t)
 	output := t.TempDir()
 	store.SetOutputDirectory(output)
 	executor := outputEventBeforeCompletionExecutor{started: make(chan struct{}), outputRoot: output}
@@ -466,10 +460,22 @@ func TestManagerPersistsExplicitOutputEventBeforeJobCompletion(t *testing.T) {
 	if len(files) != 1 || files[0].Name != "cover.jpg" || files[0].Size != 4097 {
 		t.Fatalf("durable files before completion = %#v, want the explicit child output", files)
 	}
-	if _, err := manager.Cancel(context.Background(), jobs[0].ID); err != nil {
+	cancelItemTestJob(t, manager, jobs[0].ID)
+}
+
+func cancelItemTestJob(t *testing.T, manager *JobManager, id string) {
+	t.Helper()
+	if _, err := manager.Cancel(context.Background(), id); err != nil {
 		t.Fatalf("cancel job: %v", err)
 	}
-	waitForItemTestJobStatus(t, manager, jobs[0].ID, JobStatusCancelled)
+	waitForItemTestJobStatus(t, manager, id, JobStatusCancelled)
+
+	// A terminal status is visible before the worker finishes polling for
+	// its next job. Drain the claim gate before cleanup cancels the worker
+	// so it cannot interrupt an idle SQLite query on Windows.
+	if err := manager.BeginMaintenance(context.Background()); err != nil {
+		t.Fatalf("drain item test worker: %v", err)
+	}
 }
 
 func waitForItemTestJobStatus(t *testing.T, manager *JobManager, id string, want JobStatus) {
