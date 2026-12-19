@@ -350,9 +350,7 @@ func TestManagerPersistsAndStreamsDurableItemEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	manager.Start(ctx)
+	ctx := startJobAPITestWorker(t, manager)
 	jobs, err := manager.Create(ctx, CreateJobsRequest{
 		URLs:           []string{"https://music.apple.com/us/album/example/111"},
 		Quality:        QualityALAC,
@@ -407,9 +405,7 @@ func TestManagerPersistsRegisteredFilesWhenCancelledAfterOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	manager.Start(ctx)
+	ctx := startJobAPITestWorker(t, manager)
 	jobs, err := manager.Create(ctx, CreateJobsRequest{
 		URLs:           []string{"https://music.apple.com/us/album/example/222"},
 		Quality:        QualityALAC,
@@ -449,18 +445,7 @@ func TestManagerPersistsExplicitOutputEventBeforeJobCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() {
-		cancel()
-		wait, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if err := manager.Wait(wait); err != nil {
-			t.Errorf("wait for job manager before closing store: %v", err)
-		}
-	})
-	if err := manager.Start(ctx); err != nil {
-		t.Fatalf("start manager: %v", err)
-	}
+	ctx := startJobAPITestWorker(t, manager)
 	jobs, err := manager.Create(ctx, CreateJobsRequest{
 		URLs:           []string{"https://music.apple.com/us/album/example/223"},
 		Quality:        QualityALAC,
