@@ -78,7 +78,8 @@ class NativeService extends EventEmitter {
       : pathname === '/api/v1/catalog/library' && options.catalogScope === 'sidebar' ? 'sidebarCatalog'
       : pathname === '/api/v1/catalog/discover' ? 'discoveryCatalog' : 'catalog';
     if (catalogSlot) { this[catalogSlot]?.abort(); this[catalogSlot] = abort; }
-    const lifecycleRequest = target === '/api/native/state' || target === '/api/native/retry';
+    const classifyTransport = target === '/api/native/state' || target === '/api/native/retry'
+      || (method === 'POST' && (target === '/api/v1/browser-download/resolve' || target === '/api/v1/jobs'));
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; abort.abort(); }, timeout ?? (target === '/api/native/retry' ? 180000 : target === '/api/native/state' ? 10000 : target === '/api/native/playback' && method === 'POST' ? 60000 : 90000));
     try {
@@ -94,8 +95,8 @@ class NativeService extends EventEmitter {
       if (target === '/api/native/playback' && method === 'POST' && /^\/api\/native\/playback\/[a-f0-9]{32}$/.test(result.mediaPath)) result.mediaURL = this.origin + result.mediaPath;
       return result;
     } catch (error) {
-      if (lifecycleRequest && timedOut) throw new Error('native_api_timeout');
-      if (lifecycleRequest && error instanceof TypeError) throw new Error('native_api_connection_failed');
+      if (classifyTransport && timedOut) throw new Error('native_api_timeout');
+      if (classifyTransport && error instanceof TypeError) throw new Error('native_api_connection_failed');
       throw error;
     } finally { clearTimeout(timer); this.requests.delete(abort); if (catalogSlot && this[catalogSlot] === abort) this[catalogSlot] = null;if(this.playbackPrepare===abort)this.playbackPrepare=null; }
   }
