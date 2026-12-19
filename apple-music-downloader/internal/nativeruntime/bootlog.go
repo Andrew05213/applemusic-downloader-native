@@ -14,6 +14,8 @@ var guestBootEvents = map[string]bool{
 	"dev_mount_failed": true, "proc_mount_failed": true, "sys_mount_failed": true,
 	"run_mount_failed": true, "module_load_failed": true, "loopback_failed": true,
 	"network_device_missing": true, "network_address_failed": true, "network_route_failed": true,
+	"disk_serial_missing": true, "disk_mode_missing": true, "disk_identity_invalid": true,
+	"system_mount_failed": true, "system_mode_invalid": true, "system_lite_missing": true, "data_mode_invalid": true,
 	"state_device_missing": true, "data_mount_failed": true, "ca_bundle_missing": true,
 	"control_capability_missing": true, "control_capability_copy_failed": true,
 	"control_capability_permissions_failed": true, "service_exited": true,

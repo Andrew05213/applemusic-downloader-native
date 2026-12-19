@@ -14,8 +14,8 @@ const commit = require('../../native-runtime/inputs.lock.json').wrapper.commit;
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-native-smoke-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const bundle = { schemaVersion: 1, wrapperCommit: commit, qemu: 'bin/qemu-system-x86_64.exe', firmware: 'firmware', kernel: 'guest/kernel', initramfs: 'guest/initrd', dataTemplate: 'guest/blank.img', files: {} };
-  for (const name of [bundle.qemu, `${bundle.firmware}/bios-256k.bin`, bundle.kernel, bundle.initramfs, bundle.dataTemplate]) {
+  const bundle = { schemaVersion: 1, wrapperCommit: commit, qemu: 'bin/qemu-system-x86_64.exe', firmware: 'firmware', kernel: 'guest/kernel', initramfs: 'guest/initrd', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/blank.img', files: {} };
+  for (const name of [bundle.qemu, `${bundle.firmware}/bios-256k.bin`, bundle.kernel, bundle.initramfs, bundle.systemDisk, bundle.dataTemplate]) {
     const bytes = Buffer.from(`SYNTHETIC-NONEXECUTABLE ${name}`);
     const destination = path.join(root, name);
     fs.mkdirSync(path.dirname(destination), { recursive: true });

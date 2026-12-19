@@ -13,6 +13,18 @@ import (
 	"time"
 )
 
+// A terminal status is visible before the worker finishes polling for its
+// next job. Drain the claim gate before cleanup cancels the worker so it
+// cannot interrupt an idle SQLite query on Windows.
+func drainIdleJobTestWorker(t *testing.T, manager *JobManager) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := manager.BeginMaintenance(ctx); err != nil {
+		t.Fatalf("drain idle job worker: %v", err)
+	}
+}
+
 // Register before worker cleanup so the worker is joined first (LIFO).
 // Only use for a private database under t.TempDir().
 func cleanupJobStoreFixture(t *testing.T, store *JobStore, databasePath string) {
@@ -198,6 +210,7 @@ func TestRestartRecoveryInterruptsInflightAndResumesQueuedJob(t *testing.T) {
 	if resumed.Total != 1 || resumed.Succeeded != 1 {
 		t.Fatalf("resumed queued job result = %#v", resumed)
 	}
+	drainIdleJobTestWorker(t, manager)
 }
 
 func assertRestartInterruptedJob(t *testing.T, store *JobStore, jobID, sourceID string) {

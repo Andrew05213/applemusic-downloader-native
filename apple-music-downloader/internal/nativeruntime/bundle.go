@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -24,7 +25,7 @@ import (
 	"github.com/Andrew05213/applemusic_downloader/internal/nativebatch"
 )
 
-const WrapperCommit = "a8fb29e78e078b4d73c07995af62410b1802fd31"
+const WrapperCommit = "ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88"
 
 var (
 	ErrBundleMissing  = errors.New("native_bundle_missing")
@@ -54,6 +55,7 @@ type Bundle struct {
 	Firmware        string                  `json:"firmware"`
 	Kernel          string                  `json:"kernel"`
 	Initramfs       string                  `json:"initramfs"`
+	SystemDisk      string                  `json:"systemDisk"`
 	DataTemplate    string                  `json:"dataTemplate"`
 	Files           map[string]FileIdentity `json:"files"`
 	root            string
@@ -155,11 +157,11 @@ func readBundleManifest(ctx context.Context, manifestPath string) (*Bundle, erro
 	if err != nil {
 		return nil, ErrBundleInvalid
 	}
-	if b.SchemaVersion != 1 || b.WrapperCommit != WrapperCommit || len(b.Files) < 5 || len(b.Files) > 4096 || !safeRelative(b.Firmware) || (b.ControlProtocol != 0 && b.ControlProtocol != 1) {
+	if b.SchemaVersion != 1 || b.WrapperCommit != WrapperCommit || len(b.Files) < 6 || len(b.Files) > 4096 || !safeRelative(b.Firmware) || (b.ControlProtocol != 0 && b.ControlProtocol != 1) {
 		return nil, ErrBundleInvalid
 	}
 	roles := map[string]bool{}
-	for _, role := range []string{b.QEMU, b.Kernel, b.Initramfs, b.DataTemplate} {
+	for _, role := range []string{b.QEMU, b.Kernel, b.Initramfs, b.SystemDisk, b.DataTemplate} {
 		if !safeRelative(role) || roles[strings.ToLower(role)] {
 			return nil, ErrBundleInvalid
 		}
@@ -205,11 +207,15 @@ func LoadBundle(ctx context.Context, manifestPath string) (*Bundle, error) {
 // Check large payloads first so a single large image doesn't become the tail
 // of the queue. Bound disk concurrency and join all readers before launch.
 func (b *Bundle) verifyFiles(ctx context.Context) error {
-	names := make([]string, 0, len(b.Files))
-	for name := range b.Files {
+	return processFiles(ctx, b.Files, b.verifyFile)
+}
+
+func processFiles(ctx context.Context, identities map[string]FileIdentity, process func(context.Context, string) error) error {
+	names := make([]string, 0, len(identities))
+	for name := range identities {
 		names = append(names, name)
 	}
-	sort.Slice(names, func(i, j int) bool { return b.Files[names[i]].Size > b.Files[names[j]].Size })
+	sort.Slice(names, func(i, j int) bool { return identities[names[i]].Size > identities[names[j]].Size })
 	work, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	files := make(chan string, len(names))
@@ -226,7 +232,7 @@ func (b *Bundle) verifyFiles(ctx context.Context) error {
 				if work.Err() != nil {
 					return
 				}
-				if err := b.verifyFile(work, name); err != nil {
+				if err := process(work, name); err != nil {
 					cancel(err)
 					return
 				}
@@ -331,8 +337,8 @@ func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAcc
 	// QEMU's Windows argument parsers cannot reliably open absolute Unicode
 	// paths. CreateProcessW handles the executable and Unicode CWD; all guest
 	// inputs below use verified, ASCII relative names from the owned state.
-	inputs := b.runtimeInputsDirectory()
-	network := "user,model=e1000,hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
+	inputs := b.runtimeInputsDirectory(stateDir)
+	network := "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
 	if b.Isolated {
 		network += ",restrict=on"
 	}
@@ -348,7 +354,10 @@ func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAcc
 		"-append", "console=ttyS0 quiet net.ifnames=0 biosdevname=0 lite_args_b64=" + base64.StdEncoding.EncodeToString([]byte(guestArgs)),
 		"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
 		"-nic", network,
-		"-drive", "file=data.img,format=raw,if=virtio",
+		"-drive", "file=data.img,format=raw,if=none,id=userdata",
+		"-device", "virtio-blk-pci,drive=userdata,serial=amdl-data",
+		"-drive", "file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
+		"-device", "virtio-blk-pci,drive=systemdisk,serial=amdl-system",
 	}}
 	if b.ControlProtocol == 1 {
 		command.Args = append(command.Args, "-fw_cfg", "name=opt/amdl/control,file=control.secret")
@@ -399,7 +408,7 @@ func prepareBootCapability(stateDir string) (string, error) {
 }
 
 func (b *Bundle) runtimeInputs() map[string]string {
-	inputs := map[string]string{"kernel": b.Kernel, "initrd": b.Initramfs}
+	inputs := map[string]string{"kernel": b.Kernel, "initrd": b.Initramfs, "system.qcow2": b.SystemDisk}
 	for name := range b.Files {
 		if strings.HasPrefix(name, b.Firmware+"/") {
 			inputs["firmware/"+strings.TrimPrefix(name, b.Firmware+"/")] = name
@@ -408,13 +417,15 @@ func (b *Bundle) runtimeInputs() map[string]string {
 	return inputs
 }
 
-func (b *Bundle) runtimeInputsDirectory() string {
+func (b *Bundle) runtimeInputsDirectory(stateDir string) string {
 	// A bundle upgrade uses a new derived directory; never overwrite inputs
 	// or the account image belonging to a previous runtime.
 	inputs := b.runtimeInputs()
 	names := make([]string, 0, len(inputs))
+	longest := 0
 	for name := range inputs {
 		names = append(names, name)
+		longest = max(longest, len(name))
 	}
 	sort.Strings(names)
 	h := sha256.New()
@@ -422,7 +433,14 @@ func (b *Bundle) runtimeInputsDirectory() string {
 		identity := b.Files[inputs[name]]
 		_, _ = io.WriteString(h, name+"\x00"+identity.SHA256+"\x00"+strconv.FormatInt(identity.Size, 10)+"\n")
 	}
-	return "runtime-" + hex.EncodeToString(h.Sum(nil))
+	// QEMU may silently miss the boot ROM when its expanded Windows path
+	// reaches MAX_PATH. Keep ordinary caches; use the same full digest in
+	// a shorter, case-insensitive encoding for deep profile directories.
+	digest := h.Sum(nil)
+	if runtime.GOOS == "windows" && len(stateDir)+2+len("runtime-")+hex.EncodedLen(len(digest))+longest >= 260 {
+		return "r-" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest)
+	}
+	return "runtime-" + hex.EncodeToString(digest)
 }
 
 func privateDirectories(root, relative string) error {
@@ -469,8 +487,10 @@ func prepareRuntimeInputs(ctx context.Context, b *Bundle, stateDir string) error
 	if ctx.Err() != nil {
 		return ErrCancelled
 	}
-	directory := b.runtimeInputsDirectory()
-	for name, sourceName := range b.runtimeInputs() {
+	directory := b.runtimeInputsDirectory(stateDir)
+	inputs := b.runtimeInputs()
+	identities := make(map[string]FileIdentity, len(inputs))
+	for name, sourceName := range inputs {
 		for _, r := range name {
 			if r < 32 || r > 126 {
 				return ErrBundleInvalid
@@ -479,29 +499,28 @@ func prepareRuntimeInputs(ctx context.Context, b *Bundle, stateDir string) error
 		if !safeRelative(name) {
 			return ErrBundleInvalid
 		}
+		identities[name] = b.Files[sourceName]
+	}
+	// The lease remains held until every reader/writer has stopped. Each
+	// missing input is created exclusively; existing files are always hashed.
+	return processFiles(ctx, identities, func(ctx context.Context, name string) error {
 		relative := directory + "/" + name
 		if err := privateDirectories(stateDir, path.Dir(relative)); err != nil {
 			return err
 		}
 		destination := filepath.Join(stateDir, filepath.FromSlash(relative))
-		identity := b.Files[sourceName]
+		identity := identities[name]
 		if _, err := os.Lstat(destination); err == nil {
-			if err := verifyRuntimeInput(ctx, destination, identity); err != nil {
-				return err
-			}
-			continue
+			return verifyRuntimeInput(ctx, destination, identity)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return ErrInvalidState
 		}
-		source, err := b.resolve(sourceName)
+		source, err := b.resolve(inputs[name])
 		if err != nil {
 			return err
 		}
-		if err := copyRuntimeInput(ctx, source, destination, identity); err != nil {
-			return err
-		}
-	}
-	return nil
+		return copyRuntimeInput(ctx, source, destination, identity)
+	})
 }
 
 func copyRuntimeInput(ctx context.Context, source, destination string, identity FileIdentity) error {

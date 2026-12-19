@@ -43,7 +43,7 @@ class NativeStartupCoordinator {
 function startupTrace(directory) {
   const fs = require('node:fs'), path = require('node:path');
   const file = path.join(directory, 'desktop-startup.log');
-  const allowed = new Set(['entry','ready','single_instance','other_instance','cache','windows','load_pages','splash_visible','main_visible']);
+  const allowed = new Set(['entry','ready','single_instance','other_instance','cache','windows','load_pages','splash_visible','service_ready','runtime_ready','main_visible']);
   let stage = 'entry';
   function write(outcome) {
     try {

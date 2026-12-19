@@ -4,10 +4,10 @@
   "wrapper": {
     "repository": "https://github.com/Andrew05213/wrapper",
     "branch": "work",
-    "commit": "a8fb29e78e078b4d73c07995af62410b1802fd31",
-    "url": "https://codeload.github.com/Andrew05213/wrapper/tar.gz/a8fb29e78e078b4d73c07995af62410b1802fd31",
-    "cacheName": "wrapper-andrew05213-a8fb29e7.tar.gz",
-    "sha256": "b5432266299425d9541977311eb479833111014e326b20af15a9ad6e3992ea0b",
+    "commit": "ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88",
+    "url": "https://codeload.github.com/Andrew05213/wrapper/tar.gz/ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88",
+    "cacheName": "wrapper-andrew05213-ce4f10cb.tar.gz",
+    "sha256": "8fabf98b701557928ede2cfb11fed21487034e00c0a367e9599b5abf64f8db39",
     "caBundleSHA256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285"
   },
   "qemu": {

@@ -36,11 +36,11 @@ function makeManifest(root,options={}) {
     }
   }
   try { for (const name of ['guest', 'notices', 'qemu']) walk(path.join(root, name)); } catch { throw new Error('native_bundle_incomplete'); }
-  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.gz', 'guest/data.img']) {
+  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img']) {
     if (!files[name]) throw new Error('native_bundle_incomplete');
   }
   return { schemaVersion: 1, wrapperCommit: lock.wrapper.commit, isolated: options.isolated!==false, controlProtocol: 1,
-    qemu: 'qemu/qemu-system-x86_64.exe', firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.gz', dataTemplate: 'guest/data.img',
+    qemu: 'qemu/qemu-system-x86_64.exe', firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.zst', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/data.img',
     files: Object.fromEntries(Object.keys(files).sort().map((name) => [name, files[name]])) };
 }
 
@@ -61,6 +61,11 @@ function cachedInput(cache, input, algorithm) {
   }
   verifyFile(file, algorithm, input[algorithm]);
   return file;
+}
+
+// Apply the same selection to fresh builds and previously exported runtimes.
+function unusedQemuFlash(name) {
+  return /^edk2-[^/]+\.fd$/i.test(name);
 }
 
 function copyQemu(extracted, output) {
@@ -87,7 +92,7 @@ function copyQemu(extracted, output) {
   for (const name of fs.readdirSync(share).sort()) {
     // The x86_64 guest boots the kernel through SeaBIOS, never UEFI/pflash.
     // Omit flash images before manifest generation, not during verification.
-    if (/^edk2-.*\.fd$/i.test(name)) continue;
+    if (unusedQemuFlash(name)) continue;
     const file = path.join(share, name);
     if (fs.lstatSync(file).isFile()) fs.copyFileSync(file, path.join(target, 'share', name));
   }
@@ -162,6 +167,20 @@ function buildGuest(options = {}) {
   return output;
 }
 
+// Convert only the freshly assembled, account-free system partition. Both
+// cloud and local builds use qemu-img from the SHA-512-pinned Windows archive.
+// Work with ASCII relative paths, including on Unicode Windows worktrees.
+function compressSystem(extracted, output, context) {
+  const guest = path.join(output, 'guest');
+  const image = path.join(extracted, 'qemu-img.exe');
+  const raw = path.join(guest, 'system.raw');
+  if (!fs.lstatSync(raw).isFile() || fs.existsSync(path.join(guest,'system.qcow2'))) throw Error('native_system_input_invalid');
+  run(image, ['convert','-m','1','-f','raw','-O','qcow2','-c','-o','compression_type=zstd','system.raw','system.qcow2'], {cwd:guest});
+  run(image, ['check','-q','-f','qcow2','system.qcow2'], {cwd:guest});
+  run(image, ['compare','-q','-f','raw','-F','qcow2','system.raw','system.qcow2'], {cwd:guest});
+  fs.renameSync(raw, path.join(context, 'system.raw'));
+}
+
 function buildNativeRuntime(options = {}) {
   if(process.platform!=='win32')throw new Error('native_windows_build_host_required');
   const root=options.repositoryRoot||path.resolve(__dirname,'..');
@@ -178,7 +197,8 @@ function buildNativeRuntime(options = {}) {
   const cache=path.join(root,'.tmp-v2-native','cache');fs.mkdirSync(cache,{recursive:true});
   const qemu=cachedInput(cache,lock.qemu,'sha512'),extracted=path.join(context,'qemu-extracted');
   const sevenZip=options.sevenZip||require('./native-archive-tools').prepare(root);
-  run(sevenZip,['x','-y','-o'+path.relative(root,extracted),path.relative(root,qemu),'qemu-system-x86_64.exe','*.dll','share/*','COPYING','COPYING.LIB'],{cwd:root});
+  run(sevenZip,['x','-y','-o'+path.relative(root,extracted),path.relative(root,qemu),'qemu-system-x86_64.exe','qemu-img.exe','*.dll','share/*','COPYING','COPYING.LIB'],{cwd:root});
+  compressSystem(extracted,output,context);
   copyQemu(extracted,output);
   const qemuVersion=run(path.join(output,'qemu','qemu-system-x86_64.exe'),['--version'],{capture:true});
   if(!qemuVersion.includes('version '+lock.qemu.version))throw new Error('native_qemu_version_mismatch');
@@ -189,7 +209,7 @@ function buildNativeRuntime(options = {}) {
   return output;
 }
 
-module.exports = { buildNativeRuntime, buildGuest, copyQemu, verifyFile, makeManifest, runtimeOutput, guestSourceInventory };
+module.exports = { buildNativeRuntime, buildGuest, copyQemu, unusedQemuFlash, verifyFile, makeManifest, runtimeOutput, guestSourceInventory };
 
 if (require.main === module) {
   try {

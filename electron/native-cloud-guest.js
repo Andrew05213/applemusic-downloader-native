@@ -15,7 +15,7 @@ function guestFiles(directory){
    seen.add(key.toLowerCase());result[key]=identity;
   }
  }
- if(Object.keys(result).length>20000||!['guest/vmlinuz','guest/initramfs.cpio.gz','guest/data.img'].every(n=>result[n]))throw Error('native_cloud_guest_incomplete');
+ if(Object.keys(result).length>20000||!['guest/vmlinuz','guest/initramfs.cpio.zst','guest/system.raw','guest/data.img'].every(n=>result[n]))throw Error('native_cloud_guest_incomplete');
  return Object.fromEntries(Object.entries(result).sort(([a],[b])=>a<b?-1:a>b?1:0));
 }
 function sealGuestExport(directory,commit,repository=ROOT){

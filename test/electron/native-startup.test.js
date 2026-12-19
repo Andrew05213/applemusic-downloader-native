@@ -128,6 +128,12 @@ test('actual main presentation gates login and reveals the owner before deliveri
   await vm.runInContext('revealMain()', f.context);
   assert.equal(f.calls.filter(value => value === 'main-show').length, 1);
 });
+test('verification arriving after early reveal opens a single two-factor prompt', async () => {
+  const f = mainFixture();
+  await vm.runInContext('mainLoaded=Promise.resolve();login.open=()=>fixtureCalls.push("2fa");revealMain()', f.context);
+  vm.runInContext('observe({state:"needs_2fa"});observe({state:"needs_2fa"})', f.context);
+  assert.equal(f.calls.filter(call=>call==='2fa').length,1);
+});
 test('catalog readiness reflects the guest runtime in both initial snapshots and session events', async () => {
   const f = mainFixture();
   const published = [];
@@ -179,6 +185,20 @@ test('service starts alongside the pages; even an instant result waits for both 
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(f.calls, ['launch','splash-show','splash-close','main-show','main-focus','login']);
   assert.deepEqual(delays, [2000]);
+});
+
+test('local control reveals the shell before account recovery without marking the runtime ready', async () => {
+  const f = mainFixture();
+  f.boot.loadURL = f.owner.loadURL = async () => {};
+  const pending = [];
+  f.context.setTimeout = (fn, ms) => pending.push({fn,ms});
+  await vm.runInContext("startup.phase='loading';start=async()=>{service={origin:'http://127.0.0.1'}};loadAndStart(fixtureBoot)", f.context);
+  const reveal = pending[0];
+  assert.ok(reveal.ms >= 0 && reveal.ms <= 650);
+  reveal.fn();
+  assert.ok(f.calls.includes('finish'));
+  assert.equal(vm.runInContext('runtimeReady',f.context),false);
+  assert.equal(vm.runInContext('state.state',f.context),'checking');
 });
 
 test('fast startup checks wait for the previous response and stop on shutdown', async () => {

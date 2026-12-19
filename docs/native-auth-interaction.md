@@ -1,7 +1,7 @@
 # Native Apple authentication interaction
 
 The desktop integration pins Wrapper commit
-`a8fb29e78e078b4d73c07995af62410b1802fd31` in
+`ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88` in
 `native-runtime/inputs.lock.json`. Its archive digest is verified before applying
 the desktop patches. Upstream authentication policy and SDK ownership remain in
 Wrapper; the downloader only transports requests and explicit user answers.

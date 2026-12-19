@@ -60,7 +60,8 @@ function asarFiles(file){
  function visit(n,prefix=''){for(const [key,v] of Object.entries(n.files||{})){const name=safeName(prefix+key);if(v.files)visit(v,name+'/');else{if(v.link)throw Error('materials_link_rejected');names.push(name);}}}visit(h);return names.sort();}finally{fs.closeSync(fd);}
 }
 function guestFiles(file){
- const data=zlib.gunzipSync(fs.readFileSync(file),{maxOutputLength:512*1024*1024}),files={},seen=new Set();let pos=0,deferred=0,ended=false;
+ const decompress=file.endsWith('.zst')?zlib.zstdDecompressSync:zlib.gunzipSync;
+ const data=decompress(fs.readFileSync(file),{maxOutputLength:512*1024*1024}),files={},seen=new Set();let pos=0,deferred=0,ended=false;
  const align=n=>Math.ceil(n/4)*4;
  while(pos+110<=data.length){
   const header=data.subarray(pos,pos+110).toString('ascii');if(!/^07070[12][0-9a-fA-F]{104}$/.test(header))throw Error('materials_cpio_invalid');const f=Array.from({length:13},(_,i)=>parseInt(header.slice(6+i*8,14+i*8),16)),size=f[6],ns=f[11];if(ns<1||pos+110+ns>data.length||data[pos+110+ns-1]!==0)throw Error('materials_cpio_invalid');
@@ -72,7 +73,8 @@ function guestFiles(file){
 function inventoryRelease(manifestFile,installer,extracted,output){
  const m=readManifest(manifestFile),target=outputPath(output);if(fs.statSync(installer).size!==m.installer.size||hash(installer)!==m.installer.sha256)throw Error('materials_installer_mismatch');
  const files=regularFiles(extracted);if(Object.keys(files).length!==Object.keys(m.files).length||Object.entries(m.files).some(([p,v])=>files[p]?.size!==v.size||files[p]?.sha256!==v.sha256))throw Error('materials_payload_mismatch');
- const guest=guestFiles(path.join(extracted,'resources/native-runtime/guest/initramfs.cpio.gz'));
+ const initrd='resources/native-runtime/guest/initramfs.cpio.';
+ const guest=guestFiles(path.join(extracted,initrd+(m.files[initrd+'zst']?'zst':'gz')));
  for(const [p,v] of Object.entries(m.guestFiles))if(guest.files[p]?.sha256!==v.sha256||guest.files[p]?.size!==v.size)throw Error('materials_guest_mismatch');
  const asars={};for(const name of ['app.asar','default_app.asar']){const names=asarFiles(path.join(extracted,'resources',name));asars[name]={files:names,independentNpmPaths:names.filter(p=>p.startsWith('node_modules/')||p.includes('/node_modules/')),embeddedDependenciesReviewed:false};}
  const result={schemaVersion:1,sourceCommit:m.sourceCommit,installerSHA256:m.installer.sha256,manifestSHA256:hash(manifestFile),files,guest,asars,reviewComplete:false,incomplete:true,note:'Hashes establish identities only; source correspondence and authorization remain separate.'};writeNew(target,JSON.stringify(result,null,2)+'\n');return {output:target,files:Object.keys(files).length,incomplete:true};

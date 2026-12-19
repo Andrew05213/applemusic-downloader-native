@@ -168,13 +168,16 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 	if !hostSupportsWHPX() {
 		t.Fatal("WHPX is not available on the requested fixture host")
 	}
+	// Reuse the first boot's disposable disk across a second boot, like an
+	// upgrade, including a WHPX timeout and a change in PCI discovery order.
+	stateDir := t.TempDir()
+	var previous os.FileInfo
 	for _, forceTimeout := range []bool{false, true} {
 		name := "whpx"
 		if forceTimeout {
 			name = "fallback"
 		}
 		t.Run(name, func(t *testing.T) {
-			stateDir := t.TempDir()
 			c := NewDesktopController(manifest, stateDir, freePort(t))
 			t.Cleanup(func() { _ = c.Stop() })
 			if forceTimeout {
@@ -201,6 +204,14 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 					}
 				} else if !forceTimeout || firstCapability == "" || firstCapability == string(rawCapability) {
 					t.Fatal("fallback did not replace the first guest's capability")
+				} else {
+					first := slices.Index(command.Args, "-drive")
+					if first < 0 || first+8 > len(command.Args) || command.Args[first+4] != "-drive" {
+						t.Fatal("expected two drive/device pairs")
+					}
+					for i := first; i < first+4; i++ {
+						command.Args[i], command.Args[i+4] = command.Args[i+4], command.Args[i]
+					}
 				}
 				return startProcess(command)
 			}
@@ -215,7 +226,17 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 			}
 			if s := c.Snapshot(); s.Phase != "ready" || s.Accelerator != want || s.AcceleratorFallback != cause {
 				t.Fatalf("unexpected boot result: %+v", s)
+			} else {
+				t.Logf("%s verify=%dms prepare=%dms boot=%dms", s.Accelerator, s.BundleVerifyMS, s.StatePrepareMS, s.GuestBootMS)
 			}
+			if err := c.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(filepath.Join(stateDir, "data.img"))
+			if err != nil || (forceTimeout && (previous == nil || !os.SameFile(previous, info))) {
+				t.Fatal("account disk was replaced or lost")
+			}
+			previous = info
 		})
 	}
 }
