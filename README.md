@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest">正式版 1.0.5（推荐）</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.2">预发布版 1.1.0-beta.2</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/USER-GUIDE.md">使用指南</a> · <a href="docs/development/README.md">开发文档</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues">问题反馈</a>
+  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest">正式版 1.0.5（推荐）</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.2">预发布版 1.1.0-beta.2</a> · <a href="#界面与快速上手">界面与快速上手</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/USER-GUIDE.md">使用指南</a> · <a href="docs/development/README.md">开发文档</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues">问题反馈</a>
 </p>
 
 ## 下载与安装
@@ -23,13 +23,38 @@
 
 安装包未签名，Windows 可能显示未知发布者提示。请核对下载来源和对应版本的 SHA-256，不要为安装而关闭系统安全防护。
 
-运行安装器并选择安装位置，启动后登录账号。详见[使用指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
+运行安装器并选择安装位置。首次启动时，按提示登录 Apple 账号。如需双重认证，请在受信任设备上批准登录，再回到下载器输入六位验证码。详见[使用指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
+
+## 界面与快速上手
+
+以下截图来自 **1.1.0-beta.2**，使用示例专辑《夏至》。点击图片可查看大图。浅色模式和新版歌词播放页需要 1.1 预发布版。
+
+### 搜索、播放与同步歌词
+
+<p>
+  <a href="docs/screenshots/album.png"><img src="docs/screenshots/album.png" width="49%" alt="深色专辑页：左侧搜索框、专辑播放与下载全部按钮、曲目列表和底栏播放器"></a>
+  <a href="docs/screenshots/lyrics.png"><img src="docs/screenshots/lyrics.png" width="49%" alt="展开的播放页：左侧为封面和进度条，右侧歌词随播放进度逐字高亮"></a>
+</p>
+
+1. 按 `Ctrl+K` 定位到搜索框，输入歌曲、专辑或艺人名称后按回车。点击专辑封面进入详情，再点曲目右侧的播放按钮。
+2. 点击底栏封面或歌词图标展开播放页。点击带时间的歌词可跳到对应位置，按 `Esc` 收起，音乐会继续播放。
+
+### 下载与文件管理
+
+<p>
+  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="49%" alt="浅色设置页：外观切换、下载位置、默认音质和并行下载数"></a>
+  <a href="docs/screenshots/downloads.png"><img src="docs/screenshots/downloads.png" width="49%" alt="下载任务页：粘贴链接、查看专辑进度和曲目明细，任务右上角有文件夹图标"></a>
+</p>
+
+1. 打开「设置与状态 → 下载」，点「选择文件夹」指定保存位置。默认音质为 ALAC，修改音质后点「保存设置」。
+2. 点击曲目右侧的下载图标，或在专辑、歌单页点「下载全部」。也可以把 Apple Music 分享链接粘贴到「下载任务」顶部，点「加入任务」。
+3. 在「下载任务」中展开「曲目明细」查看每首歌的状态。下载完成后，点击任务右上角的文件夹图标打开所在目录。
 
 ## 1.1.0-beta.2 新功能
 
 - **浅色与深色模式**：在「设置与状态 → 外观」切换主题。启动页、登录窗口和主界面都会记住你的选择。
 - **检查更新**：在「设置与状态」顶部查看当前版本，点击「检查更新」查询 GitHub 上的新版本。发现更新后可打开发布页，不会自动安装。
-- **同步歌词**：点击底栏封面或歌词图标展开播放页。新版让当前行更醒目，长音高亮和快速换行更平滑。有逐字时间时按字高亮，只有逐行时间时按行同步。点击带时间的歌词可跳转。
+- **同步歌词**：当前行更醒目，长音高亮和快速换行更平滑。有逐字时间时按字高亮，只有逐行时间时按行同步。
 - **播放页窗口按钮**：右上角的最小化、最大化和关闭按钮使用透明背景，收起播放页后恢复当前主题的配色。
 
 1.1 系列还支持悬停预览动态封面，启动时可先打开主窗口，在后台恢复登录会话。下载遇到 HTTP/2 流中断时会自动重连，重启应用后不保留断点。更多改进见[更新日志](CHANGELOG.md)。
