@@ -125,6 +125,25 @@ function mainFixture() {
   owner.webContents.mainFrame.url = vm.runInContext('nativeURL', context);
   return { calls, handlers, context, boot, owner, event: win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame }) };
 }
+test('only the owner may check releases or change the transparent window controls', async () => {
+  const f = mainFixture();
+  const { VERSION } = require('../../electron/native-version');
+  const options = [];
+  f.owner.setTitleBarOverlay = value => options.push(value);
+  for (const name of ['native:version','native:appearance','native:check-update','native:open-update']) {
+    await assert.rejects(f.handlers.get(name)(f.event(f.boot)), /native_sender_rejected/);
+  }
+  const event = f.event(f.owner);
+  assert.equal(await f.handlers.get('native:version')(event), VERSION);
+  await assert.rejects(f.handlers.get('native:open-update')(event,'https://example.invalid'),/update_unavailable/);
+  await assert.rejects(f.handlers.get('native:appearance')(event,'#ffffff'),/native_sender_rejected/);
+  for (const mode of ['light','player','dark']) await f.handlers.get('native:appearance')(event,mode);
+  if (process.platform === 'win32') {
+    assert.deepEqual(options.map(v=>v.symbolColor), ['#36363c','#ffffff','#c1c1ca']);
+    assert.ok(options.every(v=>v.color==='#00000000' && v.height===60));
+  } else assert.equal(options.length,0);
+});
+
 test('startup IPC accepts only the exact startup window and main frame', () => {
   const f = mainFixture();
   for (const name of ['native:startup-state', 'native:startup-enter', 'native:startup-quit', 'native:startup-export-diagnostics']) {

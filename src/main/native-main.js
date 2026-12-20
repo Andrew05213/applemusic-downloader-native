@@ -14,6 +14,7 @@ const { NativeService, allowedAPI } = require('../../electron/native-service');
 const { NativeLoginCoordinator, safeSession } = require('../../electron/native-login');
 const authInteraction = require('../../electron/native-interaction');
 const { VERSION } = require('../../electron/native-version');
+const { createUpdates } = require('../../electron/native-updates');
 const { NativeCache, catalogTarget, artworkHandler } = require('../../electron/native-cache');
 protocol?.registerSchemesAsPrivileged?.([{scheme:'amdl-artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 let cache;
@@ -207,6 +208,31 @@ function bindIPC() {
     try { const result=await action(event, ...args);if(stage)journal?.record(stage,'ok');return result; } catch(error) { if(stage)journal?.record(stage,'failed',error?.message);throw new Error(/^[a-z][a-z0-9_]{0,79}$/.test(error?.message)?error.message:'native_operation_failed'); }
   });
   handle('native:state', desktopState);
+  let updates;
+  handle('native:version', event => {
+    if (!owns(event, owner, nativeURL)) throw Error('native_sender_rejected');
+    return VERSION;
+  });
+  handle('native:appearance', (event, mode) => {
+    if (!owns(event, owner, nativeURL) || !['dark','light','player'].includes(mode)) throw Error('native_sender_rejected');
+    if (process.platform === 'win32') owner.setTitleBarOverlay({
+      color:'#00000000', symbolColor:mode === 'light' ? '#36363c' : mode === 'player' ? '#ffffff' : '#c1c1ca', height:60
+    });
+    return true;
+  });
+  handle('native:check-update', async event => {
+    if (!owns(event, owner, nativeURL)) throw Error('native_sender_rejected');
+    try {
+      updates ??= createUpdates(VERSION);
+      return {version:await updates.check()};
+    }
+    catch (err) { return {error:err.message === 'update_rate_limited' ? 'limited' : 'unavailable'}; }
+  });
+  handle('native:open-update', event => {
+    if (!owns(event, owner, nativeURL)) throw Error('native_sender_rejected');
+    if (!updates) throw Error('update_unavailable');
+    return shell.openExternal(updates.releasePage());
+  });
   handle('native:motion-cover', async (event, key) => {
     if (!owns(event, owner, nativeURL) || typeof key !== 'string' || key.length > 160) throw Error('native_sender_rejected');
     if (!runtimeReady || !service || !cache) return null;
@@ -360,7 +386,7 @@ app.whenReady().then(async () => {
   uiSession.protocol.handle('amdl-artwork',artworkHandler(cache,(...args)=>electronNet.fetch(...args)));
   uiSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   bootTrace.mark('windows');
-  owner = new BrowserWindow({ icon:appIcon, show: false, width: 1440, height: 900, minWidth: 760, minHeight: 560, ...(process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{color:'#29292b',symbolColor:'#c1c1ca',height:60}}:{}), backgroundColor: '#202020', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
+  owner = new BrowserWindow({ icon:appIcon, show: false, width: 1440, height: 900, minWidth: 760, minHeight: 560, ...(process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{color:'#00000000',symbolColor:'#c1c1ca',height:60}}:{}), backgroundColor: '#202020', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
   owner.setTitle('Apple Music Downloader Native · '+VERSION);
   owner.setMenuBarVisibility(false); isolated(owner, nativeURL);
   bindURLMenu(owner);

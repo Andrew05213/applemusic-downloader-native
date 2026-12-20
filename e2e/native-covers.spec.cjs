@@ -25,6 +25,7 @@ async function install(page, clip = '') {
       ({...album,id:String(100+i),title,type:'songs',trackNumber:i+1,duration:192000+i*7900,url:'https://music.apple.com/us/song/'+(100+i)}));
     window.coverCalls = [];
     window.nativeDesktop = {
+      setAppearance: async mode => { window.captionMode = mode; },
       getState: async () => ({state:'authenticated',region:'us',runtimeReady:true}), onSession(){},
       motionCover: async key => {
         window.coverCalls.push(key);
@@ -184,15 +185,41 @@ test('syllables follow audio time through holds, reverse seeks, interludes and r
   await expect(page.locator('#follow-line')).toBeHidden();
 });
 
+test('a fast phrase carries the previous lyric glide forward instead of snapping', async ({page}) => {
+  await openPlayerFixture(page);
+  await page.locator('#open-player').click();
+  await expect(page.locator('#lyric-lines [aria-current]')).toHaveText('光落在你的窗台');
+  await expectCentered(page);
+  const result = await page.evaluate(() => {
+    const audio = document.querySelector('#audio');
+    const target = document.querySelector('#lyric-lines button:nth-of-type(4)');
+    audio.currentTime = 12;
+    const slide = target.getAnimations().find(a=>a.effect.getKeyframes()[0].translate);
+    slide.pause();
+    slide.currentTime = 80;
+    const before = target.getBoundingClientRect().top;
+    audio.currentTime = 16;
+    const after = target.getBoundingClientRect().top;
+    return {before,after,changed:!target.hasAttribute('aria-current')};
+  });
+  expect(result.changed).toBe(true);
+  expect(Math.abs(result.after-result.before)).toBeLessThan(3);
+  await expectCentered(page);
+});
+
 test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and collapses', async ({page},info) => {
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>localStorage.setItem('native-v2-theme','light'));
   await openPlayerFixture(page);
+  expect(await page.evaluate(()=>window.captionMode)).toBe('light');
   await page.locator('#play-rate').selectOption('1.25');
   await expect(page.locator('#audio')).toHaveJSProperty('playbackRate',1.25);
   await page.locator('#open-player').click();
   const active=page.locator('#lyric-lines [aria-current]');
   await expect(active).toHaveText('光落在你的窗台');
+  expect(await page.evaluate(()=>window.captionMode)).toBe('player');
+  await expect(page.locator('#lyric-lines button').first()).toHaveCSS('filter','none');
   await page.locator('#lyric-lines button').nth(3).click();
   await expect(page.locator('#audio')).toHaveJSProperty('currentTime',12);
   await expect(page.locator('#collapse-player')).toBeVisible();
@@ -209,8 +236,10 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
   }
   await page.keyboard.press('Escape');
   await expect(page.locator('#open-player')).toBeVisible();
+  expect(await page.evaluate(()=>window.captionMode)).toBe('light');
   expect(await page.evaluate(()=>document.getElementById('audio')===window.sameAudio)).toBe(true);
   await page.setViewportSize({width:1440,height:900});
+  await expect(page.locator('.release-hero .detail-artist')).toHaveCSS('color','rgb(255, 131, 155)');
   await page.screenshot({path:info.outputPath('bottom.png'),animations:'disabled'});
   await page.locator('#show-lyrics').click();
   await page.locator('#next-track').click();

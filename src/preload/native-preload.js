@@ -67,6 +67,10 @@ function sessionCopy(value) {
   return result;
 }
 contextBridge.exposeInMainWorld('nativeDesktop', Object.freeze({
+  setAppearance: mode => ipcRenderer.invoke('native:appearance',mode),
+  getVersion: () => ipcRenderer.invoke('native:version'),
+  checkUpdate: () => ipcRenderer.invoke('native:check-update'),
+  openUpdate: () => ipcRenderer.invoke('native:open-update'),
   cacheInfo: () => ipcRenderer.invoke('native:cache-info'),
   setCacheLimit: limit => ipcRenderer.invoke('native:cache-limit',limit),
   clearCache: () => ipcRenderer.invoke('native:cache-clear'),

@@ -13,7 +13,12 @@
   let signOutPending = false, reloadHomeOnSignIn = false;
   const sessionNames = { checking: '正在恢复会话', needs_login: '未登录', authenticating: '正在登录', needs_2fa: '等待验证码', needs_interaction: '等待账户验证交互', authenticated: '已验证登录', unverified: '会话暂未验证', runtime_unavailable: '本机服务不可用' };
   const statusNames = { queued: '排队中', running: '下载中', cancelling: '正在取消', succeeded: '完成', partial: '部分完成', failed: '失败', cancelled: '已取消', interrupted: '已中断', skipped: '已跳过', unavailable: '不可用' };
+  let catalogMessage = '';
   const notice = text => { $('notice').textContent = text; motion?.feedback($('notice'),text); };
+  function catalogNotice(text) {
+    catalogMessage = text;
+    if (state.view === 'browse') notice(text);
+  }
   const node = (tag, text, className) => { const value = document.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value; };
   const button = (text, action, label = text) => { const value = node('button', text); value.type = 'button'; value.setAttribute('aria-label', label); value.onclick = () => Promise.resolve().then(action).catch(() => notice('操作暂未完成，请检查状态后重试。')); return value; };
   function artworkURL(url) {
@@ -93,7 +98,27 @@
     $('page-title').textContent = state.view==='browse' ? searching?'搜索':({home:'主页',discover:'新发现',library:'我的歌单'}[state.feed]||'主页') : {tasks:'下载任务',settings:'设置与状态'}[state.view];
     for(const control of document.querySelectorAll('.sidebar-playlist')) {if(state.view==='browse'&&state.detail?.id===control.dataset.id)control.setAttribute('aria-current','page');else control.removeAttribute('aria-current');}
   }
-  function view(name, remember = true) { const changed=name!==state.view;if(changed)motion?.cancelAll();if(remember&&changed){viewHistory.push(state.view);if(viewHistory.length>20)viewHistory.shift();}state.view = name; for (const value of ['browse', 'tasks', 'settings']) { $(value + '-view').hidden = value !== name; for (const control of document.querySelectorAll('[data-view="' + value + '"]')) { if (value === name) control.setAttribute('aria-current', 'page'); else control.removeAttribute('aria-current'); } }updateNavigation();if(changed)motion?.enter(name==='tasks'?$('page-title'):$(name+'-view'),'page',remember?1:-1);if (name === 'tasks') void jobs(); if (name === 'settings') void settings(); }
+  function view(name, remember = true) {
+    const changed = name !== state.view;
+    if (changed) motion?.cancelAll();
+    if (remember && changed) {
+      viewHistory.push(state.view);
+      if (viewHistory.length > 20) viewHistory.shift();
+    }
+    state.view = name;
+    if (changed) notice(name === 'browse' ? catalogMessage : '');
+    for (const value of ['browse', 'tasks', 'settings']) {
+      $(value + '-view').hidden = value !== name;
+      for (const control of document.querySelectorAll('[data-view="' + value + '"]')) {
+        if (value === name) control.setAttribute('aria-current', 'page');
+        else control.removeAttribute('aria-current');
+      }
+    }
+    updateNavigation();
+    if (changed) motion?.enter(name==='tasks'?$('page-title'):$(name+'-view'),'page',remember?1:-1);
+    if (name === 'tasks') void jobs();
+    if (name === 'settings') void settings();
+  }
   async function loadSidebarLibrary(force = false) {
     if(!runtimeReady||state.session!=='authenticated')return;
     const region=$('region').value;if(!force&&sidebarLibraryRegion===region)return;sidebarLibraryRegion=region;const request=++sidebarLibraryRequest;
@@ -424,7 +449,7 @@
   }
   function catalogWaitNotice() {
     const message = state.session === 'runtime_unavailable' ? '本机服务暂不可用，恢复后将自动加载目录。' : '正在连接音乐目录…';
-    if ($('notice').textContent !== message) notice(message);
+    if ($('notice').textContent !== message) catalogNotice(message);
   }
   function nextCatalogGeneration() {
     if (pendingCatalog?.groupMore) pendingCatalog.groupMore.disabled = false;
@@ -473,7 +498,7 @@
       return false;
     }
     motion?.cancelTree($('catalog-content'));$('refresh-catalog').setAttribute('aria-busy','true');
-    notice(discoveryPage?'正在读取新发现…':'正在读取目录…');
+    catalogNotice(discoveryPage?'正在读取新发现…':'正在读取目录…');
     try {
       const data = await api(path); if (generation !== state.generation) return;
       const content = $('catalog-content'); if (!append) content.replaceChildren();
@@ -521,7 +546,7 @@
       const next = data.nextOffset; $('catalog-more').hidden = !Number.isInteger(next); $('catalog-more').onclick = () => { const url = new URL(path, 'http://fixture'); url.searchParams.set('offset', String(next)); void browse(url.pathname + url.search, true); };
       groupMore?.remove();
       if(!append)motion?.content(content);
-      notice((data.resource||data.tracks?.length || data.groups?.some(group => group.items?.length)) ? '' : discoveryPage?'当前地区暂无发现内容。':'暂无内容。'); observe({ state: state.session }); return true;
+      catalogNotice((data.resource||data.tracks?.length || data.groups?.some(group => group.items?.length)) ? '' : discoveryPage?'当前地区暂无发现内容。':'暂无内容。'); observe({ state: state.session }); return true;
     } catch (error) {
       if (generation === state.generation) {
         // The runtime can restart between the last state poll and this call.
@@ -532,7 +557,7 @@
           if (state.view === 'browse') catalogWaitNotice();
           return false;
         }
-        notice(discoveryPage?'新发现暂时无法载入，请检查网络后重试。':'目录暂不可用，请检查登录与网络后重试。');
+        catalogNotice(discoveryPage?'新发现暂时无法载入，请检查网络后重试。':'目录暂不可用，请检查登录与网络后重试。');
         const content=$('catalog-content');
         if(discoveryPage&&!content.querySelector('.discover-section'))content.replaceChildren(button('重新载入',()=>browse(path)));
       }
@@ -568,7 +593,7 @@
     for(const scroll of snapshot.scrolls||[]){scroll.element.scrollLeft=scroll.x;scroll.element.scrollTop=scroll.y;}
     requestAnimationFrame(syncDiscoveryShelves);
     for (const control of document.querySelectorAll('[data-catalog-page]')) control.disabled = false;
-    notice(snapshot.notice === '正在读取目录…' ? '' : snapshot.notice); observe({state:state.session});
+    catalogNotice(snapshot.notice === '正在读取目录…' ? '' : snapshot.notice); observe({state:state.session});
     if (snapshot.trigger?.isConnected) snapshot.trigger.focus({preventScroll:true});
     window.scrollTo(snapshot.x, snapshot.y);
     motion?.content($('catalog-content'),-1);
