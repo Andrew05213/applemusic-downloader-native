@@ -7,6 +7,9 @@ async function install(page,overrides={}){
   const f=window.settingsFixture={preferences:{...defaults,...overrides},concurrency:3,calls:[],changes:[],homeTitle:'原账号推荐'};
   document.addEventListener('change',e=>{if(e.target.matches('#settings-view select'))f.changes.push({id:e.target.id,key:e.target.dataset.preference,value:e.target.value});});
   window.nativeDesktop={getState:async()=>({state:'authenticated',region:'us',runtimeReady:true}),onSession(listener){f.setSession=listener;},openLogin:async()=>{},
+   getVersion:async()=>'1.1.0-beta.1',setAppearance:async mode=>{f.caption=mode;},
+   checkUpdate:async()=>new Promise(resolve=>{f.finishCheck=resolve;}),
+   openUpdate:async()=>{f.opened=true;},
    signOut:async()=>{f.signOutCalls=(f.signOutCalls||0)+1; if(f.signOutError)throw new Error(f.signOutError); await new Promise(resolve=>{f.finishSignOut=resolve;}); f.homeTitle='未登录推荐'; return{state:'needs_login',runtimeReady:true};},
    cacheInfo:async()=>({available:true,usedBytes:0,limitMB:500,entries:0}),
    api:async(target,options={})=>{f.calls.push({target,...options});const u=new URL(target,'http://fixture');
@@ -25,6 +28,41 @@ async function install(page,overrides={}){
  await expect(page.getByLabel('ALAC 采样率上限')).toHaveValue(String(overrides.alacMax||defaults.alacMax));
  await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
 }
+
+test('appearance persists without saving download preferences and updates are opt-in',async({page},info)=>{
+ await install(page);
+ await expect(page.locator('#app-version')).toHaveText('1.1.0-beta.1');
+ await expect(page.locator('#notice')).toBeEmpty();
+ expect(await page.evaluate(()=>!!settingsFixture.finishCheck)).toBe(false);
+ await page.getByRole('radio',{name:'浅色'}).check();
+ await expect(page.locator('body')).toHaveCSS('background-color','rgb(255, 255, 255)');
+ expect(await page.evaluate(()=>settingsFixture.calls.some(c=>c.method==='PUT'))).toBe(false);
+ await page.reload();
+ await page.getByRole('button',{name:'设置与状态',exact:true}).click();
+ await expect(page.getByRole('radio',{name:'浅色'})).toBeChecked();
+ expect(await page.evaluate(()=>settingsFixture.caption)).toBe('light');
+ await page.mouse.move(0,0);
+ await page.screenshot({path:info.outputPath('settings.png'),animations:'disabled'});
+ const check=page.getByRole('button',{name:'检查更新'});
+ const open=page.getByRole('button',{name:/查看发布页/});
+ for(const [result,copy] of [[{error:'limited'},'稍后再试'],[{version:null},'已是最新'],[{version:'1.1.0-beta.2'},'新版本 1.1.0-beta.2']]){
+   await check.click();
+   await expect(check).toBeDisabled();
+   await expect(open).toBeHidden();
+   await page.evaluate(v=>settingsFixture.finishCheck(v),result);
+   await expect(page.locator('#update-message')).toContainText(copy);
+ }
+ await open.click();
+ expect(await page.evaluate(()=>settingsFixture.opened)).toBe(true);
+ await page.mouse.move(0,0);
+ for(const width of [1280,760]){
+   await page.setViewportSize({width,height:780});
+   await expect(check).toBeInViewport();
+   await page.screenshot({path:info.outputPath('light-'+width+'.png'),animations:'disabled'});
+ }
+ await page.getByRole('radio',{name:'深色'}).check();
+ await expect(page.locator('body')).toHaveCSS('background-color','rgb(32, 32, 32)');
+});
 
 test('one click signs out, disables duplicate requests, and shows the signed-out state',async({page})=>{
  await install(page);

@@ -1,0 +1,103 @@
+/* Appearance changes are immediate and independent of download preferences. */
+.app-info .version-row {margin:0;flex-wrap:wrap}
+.version-row img {border-radius:11px}
+.version-row div {flex:1;min-width:165px}
+.version-row p {margin:3px 0 0;font-variant-numeric:tabular-nums;font-size:13px}
+#check-update {min-width:96px;border-radius:9px}
+.update-result {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 0 58px}
+#open-update {background:none;color:#ff718c;padding:4px}
+.app-info .appearance-row {justify-content:space-between;margin:22px 0 0}
+.theme-picker {display:flex;padding:3px;border-radius:10px;background:#ffffff0f;gap:2px}
+.theme-picker label {position:relative;margin:0;display:block;color:inherit;cursor:pointer}
+.theme-picker input {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.theme-picker span {display:block;padding:6px 18px;line-height:16px;font-weight:500;border-radius:7px}
+.theme-picker input:checked+span {background:#555558;box-shadow:0 1px 4px #0002}
+.theme-picker input:focus-visible+span {outline:2px solid #ed6c86}
+.theme-picker label:hover span {color:#ff8199}
+@media(forced-colors:active){
+  .theme-picker input:checked+span {outline:2px solid Highlight}
+}
+
+/* Keep artwork-based heroes and the immersive player on their own palettes. */
+:root[data-theme=light] {
+  color-scheme:light;
+  --ink:#1d1d20; --muted:#65656d; --subtle:#73737e; --accent:#c82044;
+  --line:#1616221a; --surface:#f5f5f7; --hover:#1212270c; --button:#ededf0;
+  color:var(--ink);background:white;
+}
+@media not (forced-colors:active) {
+  :root[data-theme=light] {
+    & body, & .native-shell, & .login-page {background:white}
+    & :where(p,label):not(:where(.release-hero *, .personal-mix-card *, #player *)),
+    & :is(.verification-help summary,#interaction-note,#interaction-expiry,#interaction-original,#startup-error) {color:var(--muted)}
+    & :is(.verification-help strong,#auth-interaction .interaction-message) {color:var(--ink)}
+    & :is(.settings-group,.job,.detail-related,#session-light) {border-color:var(--line)}
+    & :is(.setting-row,.filename-builder,.job-actions,.job-page-controls,.login-content,#startup-error) button:not(.primary),
+    & #catalog-more {background:var(--button);color:var(--ink)}
+    & :is(.setting-row,.filename-builder,.job-actions,.job-page-controls,.login-content,#startup-error) button:not(.primary):hover:enabled,
+    & #catalog-more:hover:enabled {background:#e1e1e6}
+    & :is(.settings-group,.manual-form,.login-content) input:not([type=range],[type=checkbox],[type=radio]),
+    & .login-content select, & #settings-view select {
+      color:var(--ink);background-color:var(--surface);border-color:var(--line)
+    }
+    & :is(#settings-view select,.settings-group input):hover:enabled {border-color:#1b1b293b}
+    & #settings-view select:open {border-color:var(--accent)}
+    & :is(#settings-view select,#region,#play-rate)::picker(select) {
+      background:#fffffff7;color:var(--ink);border-color:var(--line);box-shadow:0 10px 34px #16162221
+    }
+    & :is(#settings-view select,#region,#play-rate) option {background:white;color:var(--ink)}
+    & :is(#settings-view select,#region,#play-rate) option:checked {color:var(--accent);background:#fff0f3}
+    & :is(#settings-view select,#region,#play-rate) option:is(:hover,:focus-visible) {color:var(--ink);background:var(--button)}
+    & :is(#settings-view select,#region,#play-rate) option::checkmark {color:var(--accent)}
+    & .theme-picker {background:var(--button)}
+    & .theme-picker input:checked+span {background:white}
+    & .theme-picker label:hover span, & #open-update {color:var(--accent)}
+    & .theme-picker label {color:var(--ink)}
+    & :is(#playlist-tag-hint,#download-directory,#notice,.job ul,.job-details summary,.job-page-controls span,
+      .job-folder-button,.job-folder-feedback,.job-item-failure) {color:var(--muted)}
+    & .job-transfer {color:#3b5a7b}
+    & :is(.error,.job-failure) {color:#b51c37}
+    & #app-header {background:#fafafbf7;border-color:var(--line)}
+    & .window-brand {background:var(--surface)}
+    & .native-shell #sidebar {background:#f5f5f7f7;border-color:var(--line)}
+    & #sidebar nav button, & #sidebar .sidebar-playlist, & .catalog-tools {color:#36363d}
+    & #sidebar :is(.sidebar-section,summary,.nav-count,.session-light small), & #sidebar nav button>span:first-child,
+    & :is(#browse-back,#nav-toggle,#refresh-catalog,#download-monitor.idle,#monitor-detail,#monitor-speed) {color:var(--muted)}
+    & #sidebar nav button[aria-current=page], & #sidebar .sidebar-playlist[aria-current=page] {background:#13132312;color:var(--ink)}
+    & #sidebar nav button[aria-current=page]>span:first-child {color:var(--accent)}
+    & #sidebar .session-light strong {color:var(--ink)}
+    & #app-header button:hover:enabled, & .region-control:is(:hover,:has(select:open)),
+    & #sidebar nav button:hover, & #sidebar .sidebar-playlist:hover, & #sidebar #sidebar-search-toggle:hover,
+    & .session-avatar, & #session-light:hover .session-avatar {color:var(--ink);background:var(--hover)}
+    & .catalog-tools:before, & #monitor-progress {background:var(--line)}
+    & #search-form {background:#1515230a;color:var(--muted);box-shadow:inset 0 0 0 1px #15152308}
+    & #search-form:focus-within {background:white;color:var(--accent);box-shadow:0 0 0 2px #d520464f}
+    & #search-form #search-input {color:var(--ink)}
+    & #search-form kbd, & #search-input::placeholder {color:var(--muted)}
+    & #search-form #search-clear span {background:#74747c}
+    & :is(.browse-tabs,.native-shell .artist-hero,.artwork) {background:var(--surface)}
+    & :is(.discover-kicker,.search-song-artist,.search-song-mobile-artist,.search-song-duration,
+      .search-best-copy>span,.artist-kicker,.artist-release-copy p,.detail-metadata,.related-feedback,.track-row .muted,
+      .discover-scroll-actions button) {color:var(--muted)}
+    & :is(.search-best-card,.track-row:nth-child(odd),.search-song-row:nth-child(odd)) {background:#15152306}
+    & :is(.search-best-card,.track-row,.search-song-row,.discover-scroll-actions button):hover {background:var(--hover)}
+    & .release-hero .detail-artist {color:#ff839b}
+    & :is(.search-song-row,.artist-hero) {border-color:var(--line)}
+    & :is(.search-song-row .search-song-play,.search-song-row .search-song-download,.track-row button,
+      .artist-release-copy>[data-download],.catalog-title-action:hover) {color:var(--accent)}
+    & .native-shell #player:not(.expanded) {
+      background:#fafafaf2;border-color:var(--line);color:var(--ink);
+      & :is(#player-title,.controls [data-icon],#play-rate,#toggle-track) {color:var(--ink)}
+      & :is(#player-status,#stop-playback,span,time) {color:var(--muted)}
+      & :is(#toggle-track,#play-rate,button:enabled:hover) {background:var(--hover)}
+      & input[type=range]::-webkit-slider-runnable-track {
+        background:linear-gradient(to right,#414147 var(--fill,0%),#dcdce0 var(--fill,0%))
+      }
+      & input[type=range]::-webkit-slider-thumb {background:var(--ink)}
+    }
+    @media(prefers-reduced-transparency:reduce) {
+      & .native-shell #sidebar {background:var(--surface)!important}
+      & #app-header, & #player:not(.expanded) {background:white}
+    }
+  }
+}

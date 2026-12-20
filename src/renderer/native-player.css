@@ -55,10 +55,14 @@ body:has(#player.expanded) {overflow:hidden}
 #player.expanded .now-bg {display:block;position:absolute;inset:0;z-index:-1;max-width:none;width:100%;overflow:hidden;pointer-events:none}
 .now-bg img {position:absolute;inset:-15%;width:130%;height:130%;object-fit:cover;filter:blur(70px) saturate(1.6)}
 #ambient-glow {rotate:150deg;opacity:.24;transform-origin:32% 58%}
-.now-bg::after {content:"";position:absolute;inset:0;background:linear-gradient(140deg,#09061155,#09071155 40%,#09091099)}
+.now-bg::after {
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(180deg,#100c192e,transparent 15%,transparent 75%,#100c192e),
+    linear-gradient(115deg,#100b194f,#120d2066 45%,#0d0a1a89 72%,#0c091b99)
+}
 #player.expanded .now-top {display:flex;position:absolute;inset:0 0 auto;align-items:center;height:60px;padding-left:18px;max-width:none;-webkit-app-region:drag}
 #player #collapse-player {width:40px;height:40px;-webkit-app-region:no-drag}
-#player #collapse-player .ui-icon {width:24px;height:24px}
+#player #collapse-player .ui-icon {width:24px;height:24px;color:#ffffffe6}
 #player.expanded .now-left {flex-direction:column;justify-self:center;align-items:stretch;width:min(100%,max(215px,calc(100vh - 340px)),54vh,590px);gap:0}
 #player.expanded #now-cover {display:grid;place-items:center;width:100%;border-radius:clamp(12px,1.5vw,22px);box-shadow:0 20px 50px #09040c4d;background:#ffffff0d}
 #now-cover>.previous-art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
@@ -85,19 +89,24 @@ body:has(#player.expanded) {overflow:hidden}
 
 #player.expanded #lyrics-panel {display:block;position:relative;height:100%;min-height:0;width:100%;max-width:none}
 #lyric-lines {position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;
-  mask-image:linear-gradient(transparent,#000 18%,#000 77%,transparent);
-  font-size:clamp(24px,2.65vw,54px);font-weight:700;letter-spacing:-.025em;color:#ffffff78}
+  mask-image:linear-gradient(transparent,#000 15%,#000 81%,transparent);
+  font:650 clamp(23px,min(2.55vw,4.6vh),52px)/1.36 "Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif;
+  color:#ffffff68}
 #lyric-lines::before,#lyric-lines::after {content:"";display:block;height:45%}
 #lyric-lines::after {height:55%}
-#player #lyric-lines>* {display:block;margin:0;padding:clamp(10px,1.7vh,24px) 0;height:auto;width:100%;background:none;
-  font:inherit;text-align:left;line-height:1.3;overflow-wrap:anywhere;text-wrap:balance;color:inherit;transform-origin:left center}
-#player #lyric-lines button:hover:not([aria-current]) {background:none;color:#ffffffba}
-#player #lyric-lines [aria-current],#player #lyric-lines .lyrics-empty {color:#fff}
+#player #lyric-lines>* {display:block;margin:0;padding:clamp(10px,1.65vh,24px) .16em;height:auto;width:100%;background:none;
+  font:inherit;text-align:start;letter-spacing:-.012em;overflow-wrap:anywhere;text-wrap:balance;color:inherit;transform-origin:left center}
+#player #lyric-lines [data-near="1"] {color:#ffffff92}
+#player #lyric-lines [data-near="2"] {color:#ffffff7a}
+#player #lyric-lines.manual button:not([aria-current]) {color:#ffffffbf}
+#player #lyric-lines button:is(:hover,:focus-visible):not([aria-current]) {background:#ffffff0d;color:#ffffffe8}
+#player #lyric-lines [aria-current],#player #lyric-lines .lyrics-empty {color:white}
+#player #lyric-lines [aria-current] {text-shadow:0 2px 14px #180b1921}
 #player #lyric-lines p:not(.lyrics-empty) {color:#ffffffbe}
-#player #lyric-lines .syllable {display:inline-block;max-width:100%;font:inherit;color:inherit}
+#player #lyric-lines .syllable {display:inline-block;max-width:100%;font:inherit;color:inherit;vertical-align:baseline}
 #player #lyric-lines :not([aria-current])>.syllable {transform:none!important;text-shadow:none!important}
 #player #lyric-lines [aria-current]>.syllable {
-  background:linear-gradient(90deg,#fff calc(var(--lit,-11%) - 9%),#ffffff67 calc(var(--lit,-11%) + 9%));
+  background:linear-gradient(90deg,#fff calc(var(--lit,-11%) - 11%),#ffffff8f calc(var(--lit,-11%) + 11%));
   background-clip:text;-webkit-text-fill-color:transparent;
 }
 #player #lyric-lines .interlude {display:flex;align-items:center;gap:.24em;min-height:1.8em;opacity:.5}
@@ -144,10 +153,9 @@ body:has(#player.expanded) {overflow:hidden}
   #player.expanded #ambient-glow {animation:eddy 17s ease-in-out infinite alternate}
   @keyframes drift {from{translate:-4% 3%;rotate:-6deg}to{translate:5% -4%;rotate:7deg}}
   @keyframes eddy {from{translate:4% -5%;rotate:150deg}to{translate:-8% 6%;rotate:215deg}}
-  #player #lyric-lines button {transition:color 260ms ease,scale 440ms var(--motion-ease),filter 360ms ease}
-  #player #lyric-lines:not(.manual) button:not([aria-current],:hover,:focus-visible) {scale:.94;filter:blur(2.2px)}
-  #player #lyric-lines:not(.manual) button[data-near="2"]:not(:hover,:focus-visible) {filter:blur(1.1px)}
-  #player #lyric-lines:not(.manual) button[data-near="1"]:not(:hover,:focus-visible) {filter:none;scale:.96}
+  #player #lyric-lines button {transition:color 310ms ease,scale 440ms var(--motion-ease),background-color 140ms ease}
+  #player #lyric-lines:not(.manual) button:not([aria-current],:hover,:focus-visible) {scale:.945}
+  #player #lyric-lines:not(.manual) button[data-near="1"]:not(:hover,:focus-visible) {scale:.965}
   #player #lyric-lines .interlude[aria-current] i {animation:breath 1.45s ease-in-out infinite both}
   #player #lyric-lines .interlude[aria-current] i:nth-child(2) {animation-delay:160ms}
   #player #lyric-lines .interlude[aria-current] i:nth-child(3) {animation-delay:320ms}

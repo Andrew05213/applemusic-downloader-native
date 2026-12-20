@@ -50,25 +50,37 @@
   // The audio clock is authoritative, including pause, rate changes and seeks.
   // Move the viewport once; animate only the rows around the new focal line.
   const spring = 'linear(0, .06 5%, .24 12%, .48 20%, .74 32%, .91 46%, .98 61%, 1 78%, 1)';
-  let frameID, shifting = [];
+  let frameID;
+  const shifting = new Map();
   function settle() {
-    for (const motion of shifting) motion.cancel();
-    shifting = [];
+    for (const {motion} of shifting.values()) motion.cancel();
+    shifting.clear();
   }
   function centerLine(instant = false) {
     if (manual || !expanded || !items.length) return;
-    settle();
     const old = lines.scrollTop;
     const line = items[index]?.element;
     lines.scrollTop = line ? line.offsetTop + line.offsetHeight / 2 - lines.clientHeight * .45 : 0;
     const delta = lines.scrollTop - old;
     if (instant || reduced.matches || audio.seeking || !line || Math.abs(delta)<1 ||
-        Math.abs(delta)>lines.clientHeight/3) return;
+        Math.abs(delta)>lines.clientHeight/3) return settle();
+    // Fast phrases can start mid-glide. Carry the remaining offset into the
+    // next move instead of snapping the rows to the previous target first.
+    const offsets = new Map();
+    for (const [row,{motion,distance}] of shifting) {
+      const progress = motion.effect.getComputedTiming().progress ?? 1;
+      offsets.set(row,distance * (1-progress));
+    }
+    settle();
+    const phrase = (items[index+1]?.start - items[index].start) / audio.playbackRate;
+    const duration = Math.min(510, Math.max(180, (phrase || 800)*.78));
     for (let i = Math.max(0,index-6); i <= Math.min(index+6,items.length-1); i++) {
-      const delay = Math.min(6, Math.max(0, (i-index)*Math.sign(delta)+1))*25;
-      shifting.push(items[i].element.animate(
-        [{translate:'0 '+delta+'px'},{translate:'0 0'}],
-        {duration:480,delay,easing:spring,fill:'backwards'}));
+      const row = items[i].element;
+      const distance = delta + (offsets.get(row) || 0);
+      const delay = Math.min(5, Math.max(0, (i-index)*Math.sign(delta))) * duration * .055;
+      const motion = row.animate([{translate:'0 '+distance+'px'},{translate:'0 0'}],
+        {duration,delay,easing:spring,fill:'backwards'});
+      shifting.set(row,{motion,distance});
     }
   }
   function follow() {
@@ -101,10 +113,11 @@
       if (part.progress === progress) continue;
       part.progress = progress;
       part.span.style.setProperty('--lit', (progress*122-11)+'%');
-      if (part.end-part.start >= 900 && !reduced.matches) {
-        const lift = Math.sin(progress*Math.PI);
-        part.span.style.transform = 'translateY('+(-.065*lift)+'em) scale('+(1+.036*lift)+')';
-        part.span.style.textShadow = '0 0 .48em rgba(255,255,255,'+(.52*lift)+')';
+      if (!reduced.matches) {
+        const emphasis = Math.min(1,Math.max(0,(part.end-part.start-380)/650));
+        const lift = Math.sin(progress*Math.PI) * emphasis;
+        part.span.style.transform = lift ? 'translateY('+(-.075*lift)+'em) scale('+(1+.03*lift)+')' : '';
+        part.span.style.textShadow = lift ? '0 0 .44em rgba(255,255,255,'+(.48*lift)+')' : '';
       }
     }
   }
@@ -340,6 +353,7 @@
     if (open) focusReturn = document.activeElement;
     for (const element of document.querySelectorAll('body > main,#sidebar,#app-header')) element.inert = open;
     root.classList.toggle('expanded', open);
+    document.dispatchEvent(new Event('native-player-change'));
     if (open) {
       display();
       $('collapse-player').focus({preventScroll:true});
