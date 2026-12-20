@@ -11,8 +11,28 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest">下载最新正式版</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/USER-GUIDE.md">使用指南</a> · <a href="docs/development/README.md">开发文档</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues">问题反馈</a>
+  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest">正式版 1.0.5（推荐）</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.2">预发布版 1.1.0-beta.2</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/USER-GUIDE.md">使用指南</a> · <a href="docs/development/README.md">开发文档</a> · <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues">问题反馈</a>
 </p>
+
+## 下载与安装
+
+| 版本 | 适用场景 | Windows x64 下载 |
+| --- | --- | --- |
+| **正式版 [1.0.5](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5)（推荐）** | 日常播放与下载 | [安装包](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.5/AppleMusicDownloader-1.0.5-Setup.exe) · [SHA-256](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.5/AppleMusicDownloader-1.0.5-Setup.exe.sha256) |
+| **预发布版 [1.1.0-beta.2](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.2)** | 体验浅色模式、新播放页和逐字歌词 | [安装包](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.1.0-beta.2/AppleMusicDownloader-1.1.0-beta.2-Setup.exe) · [SHA-256](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.1.0-beta.2/AppleMusicDownloader-1.1.0-beta.2-Setup.exe.sha256) |
+
+安装包未签名，Windows 可能显示未知发布者提示。请核对下载来源和对应版本的 SHA-256，不要为安装而关闭系统安全防护。
+
+运行安装器并选择安装位置，启动后登录账号。详见[使用指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
+
+## 1.1.0-beta.2 新功能
+
+- **浅色与深色模式**：在「设置与状态 → 外观」切换主题。启动页、登录窗口和主界面都会记住你的选择。
+- **检查更新**：在「设置与状态」顶部查看当前版本，点击「检查更新」查询 GitHub 上的新版本。发现更新后可打开发布页，不会自动安装。
+- **同步歌词**：点击底栏封面或歌词图标展开播放页。新版让当前行更醒目，长音高亮和快速换行更平滑。有逐字时间时按字高亮，只有逐行时间时按行同步。点击带时间的歌词可跳转。
+- **播放页窗口按钮**：右上角的最小化、最大化和关闭按钮使用透明背景，收起播放页后恢复当前主题的配色。
+
+1.1 系列还支持悬停预览动态封面，启动时可先打开主窗口，在后台恢复登录会话。下载遇到 HTTP/2 流中断时会自动重连，重启应用后不保留断点。更多改进见[更新日志](CHANGELOG.md)。
 
 ## 功能
 
@@ -23,20 +43,9 @@
 - **文件管理**：选择保存位置、点击生成文件名模板、定位文件夹，分别支持仅删除任务或同时删除文件。
 - **登录**：原生界面展示 Apple 验证提示、按钮和必要输入，支持受信任设备验证码、重试与取消；手机号可选择国家区号，默认中国大陆 `+86`，已有国际区号不会重复添加，邮箱保持原样。
 - **界面**：窗口宽度为 900px 及以下时自动收为图标导航栏，拉宽后按原有展开偏好恢复；窄窗口搜索使用独立内容行，不遮挡正文。
+- **启动**：优先使用 WHPX 加速，不支持或启动失败时自动回退到 TCG。首次打开目录会等待本机服务就绪并自动重试。验证账号地区时，如果内置服务的 DNS 解析失败，应用会尝试通过 Windows 解析，不会修改系统 DNS 设置。
 
 播放、下载和目录可用性取决于账号授权、订阅与地区；部分资源可能不可用。
-
-## 下载与安装
-
-**正式版 1.0.5（Windows x64，推荐）**：[下载安装包](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.5/AppleMusicDownloader-1.0.5-Setup.exe) · [SHA-256 校验文件](https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v1.0.5/AppleMusicDownloader-1.0.5-Setup.exe.sha256) · [发布说明](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5)
-
-1.0.5 优先使用 WHPX 加速，不支持或启动失败时自动回退到 TCG。首次打开目录会等待本机服务就绪并自动重试。验证账号地区时，如果内置服务的 DNS 解析失败，应用会尝试通过 Windows 解析，不会修改系统 DNS 设置。
-
-**预发布版 [1.0.6-beta.2](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.6-beta.2)**：新安装默认保留歌单曲目的原专辑标签和曲序，改进元数据语言自动匹配，下载链接输入框支持右键粘贴。升级时保留已有设置。
-
-运行安装器并选择安装位置，启动后登录账号。详见[用户指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
-
-安装包未签名，Windows 可能显示未知发布者提示。请核对下载来源和 SHA-256，不要为安装而关闭系统安全防护。
 
 ## 参与开发
 
@@ -70,7 +79,7 @@ npm run package:native
 ## 直接上游
 
 - [zhaarey/apple-music-downloader](https://github.com/zhaarey/apple-music-downloader)：本项目下载器的直接上游，原始脚本署名 Sorrow。
-- [Andrew05213/wrapper（Wrapper Lite 维护分支）](https://github.com/Andrew05213/wrapper)：提供 Lite 服务，正式版 1.0.5 和预发布版 1.0.6-beta.2 均使用 [a8fb29e](https://github.com/Andrew05213/wrapper/commit/a8fb29e78e078b4d73c07995af62410b1802fd31)。当前源码使用的版本见[运行组件锁定清单](native-runtime/inputs.lock.json)。项目源自 [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper)，保留上游 [MIT License](https://github.com/WorldObservationLog/wrapper/blob/2fd7e0eaef081f93cf687428b965674937832ba4/LICENSE) 声明。
+- [Andrew05213/wrapper（Wrapper Lite 维护分支）](https://github.com/Andrew05213/wrapper)：提供 Lite 服务。正式版 1.0.5 使用 [a8fb29e](https://github.com/Andrew05213/wrapper/commit/a8fb29e78e078b4d73c07995af62410b1802fd31)，预发布版 1.1.0-beta.2 使用 [ce4f10c](https://github.com/Andrew05213/wrapper/commit/ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88)。当前源码使用的版本见[运行组件锁定清单](native-runtime/inputs.lock.json)。项目源自 [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper)，保留上游 [MIT License](https://github.com/WorldObservationLog/wrapper/blob/2fd7e0eaef081f93cf687428b965674937832ba4/LICENSE) 声明。
 
 感谢上述项目的作者与贡献者。各上游代码保留其原有版权和适用许可；版本及许可记录见[上游来源](docs/UPSTREAMS.md)。
 
