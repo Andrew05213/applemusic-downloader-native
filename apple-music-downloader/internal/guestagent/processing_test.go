@@ -11,6 +11,27 @@ import (
 const sampleGroup = "requests=1 bytes=128 completed_bytes=128 wait_ns=12 create_ns=3 copy_ns=1 sdk_ns=11 held_ns=18 bytes_per_second=222"
 const sampleLine = "2026-11-23 01:02:03.456 [INFO ] native_stream_summary end=close first={" + sampleGroup + "} reuse={" + sampleGroup + "}"
 
+func TestLookupHistoryStrictAndBounded(t *testing.T) {
+	h := new(ProcessingHistory)
+	w := &summaryWriter{history: h}
+	prefix := "2026-11-23 01:02:03.456 [WARN ] m3u8_lookup "
+	pair := `[{"path":"playback","outcome":"sdk_error","fallback":false,"playbackErrorCode":3076},{"path":"download","outcome":"sdk_error","fallback":true,"storeErrorCode":1,"storeFailureType":2}]`
+	for _, line := range []string{"PRIVATE " + prefix + pair, prefix + pair + " PRIVATE", prefix + strings.Replace(pair, "sdk_error", "PRIVATE", 1), prefix + strings.Replace(pair, "3076", `3076,"url":"PRIVATE"`, 1), prefix + strings.Replace(pair, "3076", "4294967296", 1)} {
+		w.Write([]byte(line + "\n"))
+	}
+	if len(h.Snapshot().Lookups) != 0 {
+		t.Fatal("invalid log retained")
+	}
+	for i := 0; i < 66; i++ {
+		w.Write([]byte(prefix))
+		w.Write([]byte(pair + "\n"))
+	}
+	got := h.Snapshot().Lookups
+	if len(got) != 64 || len(got[0]) != 2 || *got[0][0].PlaybackErrorCode != 3076 || *got[0][1].StoreFailureType != 2 {
+		t.Fatal("lookup history lost")
+	}
+}
+
 func TestProcessingStrictFramingAndBound(t *testing.T) {
 	h := new(ProcessingHistory)
 	w := &summaryWriter{history: h}

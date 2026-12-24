@@ -212,12 +212,20 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 }
 func (c *Client) Processing(ctx context.Context) (processing.Snapshot, error) {
 	var s processing.Snapshot
-	raw, err := c.request(ctx, "GET", "/diagnostics/processing", nil, "", 65536)
+	raw, err := c.request(ctx, "GET", "/diagnostics/processing", nil, "", 128<<10)
 	if err != nil {
 		return s, err
 	}
 	if json.Unmarshal(raw, &s) != nil || s.Streams == nil || uint64(len(s.Streams)) != min(s.Seen, uint64(processing.Limit)) {
 		return processing.Snapshot{}, ErrProtocol
+	}
+	if len(s.Lookups) > processing.Limit {
+		return processing.Snapshot{}, ErrProtocol
+	}
+	for _, attempts := range s.Lookups {
+		if !processing.ValidLookup(attempts) {
+			return processing.Snapshot{}, ErrProtocol
+		}
 	}
 	for _, v := range s.Streams {
 		switch v.End {

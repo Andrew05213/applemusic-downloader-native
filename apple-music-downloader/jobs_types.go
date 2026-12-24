@@ -185,18 +185,19 @@ func (s JobItemStatus) valid() bool {
 // SourceID is normally an Apple Music track ID, not a request URL. The store
 // uses it as a stable per-job key so retries retain the same opaque item ID.
 type JobItem struct {
-	Timing       *transfer.TrackTiming `json:"timing,omitempty"`
-	ID           string                `json:"id"`
-	JobID        string                `json:"jobId"`
-	SourceID     string                `json:"sourceId"`
-	Name         string                `json:"name,omitempty"`
-	Status       JobItemStatus         `json:"status"`
-	Attempt      int                   `json:"attempt"`
-	ErrorCode    string                `json:"errorCode,omitempty"`
-	ErrorMessage string                `json:"errorMessage,omitempty"`
-	RelativePath string                `json:"relativePath,omitempty"`
-	CreatedAt    time.Time             `json:"createdAt"`
-	UpdatedAt    time.Time             `json:"updatedAt"`
+	FirstErrorCode string                `json:"firstErrorCode,omitempty"`
+	Timing         *transfer.TrackTiming `json:"timing,omitempty"`
+	ID             string                `json:"id"`
+	JobID          string                `json:"jobId"`
+	SourceID       string                `json:"sourceId"`
+	Name           string                `json:"name,omitempty"`
+	Status         JobItemStatus         `json:"status"`
+	Attempt        int                   `json:"attempt"`
+	ErrorCode      string                `json:"errorCode,omitempty"`
+	ErrorMessage   string                `json:"errorMessage,omitempty"`
+	RelativePath   string                `json:"relativePath,omitempty"`
+	CreatedAt      time.Time             `json:"createdAt"`
+	UpdatedAt      time.Time             `json:"updatedAt"`
 }
 
 // JobItemInput is supplied by a downloader execution or an EventTypeItem

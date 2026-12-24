@@ -1895,6 +1895,34 @@ func emitPlaylistUnavailableItems(items []task.PlaylistUnavailableTrack) {
 	}
 }
 
+// A retry is pinned to the original source IDs, not the playlist positions.
+// Only report absent entries after a successful, complete catalog read.
+func missingPlaylistRetries(requested map[string]struct{}, tracks []task.Track, unavailable []task.PlaylistUnavailableTrack) []string {
+	if len(requested) == 0 {
+		return nil
+	}
+	missing := make(map[string]struct{}, len(requested))
+	for id := range requested {
+		missing[id] = struct{}{}
+	}
+	for _, track := range tracks {
+		id := track.SourceID
+		if id == "" {
+			id = track.ID
+		}
+		delete(missing, id)
+	}
+	for _, item := range unavailable {
+		delete(missing, item.SourceID)
+	}
+	var ids []string
+	for id := range missing {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token, mediaUserToken string) error {
 	ctx = networkContext(ctx)
 	if err := ctx.Err(); err != nil {
@@ -1909,6 +1937,10 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 	if err != nil {
 		fmt.Println("Failed to get playlist response.")
 		return normalizePlaylistFailure(err)
+	}
+	for _, id := range missingPlaylistRetries(legacyRetrySourceIDs, playlist.Tracks, playlist.Unavailable) {
+		emitLegacyJobItem(JobItemInput{SourceID: id, Status: JobItemStatusFailed, ErrorCode: "retry_source_missing", ErrorMessage: "original source not found in refreshed playlist"})
+		addLegacyCounter(structs.Counter{Total: 1, Error: 1})
 	}
 	// Legacy/debug callers inspect the hydrated envelope. Native downloads
 	// instead hydrate only eligible tracks when a media worker is admitted.

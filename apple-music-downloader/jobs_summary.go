@@ -26,10 +26,11 @@ type JobSummary struct {
 }
 
 type displayItem struct {
-	ID       string        `json:"id"`
-	SourceID string        `json:"sourceId"`
-	Name     string        `json:"name"`
-	Status   JobItemStatus `json:"status"`
+	FirstErrorCode string        `json:"firstErrorCode,omitempty"`
+	ID             string        `json:"id"`
+	SourceID       string        `json:"sourceId"`
+	Name           string        `json:"name"`
+	Status         JobItemStatus `json:"status"`
 	itemProblem
 }
 
@@ -158,14 +159,14 @@ func (m *JobManager) ItemPage(ctx context.Context, id string, offset, limit int)
 	page.Revision = strconv.FormatInt(revision, 10)
 	page.Items = []displayItem{}
 	if offset < page.Total {
-		rows, err := tx.QueryContext(ctx, `SELECT id, source_id, name, status, error_code, error_message FROM job_items WHERE job_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`, id, limit, offset)
+		rows, err := tx.QueryContext(ctx, `SELECT id, source_id, name, status, error_code, error_message, first_error_code FROM job_items WHERE job_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`, id, limit, offset)
 		if err != nil {
 			return page, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var item displayItem
-			if err := rows.Scan(&item.ID, &item.SourceID, &item.Name, &item.Status, &item.ErrorCode, &item.ErrorMessage); err != nil {
+			if err := rows.Scan(&item.ID, &item.SourceID, &item.Name, &item.Status, &item.ErrorCode, &item.ErrorMessage, &item.FirstErrorCode); err != nil {
 				return page, err
 			}
 			page.Items = append(page.Items, item)

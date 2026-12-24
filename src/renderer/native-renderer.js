@@ -657,6 +657,8 @@
     permission_denied:'无法写入文件。请检查下载目录权限、只读属性和文件占用。',
     decryption_failed:'媒体解密失败。请导出诊断，并检查解密服务后重试。',
     download_result_missing:'下载结果未确认完整。请检查文件并重试失败项，不等同于文件一定不存在。',
+    retry_item_not_observed:'重试时未收到这首歌的处理记录，请导出诊断。',
+    retry_source_missing:'在更新后的歌单中找不到原曲目，请检查歌单是否有变动。',
     credentials_failed:'下载凭据不可用。请到设置中检查登录与服务状态。',
     metadata_failed:'目录元数据解析失败。请检查地区和网络后重试。',
     manifest_failed:'媒体地址解析失败。请检查地区、资源可用性和网络。',
@@ -682,6 +684,9 @@
     playlist_pagination_failed:'歌单曲目未能完整获取。请检查网络后重试。'
   };
   function downloadFailure(value) {
+    if(value.firstErrorCode && value.firstErrorCode!==value.errorCode && value.status==='failed'){
+      return downloadFailure({...value,firstErrorCode:''})+' 首次失败：'+downloadFailure({errorCode:value.firstErrorCode});
+    }
     const code=value.errorCode||'',message=String(value.errorMessage||'');
     if(downloadFailures[code])return downloadFailures[code];
     const stage={metadata:'目录解析',manifest:'媒体地址解析',media:'媒体传输'}[code.split('_')[0]]||'下载';
