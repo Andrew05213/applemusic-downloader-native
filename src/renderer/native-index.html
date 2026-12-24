@@ -59,7 +59,16 @@
 <div class="setting-row"><div><h3><label for="auto-motion-cover">自动播放动态封面</label></h3><p id="motion-hint">详情页自动播放，停留在专辑或歌单封面上可预览。跟随系统减少动态效果。</p></div><input type="checkbox" role="switch" id="auto-motion-cover" aria-describedby="motion-hint" checked></div>
 </section><section class="settings-group"><h2>缓存与预加载</h2><p id="cache-usage">正在读取缓存占用…</p><div class="setting-row"><label>缓存上限（MB）<input id="cache-limit" type="number" min="0" max="10240" step="50" value="500"></label><button id="save-cache-limit">调整容量</button><button id="clear-cache">清理缓存</button></div><p id="cache-feedback" role="status"></p></section></section>
 </main>
+<svg width="0" height="0" aria-hidden="true" id="dock-optics">
+  <defs>
+    <filter id="dock-refraction" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage id="dock-map" preserveAspectRatio="none" result="lens"/>
+      <feDisplacementMap in="SourceGraphic" in2="lens" scale="18" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
 <footer id="player" hidden aria-label="播放器">
+  <span class="dock-lens" aria-hidden="true"></span>
   <audio id="audio" preload="none"></audio>
   <div class="now-bg" aria-hidden="true"><img id="ambient-art" alt=""><img id="ambient-glow" alt=""></div>
   <div class="now-top"><button id="collapse-player" aria-label="收起播放界面" title="收起（Esc）"><span data-icon="down"></span></button></div>

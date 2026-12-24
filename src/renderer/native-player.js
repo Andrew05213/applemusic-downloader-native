@@ -4,6 +4,53 @@
   const root = $('player'), audio = $('audio'), seek = $('seek'), lines = $('lyric-lines');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let current, expanded = false, focusReturn, items = [], index = -1, manual = false;
+  // An inert displacement texture bends only the backdrop at the glass rim.
+  // Build it once, never read the cover, screen or audio into a canvas.
+  function prepareGlass() {
+    const canvas = document.createElement('canvas');
+    const w = canvas.width = 360, h = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const map = ctx.createImageData(w,h);
+    for (let y=0;y<h;y++) {
+      for (let x=0;x<w;x++) {
+        const i = (y*w+x)*4;
+        const dx = Math.max(0,1-Math.min(x,w-1-x)/8);
+        const dy = Math.max(0,1-Math.min(y,h-1-y)/12);
+        map.data[i] = 128 + (x<w/2 ? 1 : -1)*117*dx*dx;
+        map.data[i+1] = 128 + (y<h/2 ? 1 : -1)*117*dy*dy;
+        map.data[i+3] = 255;
+      }
+    }
+    ctx.putImageData(map,0,0);
+    const texture = $('dock-map');
+    texture.addEventListener('error',()=>root.classList.remove('refracting'),{once:true});
+    texture.setAttribute('href',canvas.toDataURL());
+    root.classList.add('refracting');
+  }
+  const glassMotion = matchMedia('(prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none)');
+  let pointerFrame = 0;
+  function releaseGlass() {
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+    root.classList.remove('tracking');
+  }
+  root.addEventListener('pointermove',event=>{
+    if (expanded || !glassMotion.matches || event.pointerType==='touch') return;
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = requestAnimationFrame(()=>{
+      pointerFrame = 0;
+      if (expanded || root.hidden) return;
+      const rect = root.getBoundingClientRect();
+      root.style.setProperty('--glass-x',(event.clientX-rect.left)+'px');
+      root.style.setProperty('--glass-y',(event.clientY-rect.top)+'px');
+      root.classList.add('tracking');
+    });
+  });
+  for (const name of ['pointerleave','pointercancel']) root.addEventListener(name,releaseGlass);
+  glassMotion.addEventListener('change',releaseGlass);
+  window.addEventListener('blur',releaseGlass);
+  document.addEventListener('native-player-change',releaseGlass);
   const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0');
   function fill(range) {
     range.style.setProperty('--fill', (range.valueAsNumber / Number(range.max) * 100) + '%');
@@ -121,6 +168,8 @@
       }
     }
   }
+  // Only a small window around the current cue needs distance styling.
+  const lyricRadius = 4;
   function syncLyrics(instant = false) {
     const ms = audio.currentTime*1000;
     let lo = 0, hi = items.length;
@@ -130,12 +179,12 @@
       else hi = mid;
     }
     if (lo-1 !== index) {
-      for (const row of items.slice(Math.max(0,index-2),index+3)) {
+      for (const row of items.slice(Math.max(0,index-lyricRadius),index+lyricRadius+1)) {
         row.element.removeAttribute('aria-current');
         row.element.removeAttribute('data-near');
       }
       index = lo-1;
-      for (let i=index-2;i<=index+2;i++) {
+      for (let i=index-lyricRadius;i<=index+lyricRadius;i++) {
         items[i]?.element.setAttribute('data-near',String(Math.abs(i-index)));
       }
       items[index]?.element.setAttribute('aria-current','true');
@@ -383,6 +432,7 @@
         dissolve('now-art');
         dissolve('ambient-art');
       }
+      if (!$('dock-map').hasAttribute('href')) prepareGlass();
       current = {item,region,art};
       index = -1;
       items = [];
@@ -396,9 +446,18 @@
         $(id).onclick = target ? () => play(target,queue,region) : null;
       }
       if (expanded) display();
+      else {
+        // Tint the dock with the same static artwork as the mini cover.
+        const tint = $('ambient-art');
+        tint.hidden = !art;
+        tint.onerror = () => { tint.hidden = true; };
+        if (art) tint.src = art;
+        else tint.removeAttribute('src');
+      }
       update();
     },
     close() {
+      releaseGlass();
       expand(false);
       clearArtMotion();
       current = null;

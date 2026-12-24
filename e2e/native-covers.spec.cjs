@@ -116,6 +116,68 @@ async function expectCentered(page) {
   })).toBeLessThan(5);
 }
 
+test('floating player clears the rail and distant lyrics sharpen for manual reading', async ({page},info) => {
+  await openPlayerFixture(page);
+  await expect(page.locator('#ambient-art')).toBeVisible();
+  await expect(page.locator('#ambient-art')).toHaveAttribute('src',await page.locator('#player-cover').getAttribute('src'));
+  for (const width of [1440, 1024, 760, 390]) {
+    await page.setViewportSize({width,height:810});
+    await expect.poll(()=>page.evaluate(()=>{
+      const dock=document.querySelector('#player').getBoundingClientRect();
+      const rail=document.querySelector('#sidebar').getBoundingClientRect();
+      const controls=['#open-player','#toggle-track','#seek','#stop-playback','#show-lyrics'];
+      return dock.left>rail.right && dock.bottom<innerHeight && controls.every(selector=>{
+        const rect=document.querySelector(selector).getBoundingClientRect();
+        return rect.width>0 && rect.left>=dock.left && rect.right<=dock.right;
+      });
+    })).toBe(true);
+    if(width===1440 || width===390) await page.screenshot({path:info.outputPath('dock-'+width+'.png'),animations:'disabled'});
+  }
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('#show-lyrics').click();
+  const far=page.locator('#lyric-lines [data-near="4"]').first();
+  await expect(far).toHaveCSS('filter','blur(2px)');
+  await page.locator('#lyric-lines').dispatchEvent('wheel');
+  await expect(far).toHaveCSS('filter','none');
+});
+
+test('glass rim follows the pointer without moving seek or button hit targets', async ({page},info) => {
+  await page.setViewportSize({width:1100,height:720});
+  await openPlayerFixture(page);
+  const dock=page.locator('#player');
+  const button=page.locator('#toggle-track');
+  const seek=page.locator('#seek');
+  await expect(dock).toHaveClass(/refracting/);
+  await button.hover();
+  const pos=await button.boundingBox();
+  const before=await seek.boundingBox();
+  await page.mouse.move(pos.x+15,pos.y+15);
+  await expect(dock).toHaveClass(/tracking/);
+  const rim=()=>dock.evaluate(e=>getComputedStyle(e,'::before').scale);
+  await page.mouse.down();
+  await expect.poll(rim).toContain('0.93');
+  expect(await seek.boundingBox()).toEqual(before);
+  await page.mouse.up();
+  await expect.poll(rim).toBe('none');
+  await page.evaluate(()=>{
+    const bg=document.createElement('div');
+    bg.id='glass-fixture';
+    Object.assign(bg.style,{position:'fixed',inset:'0',zIndex:1,pointerEvents:'none',
+      background:'repeating-linear-gradient(115deg,#fd534a 0 70px,#512c8e 70px 140px,#148abd 140px 210px)'});
+    document.body.append(bg);
+  });
+  const rect=await dock.boundingBox();
+  const clip={x:rect.x-6,y:rect.y-12,width:rect.width+12,height:rect.height+24};
+  const refracted=await page.screenshot({clip,path:info.outputPath('refraction.png'),animations:'disabled'});
+  await dock.evaluate(e=>e.classList.remove('refracting'));
+  const flat=await page.screenshot({clip,path:info.outputPath('flat.png'),animations:'disabled'});
+  expect(refracted.equals(flat)).toBe(false);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(dock).not.toHaveClass(/tracking/);
+  await page.mouse.move(pos.x+8,pos.y+8);
+  await expect(dock).not.toHaveClass(/tracking/);
+});
+
 test('late lyrics cannot replace the next track or make plain text seekable', async ({page}) => {
   await openPlayerFixture(page);
   await page.evaluate(()=>{

@@ -86,7 +86,11 @@
     & :is(.search-song-row .search-song-play,.search-song-row .search-song-download,.track-row button,
       .artist-release-copy>[data-download],.catalog-title-action:hover) {color:var(--accent)}
     & .native-shell #player:not(.expanded) {
-      background:#fafafaf2;border-color:var(--line);color:var(--ink);
+      --glass-tint:#ffffff87;
+      --glass-edge:#ffffffbd;
+      --glass-optics:blur(11px) saturate(1.55) brightness(1.15);
+      --glass-shadow:0 0 0 1px #1717360c,0 10px 32px #22223820,0 2px 6px #2222380d;
+      color:var(--ink);
       & :is(#player-title,.controls [data-icon],#play-rate,#toggle-track) {color:var(--ink)}
       & :is(#player-status,#stop-playback,span,time) {color:var(--muted)}
       & :is(#toggle-track,#play-rate,button:enabled:hover) {background:var(--hover)}
@@ -97,7 +101,7 @@
     }
     @media(prefers-reduced-transparency:reduce) {
       & .native-shell #sidebar {background:var(--surface)!important}
-      & #app-header, & #player:not(.expanded) {background:white}
+      & #app-header, & .native-shell #player:not(.expanded) {background:white;backdrop-filter:none;box-shadow:none}
     }
   }
 }

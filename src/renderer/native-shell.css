@@ -65,6 +65,27 @@
 #sidebar nav button:hover,#sidebar .sidebar-playlist:hover{background:#ffffff09}
 #sidebar nav button.selected,#sidebar nav button[aria-current=page]{background:#ffffff12;color:#fff}
 #sidebar nav button[aria-current=page]>span:first-child{color:#ff5576}
+.native-shell :is(#sidebar #search-form,#compact-search #search-form,#sidebar-search-toggle) {border-radius:22px}
+.native-shell #sidebar nav button {border-radius:20px}
+.native-shell #sidebar .sidebar-playlist {border-radius:12px}
+@media (forced-colors:none) {
+  .native-shell #sidebar nav button[aria-current=page] {
+    background:linear-gradient(115deg,#ffffff17,#ffffff09);
+    box-shadow:inset 0 1px #ffffff1f,inset 0 0 0 1px #ffffff08,0 2px 6px #0000000a;
+    font-weight:600;
+  }
+  :root[data-theme=light] .native-shell #sidebar nav button[aria-current=page] {
+    background:linear-gradient(115deg,#ff375f14,#ff375f08);
+    color:var(--accent);box-shadow:inset 0 0 0 1px #d7244a10;
+  }
+  .native-shell #app-header {background:#242428cf;backdrop-filter:blur(26px) saturate(1.5)}
+  :root[data-theme=light] .native-shell #app-header {background:#fafafbd9}
+  .native-shell #app-header :is(#download-monitor.idle,.region-control,#refresh-catalog,#nav-toggle,#browse-back) {border-radius:20px}
+}
+@media (prefers-reduced-transparency:reduce) {
+  .native-shell #app-header {background:#29292b;backdrop-filter:none}
+  :root[data-theme=light] .native-shell #app-header {background:#fafafb}
+}
 .sidebar-section{padding:22px 10px 5px;font-size:11px;font-weight:600;color:#9296a4;letter-spacing:.2px}
 #sidebar-library{display:none;margin:24px 4px 0}.nav-open #sidebar-library{display:block}
 #sidebar-library summary{display:flex;align-items:center;justify-content:space-between;padding:0 9px 10px 6px;color:#aaaab3;font-size:12px;font-weight:550;cursor:pointer}
