@@ -223,9 +223,9 @@
   function visibleQueue(row) {
     return [...(row?.parentNode?.children || [])].map(node => node.song).filter(item => item?.type === 'songs' && !item.unavailableReason);
   }
-  async function play(item, queue = [], region = $('region').value) {
+  async function play(item, queue = [], region = $('region').value, advance = false) {
     ++collectionPlayRequest;
-    if (state.playing === item.id && $('audio').src) { if ($('audio').paused) await $('audio').play(); else $('audio').pause(); return; }
+    if (!advance && state.playing === item.id && $('audio').src) { if ($('audio').paused) await $('audio').play(); else $('audio').pause(); return; }
     const generation = ++state.playbackGeneration; await stopPlayback(false); if(generation !== state.playbackGeneration) return; state.playing = item.id; state.playbackItem=item;
     const thumbnail = $('player-cover');
     const posterURL = artworkURL(item.artwork);
@@ -306,7 +306,24 @@
     }
     return value;
   }
-  function track(item, index) { const row = node('div', undefined, 'track-row'); row.song=item; row.append(node('span', String(index + 1), 'muted'), node('span', item.title), node('span', item.artist, 'muted artist'), node('span', item.duration ? Math.floor(item.duration / 60000) + ':' + String(Math.floor(item.duration / 1000) % 60).padStart(2, '0') : '', 'muted duration'), button('▶', () => play(item, visibleQueue(row)), '播放 ' + item.title), download(item)); return row; }
+  function track(item, index) {
+    const row = node('div', undefined, 'track-row');
+    row.song=item;
+    row.append(node('span', String(index+1), 'muted'),node('span', item.title),node('span', item.artist, 'muted artist'),
+      node('span', item.duration ? Math.floor(item.duration/60000)+':'+String(Math.floor(item.duration/1000)%60).padStart(2,'0') : '', 'muted duration'),
+      button('▶', () => play(item,visibleQueue(row)), '播放 '+item.title));
+    if (item.type==='songs' && !item.unavailableReason) {
+      const add = button('+',()=>{
+        if (!window.nativePlayer.append(item,$('region').value)) return notice('请在当前播放地区添加歌曲。');
+        notice('已加入播放列表：'+item.title);
+      },'加入播放列表 '+item.title);
+      add.title='加入播放列表末尾';
+      add.className='add-upcoming';
+      row.append(add);
+    }
+    row.append(download(item));
+    return row;
+  }
   function searchSongRow(item, subtitle=item.artist) {
     const row=node('article',undefined,'search-song-row');row.setAttribute('role','listitem');
     const label='查看 '+item.title+' 详情';

@@ -89,6 +89,66 @@ test('a single muted cover previews on hover, supports pause, and respects reduc
   expect(await page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
 });
 
+test('only the hovered or keyboard-focused track reveals actions in place',async ({page},info)=>{
+  await install(page);
+  await page.locator('.catalog-title-action').first().click();
+  const tracks=page.locator('.track-row'), row=tracks.nth(1);
+  const play=row.locator('button').first(), dl=row.locator('[data-download]');
+  await tracks.first().hover();
+  await expect(dl).toHaveCSS('opacity','0');
+  const title=row.locator('span').nth(1);
+  const x=(await title.boundingBox()).x;
+  await row.hover();
+  await expect(play).toHaveCSS('opacity','1');
+  await expect(row.locator('span').first()).toHaveCSS('opacity','0');
+  await expect(dl).toHaveCSS('opacity','1');
+  expect((await title.boundingBox()).x).toBe(x);
+  await page.screenshot({path:info.outputPath('tracks.png')});
+  await tracks.first().hover();
+  await page.keyboard.press('Tab');
+  await play.focus();
+  await expect(dl).toHaveCSS('opacity','1');
+});
+
+test('editing the live queue preserves audio and Escape closes only the list',async ({page},info)=>{
+  await openPlayerFixture(page);
+  await page.locator('#show-queue').click();
+  const list=page.locator('#queue-rows');
+  await expect(list.locator('[aria-current]')).toContainText('夏至');
+  await list.getByRole('button',{name:'下一首播放 余晖'}).click();
+  await list.getByRole('button',{name:'移除 第一束光'}).click();
+  await expect(list.locator('div').nth(2)).toContainText('余晖');
+  expect(await page.locator('#audio').evaluate(a=>a.currentTime)).toBe(9);
+  await page.screenshot({path:info.outputPath('queue.png')});
+  await page.keyboard.press('Escape');
+  await page.locator('#next-track').click();
+  await expect(page.locator('#player-title')).toContainText('余晖');
+  await page.locator('#open-player').click();
+  await page.locator('#show-queue').click();
+  await page.locator('#clear-upcoming').click();
+  await expect(page.locator('#next-track')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#play-queue')).toBeHidden();
+  await expect(page.locator('#player')).toHaveClass(/expanded/);
+});
+
+test('appending a repeat keeps its own queue position and advances on full playback',async ({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#show-queue').click();
+  await page.locator('#clear-upcoming').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.track-row').nth(2).hover();
+  await page.locator('.track-row').nth(2).locator('.add-upcoming').click();
+  await expect(page.locator('#next-track')).toBeEnabled();
+  await page.locator('#audio').evaluate(a=>{
+    Object.defineProperty(a,'ended',{value:true});
+    a.dispatchEvent(new Event('ended'));
+  });
+  await expect(page.locator('#next-track')).toBeDisabled();
+  await page.locator('#show-queue').click();
+  await expect(page.locator('#queue-rows > div').nth(3)).toHaveAttribute('aria-current','true');
+});
+
 async function openPlayerFixture(page) {
   await page.addInitScript(()=>{
     let position=0,paused=true;
@@ -104,6 +164,7 @@ async function openPlayerFixture(page) {
   await page.route('http://127.0.0.1:45321/**', route => route.fulfill({status:204}));
   await install(page);
   await page.locator('.catalog-title-action').first().click();
+  await page.locator('.track-row').nth(2).hover();
   await page.locator('.track-row').nth(2).locator('button').first().click();
   await page.locator('#audio').evaluate(a=>{window.sameAudio=a;a.currentTime=9;});
 }
@@ -115,6 +176,68 @@ async function expectCentered(page) {
     return Math.abs(line.top+line.height/2-rect.top-rect.height*.45);
   })).toBeLessThan(5);
 }
+
+test('floating player clears the rail and distant lyrics sharpen for manual reading', async ({page},info) => {
+  await openPlayerFixture(page);
+  await expect(page.locator('#ambient-art')).toBeVisible();
+  await expect(page.locator('#ambient-art')).toHaveAttribute('src',await page.locator('#player-cover').getAttribute('src'));
+  for (const width of [1440, 1024, 760, 390]) {
+    await page.setViewportSize({width,height:810});
+    await expect.poll(()=>page.evaluate(()=>{
+      const dock=document.querySelector('#player').getBoundingClientRect();
+      const rail=document.querySelector('#sidebar').getBoundingClientRect();
+      const controls=['#open-player','#toggle-track','#seek','#stop-playback','#show-lyrics'];
+      return dock.left>rail.right && dock.bottom<innerHeight && controls.every(selector=>{
+        const rect=document.querySelector(selector).getBoundingClientRect();
+        return rect.width>0 && rect.left>=dock.left && rect.right<=dock.right;
+      });
+    })).toBe(true);
+    if(width===1440 || width===390) await page.screenshot({path:info.outputPath('dock-'+width+'.png'),animations:'disabled'});
+  }
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('#show-lyrics').click();
+  const far=page.locator('#lyric-lines [data-near="4"]').first();
+  await expect(far).toHaveCSS('filter','blur(2px)');
+  await page.locator('#lyric-lines').dispatchEvent('wheel');
+  await expect(far).toHaveCSS('filter','none');
+});
+
+test('glass rim follows the pointer without moving seek or button hit targets', async ({page},info) => {
+  await page.setViewportSize({width:1100,height:720});
+  await openPlayerFixture(page);
+  const dock=page.locator('#player');
+  const button=page.locator('#toggle-track');
+  const seek=page.locator('#seek');
+  await expect(dock).toHaveClass(/refracting/);
+  await button.hover();
+  const pos=await button.boundingBox();
+  const before=await seek.boundingBox();
+  await page.mouse.move(pos.x+15,pos.y+15);
+  await expect(dock).toHaveClass(/tracking/);
+  const rim=()=>dock.evaluate(e=>getComputedStyle(e,'::before').scale);
+  await page.mouse.down();
+  await expect.poll(rim).toContain('0.93');
+  expect(await seek.boundingBox()).toEqual(before);
+  await page.mouse.up();
+  await expect.poll(rim).toBe('none');
+  await page.evaluate(()=>{
+    const bg=document.createElement('div');
+    bg.id='glass-fixture';
+    Object.assign(bg.style,{position:'fixed',inset:'0',zIndex:1,pointerEvents:'none',
+      background:'repeating-linear-gradient(115deg,#fd534a 0 70px,#512c8e 70px 140px,#148abd 140px 210px)'});
+    document.body.append(bg);
+  });
+  const rect=await dock.boundingBox();
+  const clip={x:rect.x-6,y:rect.y-12,width:rect.width+12,height:rect.height+24};
+  const refracted=await page.screenshot({clip,path:info.outputPath('refraction.png'),animations:'disabled'});
+  await dock.evaluate(e=>e.classList.remove('refracting'));
+  const flat=await page.screenshot({clip,path:info.outputPath('flat.png'),animations:'disabled'});
+  expect(refracted.equals(flat)).toBe(false);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(dock).not.toHaveClass(/tracking/);
+  await page.mouse.move(pos.x+8,pos.y+8);
+  await expect(dock).not.toHaveClass(/tracking/);
+});
 
 test('late lyrics cannot replace the next track or make plain text seekable', async ({page}) => {
   await openPlayerFixture(page);

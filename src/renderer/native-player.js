@@ -4,6 +4,53 @@
   const root = $('player'), audio = $('audio'), seek = $('seek'), lines = $('lyric-lines');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let current, expanded = false, focusReturn, items = [], index = -1, manual = false;
+  // An inert displacement texture bends only the backdrop at the glass rim.
+  // Build it once, never read the cover, screen or audio into a canvas.
+  function prepareGlass() {
+    const canvas = document.createElement('canvas');
+    const w = canvas.width = 360, h = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const map = ctx.createImageData(w,h);
+    for (let y=0;y<h;y++) {
+      for (let x=0;x<w;x++) {
+        const i = (y*w+x)*4;
+        const dx = Math.max(0,1-Math.min(x,w-1-x)/8);
+        const dy = Math.max(0,1-Math.min(y,h-1-y)/12);
+        map.data[i] = 128 + (x<w/2 ? 1 : -1)*117*dx*dx;
+        map.data[i+1] = 128 + (y<h/2 ? 1 : -1)*117*dy*dy;
+        map.data[i+3] = 255;
+      }
+    }
+    ctx.putImageData(map,0,0);
+    const texture = $('dock-map');
+    texture.addEventListener('error',()=>root.classList.remove('refracting'),{once:true});
+    texture.setAttribute('href',canvas.toDataURL());
+    root.classList.add('refracting');
+  }
+  const glassMotion = matchMedia('(prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none)');
+  let pointerFrame = 0;
+  function releaseGlass() {
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+    root.classList.remove('tracking');
+  }
+  root.addEventListener('pointermove',event=>{
+    if (expanded || !glassMotion.matches || event.pointerType==='touch') return;
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = requestAnimationFrame(()=>{
+      pointerFrame = 0;
+      if (expanded || root.hidden) return;
+      const rect = root.getBoundingClientRect();
+      root.style.setProperty('--glass-x',(event.clientX-rect.left)+'px');
+      root.style.setProperty('--glass-y',(event.clientY-rect.top)+'px');
+      root.classList.add('tracking');
+    });
+  });
+  for (const name of ['pointerleave','pointercancel']) root.addEventListener(name,releaseGlass);
+  glassMotion.addEventListener('change',releaseGlass);
+  window.addEventListener('blur',releaseGlass);
+  document.addEventListener('native-player-change',releaseGlass);
   const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0');
   function fill(range) {
     range.style.setProperty('--fill', (range.valueAsNumber / Number(range.max) * 100) + '%');
@@ -67,20 +114,34 @@
     // Fast phrases can start mid-glide. Carry the remaining offset into the
     // next move instead of snapping the rows to the previous target first.
     const offsets = new Map();
-    for (const [row,{motion,distance}] of shifting) {
+    for (const [row,{motion,distance,rate,launch}] of shifting) {
       const progress = motion.effect.getComputedTiming().progress ?? 1;
-      offsets.set(row,distance * (1-progress));
+      const t = Math.max(0,motion.currentTime-motion.effect.getTiming().delay)*rate;
+      const speed = distance*rate*(launch+(1-launch)*t)*Math.exp(-t);
+      offsets.set(row,{offset:distance*(1-progress),speed:progress>=1?0:speed});
     }
     settle();
     const phrase = (items[index+1]?.start - items[index].start) / audio.playbackRate;
-    const duration = Math.min(510, Math.max(180, (phrase || 800)*.78));
+    const glide = Math.min(570, Math.max(190, (phrase || 800)*.82));
     for (let i = Math.max(0,index-6); i <= Math.min(index+6,items.length-1); i++) {
       const row = items[i].element;
-      const distance = delta + (offsets.get(row) || 0);
-      const delay = Math.min(5, Math.max(0, (i-index)*Math.sign(delta))) * duration * .055;
+      const previous = offsets.get(row);
+      const distance = delta + (previous?.offset || 0);
+      if (Math.abs(distance)<.5) continue;
+      // Critically damped displacement: the outgoing line leads, following
+      // lines settle progressively later. Never stall a moving line on retarget.
+      const depth = Math.min(4, Math.max(-1,(i-index)*Math.sign(delta)));
+      const duration = glide*(1+depth*.055);
+      const delay = previous?.speed ? 0 : (depth+1)*glide*.038;
+      const rate = 8/duration;
+      const launch = Math.min(1,Math.max(0,(previous?.speed || 0)/(distance*rate)));
+      const samples = Array.from({length:33},(_,n)=>{
+        const t=n/4;
+        return n===32 ? 1 : (1-(1+(1-launch)*t)*Math.exp(-t)).toFixed(5);
+      });
       const motion = row.animate([{translate:'0 '+distance+'px'},{translate:'0 0'}],
-        {duration,delay,easing:spring,fill:'backwards'});
-      shifting.set(row,{motion,distance});
+        {duration,delay,easing:'linear('+samples.join(',')+')',fill:'backwards'});
+      shifting.set(row,{motion,distance,rate,launch});
     }
   }
   function follow() {
@@ -121,6 +182,8 @@
       }
     }
   }
+  // Only a small window around the current cue needs distance styling.
+  const lyricRadius = 4;
   function syncLyrics(instant = false) {
     const ms = audio.currentTime*1000;
     let lo = 0, hi = items.length;
@@ -130,12 +193,12 @@
       else hi = mid;
     }
     if (lo-1 !== index) {
-      for (const row of items.slice(Math.max(0,index-2),index+3)) {
+      for (const row of items.slice(Math.max(0,index-lyricRadius),index+lyricRadius+1)) {
         row.element.removeAttribute('aria-current');
         row.element.removeAttribute('data-near');
       }
       index = lo-1;
-      for (let i=index-2;i<=index+2;i++) {
+      for (let i=index-lyricRadius;i<=index+lyricRadius;i++) {
         items[i]?.element.setAttribute('data-near',String(Math.abs(i-index)));
       }
       items[index]?.element.setAttribute('aria-current','true');
@@ -367,7 +430,73 @@
   }
   $('open-player').onclick = $('show-lyrics').onclick = () => expand(true);
   $('collapse-player').onclick = () => expand(false);
+  const panel = $('play-queue'), rows = $('queue-rows');
+  function cue(song) {
+    if (song && current) current.play(song,current.queue,current.region,song!==current.item);
+  }
+  function refreshQueue() {
+    const {queue,pos} = current;
+    for (const [id,delta] of [['previous-track',-1],['next-track',1]]) {
+      const target = queue[pos+delta];
+      $(id).disabled = !target;
+      $(id).onclick = target ? () => cue(target) : null;
+    }
+    $('clear-upcoming').disabled = pos===queue.length-1;
+    if (!panel.matches(':popover-open')) return;
+    const fragment = document.createDocumentFragment();
+    queue.forEach((song,i)=>{
+      const row = document.createElement('div');
+      if (i===pos) row.setAttribute('aria-current','true');
+      function action(text,label,fn) {
+        const button = document.createElement('button');
+        button.textContent = text;
+        button.title = label;
+        button.setAttribute('aria-label',label);
+        button.onclick = fn;
+        row.append(button);
+      }
+      const title = [song.title,song.artist].filter(Boolean).join(' · ');
+      action(title,(i===pos?'正在播放 ':'播放 ')+title,()=>cue(song));
+      if (i===pos) {
+        const badge=document.createElement('small');
+        badge.textContent='当前';
+        row.append(badge);
+      } else {
+        if (i>pos+1) action('↑','下一首播放 '+song.title,()=>{
+          queue.splice(pos+1,0,queue.splice(i,1)[0]);
+          refreshQueue();
+          rows.children[pos+1].firstChild.focus();
+        });
+        action('×','移除 '+song.title,()=>{
+          queue.splice(i,1);
+          if (i<pos) current.pos--;
+          refreshQueue();
+          rows.children[Math.min(i,queue.length-1)].firstChild.focus();
+        });
+      }
+      fragment.append(row);
+    });
+    rows.replaceChildren(fragment);
+  }
+  $('clear-upcoming').onclick = ()=>{
+    current.queue.splice(current.pos+1);
+    refreshQueue();
+    rows.children[current.pos].firstChild.focus();
+  };
+  panel.ontoggle = ()=>{
+    if (!current || !panel.matches(':popover-open')) return rows.replaceChildren();
+    refreshQueue();
+    rows.children[current.pos].scrollIntoView({block:'center'});
+  };
+  audio.addEventListener('ended',()=>{
+    if (audio.ended && current && audio.dataset.mode==='完整播放') cue(current.queue[current.pos+1]);
+  });
   document.addEventListener('keydown', e => {
+    if (e.key==='Escape' && panel.matches(':popover-open')) {
+      e.preventDefault();
+      panel.hidePopover();
+      return;
+    }
     if (!expanded || e.defaultPrevented) return;
     if (e.key === 'Escape' && !$('play-rate').matches(':open')) {
       e.preventDefault();
@@ -375,6 +504,12 @@
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') expand(false);
   });
   window.nativePlayer = {
+    append(song,region) {
+      if (!current || current.region!==region) return false;
+      current.queue.push({...song});
+      refreshQueue();
+      return true;
+    },
     set(item,region,art,queue,play) {
       settle();
       cancelAnimationFrame(frameID);
@@ -383,22 +518,31 @@
         dissolve('now-art');
         dissolve('ambient-art');
       }
-      current = {item,region,art};
+      if (!$('dock-map').hasAttribute('href')) prepareGlass();
+      const pos = queue.includes(item) ? queue.indexOf(item) : queue.findIndex(song=>song.id===item.id);
+      current = {item,region,art,play,queue:pos<0?[item]:queue.slice(),pos:Math.max(0,pos)};
       index = -1;
       items = [];
       lines.classList.remove('manual');
       lines.replaceChildren();
       $('follow-line').hidden = true;
-      const pos = queue.findIndex(v=>v.id===item.id);
-      for (const [id,delta] of [['previous-track',-1],['next-track',1]]) {
-        const target = pos < 0 ? null : queue[pos+delta];
-        $(id).disabled = !target;
-        $(id).onclick = target ? () => play(target,queue,region) : null;
-      }
+      refreshQueue();
+      rows.children[current.pos]?.scrollIntoView({block:'nearest'});
       if (expanded) display();
+      else {
+        // Tint the dock with the same static artwork as the mini cover.
+        const tint = $('ambient-art');
+        tint.hidden = !art;
+        tint.onerror = () => { tint.hidden = true; };
+        if (art) tint.src = art;
+        else tint.removeAttribute('src');
+      }
       update();
     },
     close() {
+      panel.hidePopover();
+      rows.replaceChildren();
+      releaseGlass();
       expand(false);
       clearArtMotion();
       current = null;
