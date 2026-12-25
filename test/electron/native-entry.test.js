@@ -119,6 +119,23 @@ test('actual export includes bounded download reasons, never private job fields'
  assert.doesNotMatch(raw,/PRIVATE/);
 });
 
+test('large playlist export preserves sparse positions and counts outside the sampled rows',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-history-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const destination=path.join(dir,'export.txt');
+ const job={status:'partial',total:500,failed:450,omittedReasons:{manifest_failed:385,PRIVATE:1},omittedTimings:404,
+   items:Array.from({length:96},(_,i)=>({position:i+30,...(i<64?{status:'failed',errorCode:'manifest_failed'}:{}),
+     timing:{fragments:1,readMs:1,requests:1,queuedRequests:0,queueMs:0,replyMs:1,muxWriteMs:1}}))};
+ const f=ipcFixture(async target=>target==='/api/native/processing?scope=jobs'?{jobs:Array(32).fill(job)}:{runtime:{phase:'ready'}},destination);
+ await f.handlers.get('native:export-diagnostics')(f.event);
+ const raw=fs.readFileSync(destination,'utf8'),tasks=JSON.parse(raw).downloadTasks;
+ assert.equal(tasks.available,true);assert.equal(tasks.jobs.length,32);assert.doesNotMatch(raw,/PRIVATE/);
+ for(const j of tasks.jobs){
+   assert.deepEqual(j.reasons,{manifest_failed:449,unknown:1});
+   assert.equal(j.omittedItems,386);assert.equal(j.omittedTimings,404);
+   assert.equal(j.items[0].position,30);assert.equal(j.trackTimings[95].position,125);
+ }
+});
+
 test('task read failure does not erase the rest of the export or imply zero failed tracks',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-job-unavailable-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const destination=path.join(dir,'export.txt');
