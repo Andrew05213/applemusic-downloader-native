@@ -79,6 +79,7 @@ class NativeService extends EventEmitter {
       : pathname === '/api/v1/catalog/discover' ? 'discoveryCatalog' : 'catalog';
     if (catalogSlot) { this[catalogSlot]?.abort(); this[catalogSlot] = abort; }
     const classifyTransport = target === '/api/native/state' || target === '/api/native/retry'
+      || (method === 'GET' && pathname === '/api/native/processing')
       || (method === 'POST' && (target === '/api/v1/browser-download/resolve' || target === '/api/v1/jobs'));
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; abort.abort(); }, timeout ?? (target === '/api/native/retry' ? 180000 : target === '/api/native/state' ? 10000 : target === '/api/native/playback' && method === 'POST' ? 60000 : 90000));

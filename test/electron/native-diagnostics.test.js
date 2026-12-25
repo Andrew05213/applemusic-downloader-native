@@ -170,3 +170,39 @@ test('intermediate Store rejection survives preload and export before Retry with
  assert.doesNotMatch(fs.readFileSync(path.join(directory,'auth.json'),'utf8'),/PRIVATE/);
  for(const patch of [{loginEvent:'dialog_other'},{exitCode:1},{outcome:'ok'},{storeExternalErrorCode:'PRIVATE'},{storeProtocolErrorCode:9007199254740992}])assert.equal(sanitizeDiagnostics({events:[{...response,...patch}]}).events.length,0);
 });
+
+test('journal distinguishes missing, oversized and corrupt storage without emitting input', t=>{
+ const {DiagnosticJournal}=require('../../electron/native-diagnostics');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'diag-read-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'PRIVATE-PATH');
+ assert.equal(new DiagnosticJournal(file).snapshot().storageCode,undefined);
+ fs.writeFileSync(file,'X'.repeat(192*1024+1));
+ assert.deepEqual(new DiagnosticJournal(file).snapshot().storageDetail,{stage:'stat',reason:'too_large'});
+ fs.writeFileSync(file,'PRIVATE-INVALID');
+ const snapshot=new DiagnosticJournal(file).snapshot();
+ assert.deepEqual(snapshot.storageDetail,{stage:'parse',reason:'invalid_json'});
+ assert.doesNotMatch(JSON.stringify(snapshot),/PRIVATE/);
+});
+
+test('journal sync failure keeps the previous file and never exports the raw error', t=>{
+ const {DiagnosticJournal}=require('../../electron/native-diagnostics');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'diag-write-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'journal.json'), j=new DiagnosticJournal(file);
+ j.record('diagnostics','ok'); const previous=fs.readFileSync(file,'utf8');
+ const mocked=t.mock.method(fs,'fsyncSync',()=>{throw Object.assign(new Error('PRIVATE-SENTINEL'),{code:'ENOSPC'});});
+ j.record('diagnostics','failed','PRIVATE-SENTINEL');
+ assert.equal(j.snapshot().storageCode,'native_diagnostics_write_failed');
+ assert.deepEqual(j.snapshot().storageDetail,{stage:'sync',reason:'storage_full'});
+ assert.equal(j.snapshot().lastFailure.code,'native_operation_failed');
+ assert.doesNotMatch(JSON.stringify(j.snapshot()),/PRIVATE/);
+ assert.equal(fs.readFileSync(file,'utf8'),previous);assert.deepEqual(fs.readdirSync(dir),['journal.json']);
+ mocked.mock.restore();j.record('diagnostics','ok');assert.equal(j.snapshot().storageDetail,undefined);
+});
+
+test('diagnostic section collection never exposes raw rejection text',async()=>{
+ const {collectDiagnosticSection}=require('../../electron/native-diagnostics');
+ for(const [message,status] of [['native_api_timeout','timeout'],['native_api_response_invalid','invalid_response'],
+   ['native_service_closed','unavailable'],['PRIVATE','request_failed']]){
+   assert.deepEqual(await collectDiagnosticSection(()=>Promise.reject(new Error(message))),{status});
+ }
+});

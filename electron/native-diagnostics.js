@@ -76,10 +76,48 @@ function sanitizeDiagnostics(input,limit=256){
  const events=Array.isArray(input?.events)?input.events.slice(-limit).map(safeEvent).filter(Boolean):[];const lastFailure=safeEvent(input?.lastFailure);
  return {events,...(lastFailure?.outcome==='failed'?{lastFailure}:{})};
 }
+// Only a fixed code may cross the diagnostics boundary; never copy the input text.
+function publicDiagnosticCode(value) {
+  return CODES.has(value) ? value : 'native_operation_failed';
+}
+function storageReason(error) {
+  switch (error?.code) {
+    case 'EACCES': case 'EPERM': return 'permission_denied';
+    case 'ENOSPC': case 'EDQUOT': return 'storage_full';
+    case 'ENOENT': case 'ENOTDIR': return 'path_unavailable';
+    default: return 'io_failed';
+  }
+}
+// This status describes collection, not the health of the app being observed.
+async function collectDiagnosticSection(read) {
+  try { return {value:await read(), status:'ok'}; }
+  catch (error) {
+    switch (error?.message) {
+      case 'native_api_timeout': case 'native_service_timeout': return {status:'timeout'};
+      case 'native_api_response_invalid': return {status:'invalid_response'};
+      case 'native_api_unavailable': case 'native_service_closed':
+      case 'native_api_connection_failed': return {status:'unavailable'};
+      default: return {status:'request_failed'};
+    }
+  }
+}
 // Typed diagnostics only: never sessions, process output, URLs or raw errors.
 class DiagnosticJournal{
  constructor(file){this.file=file;this.data={events:[]};this.sequences=new Map();this.traceId=crypto.randomBytes(16).toString('hex');this.seq=0;
-  try{if(fs.existsSync(file)){if(fs.statSync(file).size>192*1024)throw new Error();this.data=sanitizeDiagnostics(JSON.parse(fs.readFileSync(file,'utf8')));}}catch{this.storageCode='native_diagnostics_read_failed';}
+  let stage='stat';
+  try {
+    if (fs.statSync(file).size > 192*1024) {
+      this.storageCode='native_diagnostics_read_failed'; this.storageDetail={stage,reason:'too_large'};
+    } else {
+      stage='read'; const raw=fs.readFileSync(file,'utf8');
+      stage='parse'; this.data=sanitizeDiagnostics(JSON.parse(raw));
+    }
+  } catch (error) {
+    if (!(stage==='stat' && error?.code==='ENOENT')) {
+      this.storageCode='native_diagnostics_read_failed';
+      this.storageDetail={stage,reason:stage==='parse'?'invalid_json':storageReason(error)};
+    }
+  }
   for(const e of this.data.events)this.sequences.set(e.traceId,Math.max(this.sequences.get(e.traceId)||0,e.seq));
  }
  observe(session){const d=sanitizeDiagnostics(session?.diagnostics,128);let changed=false;
@@ -88,12 +126,26 @@ class DiagnosticJournal{
   if(changed){this.data.events=this.data.events.slice(-256);while(this.sequences.size>64)this.sequences.delete(this.sequences.keys().next().value);this.persist();}
  }
  retain(e){if(!this.data.lastFailure||e.at>=this.data.lastFailure.at)this.data.lastFailure={...e};}
- record(stage,outcome,code,{processExitCode,guestBootEvent}={}){const e=safeEvent({traceId:this.traceId,seq:++this.seq,attempt:1,at:Date.now(),stage,outcome,processExitCode,guestBootEvent,...(code||outcome==='failed'?{code:CODES.has(code)?code:'native_operation_failed'}:{})});if(!e)return;this.data.events.push(e);this.data.events=this.data.events.slice(-256);if(outcome==='failed')this.retain(e);this.persist();}
- persist(){let temporary;
-  try{fs.mkdirSync(path.dirname(this.file),{recursive:true});temporary=this.file+'.'+crypto.randomUUID()+'.tmp';const fd=fs.openSync(temporary,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(this.data,null,2)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,this.file);this.storageCode=undefined;}
-  catch{this.storageCode='native_diagnostics_write_failed';if(temporary)try{fs.unlinkSync(temporary);}catch{}}
+ record(stage,outcome,code,{processExitCode,guestBootEvent}={}){const e=safeEvent({traceId:this.traceId,seq:++this.seq,attempt:1,at:Date.now(),stage,outcome,processExitCode,guestBootEvent,...(code||outcome==='failed'?{code:publicDiagnosticCode(code)}:{})});if(!e)return;this.data.events.push(e);this.data.events=this.data.events.slice(-256);if(outcome==='failed')this.retain(e);this.persist();}
+ persist(){
+  let stage='mkdir', temporary, fd;
+  try {
+    fs.mkdirSync(path.dirname(this.file),{recursive:true});
+    stage='open'; const candidate=this.file+'.'+crypto.randomUUID()+'.tmp';
+    fd=fs.openSync(candidate,'wx',0o600); temporary=candidate;
+    stage='write'; fs.writeFileSync(fd,JSON.stringify(this.data,null,2)+'\n');
+    stage='sync'; fs.fsyncSync(fd);
+    stage='close'; const openFd=fd; fd=undefined; fs.closeSync(openFd);
+    stage='replace'; fs.renameSync(temporary,this.file); temporary=undefined;
+    this.storageCode=undefined; this.storageDetail=undefined;
+  } catch(error) {
+    this.storageCode='native_diagnostics_write_failed'; this.storageDetail={stage,reason:storageReason(error)};
+  } finally {
+    if(fd!==undefined)try{fs.closeSync(fd);}catch{}
+    if(temporary)try{fs.unlinkSync(temporary);}catch{}
+  }
  }
- snapshot(limit=256){return {...sanitizeDiagnostics(this.data,limit),...(this.storageCode?{storageCode:this.storageCode}:{})};}
+ snapshot(limit=256){return {...sanitizeDiagnostics(this.data,limit),...(this.storageCode?{storageCode:this.storageCode,storageDetail:{...this.storageDetail}}:{})};}
 }
 // A shareable task snapshot must never contain titles, source IDs, paths or raw errors.
 const downloadReasons = new Set(('catalog_track_missing track_source_missing track_type_unsupported duplicate_track playlist_no_downloadable_tracks track_unavailable playlist_access_denied playlist_auth_required playlist_not_found playlist_pagination_failed session_verification_pending session_rejected resource_forbidden resource_not_found catalog_token_failed disk_full permission_denied decryption_failed download_result_missing credentials_failed metadata_failed manifest_failed manifest_queue_timeout_transient manifest_empty_transient manifest_response_invalid quality_unavailable media_failed output_failed lyrics_failed tagging_failed muxing_failed publish_failed validation_failed license_failed interrupted').split(' '));
@@ -184,4 +236,4 @@ function safeLiteProcessing(input) {
   const lookups=Array.isArray(input.lookups)?input.lookups.slice(-64).map(safeLookup).filter(Boolean):[];
   return {available:true,scope:'current_guest',seen:input.seen,omitted:input.seen-streams.length,streams,...(lookups.length?{lookups}:{})};
 }
-module.exports={STAGES,CODES,OUTCOMES,APPLE_CODES,safeEvent,sanitizeDiagnostics,DiagnosticJournal,runtimeCodes,safeRuntime,guestBootEvents,safeDownloadTasks,safeLiteProcessing};
+module.exports={publicDiagnosticCode,collectDiagnosticSection,STAGES,CODES,OUTCOMES,APPLE_CODES,safeEvent,sanitizeDiagnostics,DiagnosticJournal,runtimeCodes,safeRuntime,guestBootEvents,safeDownloadTasks,safeLiteProcessing};
