@@ -51,6 +51,10 @@ func downloadItemDiagnostic(stage string, err error) (string, string) {
 			return "session_rejected", "saved Music session requires verification; sign in again if retry fails"
 		}
 		lower := strings.ToLower(err.Error())
+		var request *guestclient.MediaRequestError
+		if stage == "manifest" && errors.As(err, &request) && request.Code == "native_manifest_rejected" && request.Status == 0 {
+			return "manifest_lookup_rejected", "media address request rejected without a recognized HTTP status"
+		}
 		for _, code := range []string{"native_media_queue_timeout", "manifest_queue_timeout_transient"} {
 			if strings.Contains(lower, code) {
 				return stage + "_queue_timeout_transient", "media request waited too long in the local queue; retry is available"

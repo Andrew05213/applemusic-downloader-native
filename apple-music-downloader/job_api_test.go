@@ -172,11 +172,12 @@ func startJobAPITestWorker(t *testing.T, manager *JobManager) context.Context {
 func TestJobAPICreatesOnePersistedJobPerURLAndRunsSerially(t *testing.T) {
 	t.Parallel()
 
-	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	store, err := OpenJobStore(path)
 	if err != nil {
 		t.Fatalf("open job store: %v", err)
 	}
-	t.Cleanup(func() { _ = store.Close() })
+	cleanupJobStoreFixture(t, store, path)
 
 	executor := newBlockingJobExecutor()
 	manager, err := NewJobManager(store, executor)
