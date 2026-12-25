@@ -18,7 +18,7 @@ const { createUpdates } = require('../../electron/native-updates');
 const { NativeCache, catalogTarget, artworkHandler } = require('../../electron/native-cache');
 protocol?.registerSchemesAsPrivileged?.([{scheme:'amdl-artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 let cache;
-const {DiagnosticJournal, runtimeCodes, safeRuntime, safeDownloadTasks, safeLiteProcessing}=require('../../electron/native-diagnostics');
+const {DiagnosticJournal, publicDiagnosticCode, collectDiagnosticSection, runtimeCodes, safeRuntime, safeDownloadTasks, safeLiteProcessing}=require('../../electron/native-diagnostics');
 function startupFailed() {
   const stage = bootTrace?.fail() || 'entry';
   try { dialog.showErrorBox('下载器未能启动', '启动阶段：' + stage + '。请提供本次启动时间以便排查。'); }
@@ -205,7 +205,7 @@ function bindIPC() {
   const handle = (name, action) => ipcMain.handle(name, async (event, ...args) => {
     if (!trusted(event)) throw new Error('native_sender_rejected');
     const stage=actionStages[name];if(stage)journal?.record(stage,'begin');
-    try { const result=await action(event, ...args);if(stage)journal?.record(stage,'ok');return result; } catch(error) { if(stage)journal?.record(stage,'failed',error?.message);throw new Error(/^[a-z][a-z0-9_]{0,79}$/.test(error?.message)?error.message:'native_operation_failed'); }
+    try { const result=await action(event, ...args);if(stage)journal?.record(stage,'ok');return result; } catch(error) { if(stage){const code=publicDiagnosticCode(error?.message);journal?.record(stage,'failed',code);throw new Error(code);}throw new Error(/^[a-z][a-z0-9_]{0,79}$/.test(error?.message)?error.message:'native_operation_failed'); }
   });
   handle('native:state', desktopState);
   let updates;
@@ -349,12 +349,20 @@ async function exportDiagnostics(window) {
   if (result.canceled || !result.filePath) return false;
   const currentService = service;
   const usable = () => currentService && service === currentService && currentService !== retiringService && !currentService.closed && !currentService.failed && currentService.origin !== '';
-  const [snapshot, recentJobs, processing] = usable() ? await Promise.all([
-    currentService.api('/api/native/state', {}, 2000).catch(() => undefined),
-    currentService.api('/api/native/processing?scope=jobs', {}, 5000).catch(() => undefined),
-    currentService.api('/api/native/processing', {}, 2000).catch(() => undefined)
-  ]) : [];
-  const runtime = usable() ? safeRuntime(snapshot?.runtime) : undefined;
+  const unavailable = () => ({status:'unavailable'});
+  let [stateRead, jobsRead, processingRead] = usable() ? await Promise.all([
+    collectDiagnosticSection(() => currentService.api('/api/native/state', {}, 2000)),
+    collectDiagnosticSection(() => currentService.api('/api/native/processing?scope=jobs', {}, 5000)),
+    collectDiagnosticSection(() => currentService.api('/api/native/processing', {}, 2000))
+  ]) : [unavailable(), unavailable(), unavailable()];
+  // Do not attribute stale snapshots to a replacement service.
+  if (!usable()) [stateRead, jobsRead, processingRead] = [unavailable(), unavailable(), unavailable()];
+  const snapshot=stateRead.value, runtime=safeRuntime(snapshot?.runtime);
+  const downloadTasks=safeDownloadTasks(jobsRead.value), liteProcessing=safeLiteProcessing(processingRead.value);
+  const sectionStatus=(read,valid)=>read.status==='ok'&&!valid?'invalid_response':read.status;
+  const sections={state:sectionStatus(stateRead,runtime), tasks:sectionStatus(jobsRead,downloadTasks.available),
+    processing:sectionStatus(processingRead,liteProcessing.available)};
+  const partial=Object.values(sections).some(status=>status!=='ok');
   if (runtime?.phase === 'failed') {
     runtime.code ||= 'native_runtime_unavailable';
     trackRuntime(runtime);
@@ -363,9 +371,10 @@ async function exportDiagnostics(window) {
   const safe = { schemaVersion:2,exportedAt:new Date().toISOString(),version: VERSION,
     session: safeSession(runtime && runtime.phase !== 'failed' ? snapshot.session : state),
     runtime: runtime || lastRuntime || {phase:'unavailable'}, diagnostics:journal?.snapshot()||{events:[]},
-    liteProcessing: safeLiteProcessing(usable() ? processing : undefined),
-    downloadTasks: safeDownloadTasks(usable() ? recentJobs : undefined) };
-  fs.writeFileSync(result.filePath, JSON.stringify(safe, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 }); return true;
+    collection:{partial,sections}, liteProcessing, downloadTasks };
+  fs.writeFileSync(result.filePath, JSON.stringify(safe, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  if (partial) await dialog.showMessageBox(window,{type:'info',message:'诊断报告已保存，但部分信息未能收集。',detail:'报告内的 collection.sections 标明了缺失部分及原因。'});
+  return true;
 }
 app.whenReady().then(async () => {
   app.setName('Apple Music Downloader Native');
