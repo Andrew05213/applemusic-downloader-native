@@ -278,4 +278,8 @@
 @media(prefers-reduced-transparency:reduce){#app-header{background:#29292b}#sidebar{background:#252527!important}.native-shell #player{background:#303034}}
 @media(prefers-reduced-motion:reduce){.native-shell button,.native-shell .artwork,#monitor-progress::-webkit-progress-value{transition:none!important}#catalog-content{animation:none}}
 .job-details summary{width:fit-content;cursor:pointer;color:#c6c6ce;padding:4px 0}.job-details summary:focus-visible{outline:2px solid #ed6c86;outline-offset:2px}
+.history-tools{justify-content:space-between}
+#history-filters{display:flex;gap:3px;flex-wrap:wrap}
+#history-filters button[aria-pressed=true]{background:#d52b50;color:white}
+#history-pages[hidden]{display:none}
 .job-page-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.job-page-controls button{padding:5px 10px}.job-page-controls span{color:#b8b8bf;font-size:13px}

@@ -225,6 +225,15 @@ func (n *nativeDesktop) routes(capability string) *mux.Router {
 	router.HandleFunc("/api/native/download-directory", n.setDownloadDirectory).Methods(http.MethodPut)
 	router.HandleFunc("/api/native/processing", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Query().Get("scope") == "jobs" {
+			jobs, err := n.manager.store.diagnosticJobs(r.Context())
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"jobs": jobs})
+			return
+		}
 		if agent, err := n.control.Agent(); err == nil {
 			if s, err := agent.Processing(r.Context()); err == nil {
 				writeJSON(w, 200, s)

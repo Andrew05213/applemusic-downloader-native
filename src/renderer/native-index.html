@@ -31,7 +31,15 @@
 </aside>
 <main class="native-content"><div id="compact-search" hidden></div><header class="native-toolbar"><h1 id="page-title">主页</h1></header>
 <p id="notice" role="status"></p><section id="browse-view"><div id="catalog-content"></div><button id="catalog-more" hidden>加载更多</button></section>
-<section id="tasks-view" hidden><form id="manual-form" class="manual-form"><input id="manual-url" type="url" placeholder="粘贴 Apple Music 歌曲、专辑或歌单链接" required><button type="submit" class="primary">加入任务</button></form><p id="jobs-status" role="status"></p><div id="jobs"></div></section>
+<section id="tasks-view" hidden><form id="manual-form" class="manual-form"><input id="manual-url" type="url" placeholder="粘贴 Apple Music 歌曲、专辑或歌单链接" required><button type="submit" class="primary">加入任务</button></form>
+<div class="job-page-controls history-tools">
+  <div id="history-filters" role="group" aria-label="筛选下载任务">
+    <button data-filter="" aria-pressed="true">全部</button><button data-filter="active">进行中</button><button data-filter="partial">部分完成</button><button data-filter="failed">失败</button><button data-filter="succeeded">已完成</button><button data-filter="interrupted">已暂停</button><button data-filter="cancelled">已取消</button>
+  </div>
+  <button id="history-retry">重试全部失败项</button>
+</div>
+<div id="history-pages" class="job-page-controls" hidden><button id="history-prev">上一页</button><span id="history-page" aria-live="polite"></span><button id="history-next">下一页</button></div>
+<p id="jobs-status" role="status"></p><div id="jobs"></div></section>
 <section id="settings-view" hidden>
 <section class="settings-group app-info">
   <div class="setting-row version-row">
