@@ -93,9 +93,7 @@ func TestRetryDiagnosticHistoryAndPriority(t *testing.T) {
 	if err != nil || len(jobs) != 32 || jobs[0].ID != job.ID {
 		t.Fatalf("missing old failure: %v", err)
 	}
-	for _, item := range jobs[0].Items {
-		if item.SourceID == "7" && (item.FirstErrorCode != "manifest_failed" || item.ErrorCode != "download_result_missing") {
-			t.Fatalf("history lost: %+v", item)
-		}
+	if len(jobs[0].Items) != 1 || jobs[0].Items[0].FirstErrorCode != "manifest_failed" || jobs[0].Items[0].ErrorCode != "download_result_missing" {
+		t.Fatalf("history lost: %+v", jobs[0].Items)
 	}
 }

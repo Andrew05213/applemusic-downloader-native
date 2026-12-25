@@ -711,13 +711,6 @@ func (s *JobStore) getJobHeader(ctx context.Context, id string) (Job, error) {
 	return job, err
 }
 
-// Order before limiting: a backlog of new queued jobs must not hide failures.
-func (s *JobStore) diagnosticJobs(ctx context.Context) ([]Job, error) {
-	return s.listJobs(ctx, jobSelect+` WHERE deleted_at IS NULL
-		ORDER BY (failed > 0 OR status IN ('failed','partial','interrupted')) DESC,
-		updated_at DESC, id DESC LIMIT 32`)
-}
-
 func (s *JobStore) List(ctx context.Context, limit int) ([]Job, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
