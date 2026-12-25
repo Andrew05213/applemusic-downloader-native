@@ -351,7 +351,7 @@ async function exportDiagnostics(window) {
   const usable = () => currentService && service === currentService && currentService !== retiringService && !currentService.closed && !currentService.failed && currentService.origin !== '';
   const [snapshot, recentJobs, processing] = usable() ? await Promise.all([
     currentService.api('/api/native/state', {}, 2000).catch(() => undefined),
-    currentService.api('/api/v1/jobs?limit=8', {}, 2000).catch(() => undefined),
+    currentService.api('/api/native/processing?scope=jobs', {}, 5000).catch(() => undefined),
     currentService.api('/api/native/processing', {}, 2000).catch(() => undefined)
   ]) : [];
   const runtime = usable() ? safeRuntime(snapshot?.runtime) : undefined;
