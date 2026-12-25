@@ -194,6 +194,7 @@
       if (!Array.isArray(result?.jobs) || result.jobs.length !== 1 || !result.jobs[0]?.id || result.jobs[0].url !== canonical) throw new Error('incomplete_receipt');
       if (title) rememberJobName(canonical, title);
       notice('已加入下载队列。');
+      if (historyOffset || historyFilter) changeHistory(0,'');
     } catch (error) { notice(queueFailureNotice(error, submitting)); }
     finally { state.pending.delete(key); }
   }
@@ -662,6 +663,10 @@
     credentials_failed:'下载凭据不可用。请到设置中检查登录与服务状态。',
     metadata_failed:'目录元数据解析失败。请检查地区和网络后重试。',
     manifest_failed:'媒体地址解析失败。请检查地区、资源可用性和网络。',
+    manifest_lookup_failed:'请求媒体地址失败，未取得明确错误码。请导出诊断。',
+    manifest_lookup_rejected:'媒体地址请求被拒绝，服务未提供明确的 HTTP 状态。请导出诊断。',
+    manifest_read_failed:'已取得媒体地址，但读取播放清单失败。请导出诊断。',
+    manifest_too_large:'播放清单超过安全读取上限，已停止读取。',
     manifest_queue_timeout_transient:'媒体地址请求排队超时，请稍后重试。',
     manifest_empty_transient:'媒体服务暂未返回播放地址，已自动重试，请稍后再试。',
     manifest_response_invalid:'媒体地址服务响应异常，请重试或导出诊断。',
@@ -946,13 +951,64 @@
     syncJobOperation(card);
     return card;
   }
+  let historyOffset=0,historyFilter='',retryingHistory=false;
+  function historyPath(offset,filter){
+    return '/api/v1/jobs?limit=30&summary=true'+(offset?'&offset='+offset:'')+(filter?'&filter='+filter:'');
+  }
+  function changeHistory(offset,filter){
+    historyOffset=offset;historyFilter=filter;++jobListVersion;
+    for(const b of $('history-filters').children)b.setAttribute('aria-pressed',String(b.dataset.filter===filter));
+    $('history-prev').disabled=$('history-next').disabled=true;
+    void refreshJobsAfterMutation();
+  }
+  for(const b of $('history-filters').children)b.onclick=()=>changeHistory(0,b.dataset.filter);
+  $('history-prev').onclick=()=>changeHistory(Math.max(0,historyOffset-30),historyFilter);
+  $('history-next').onclick=()=>changeHistory(historyOffset+30,historyFilter);
+  $('history-retry').onclick=async()=>{
+    if(retryingHistory)return;
+    retryingHistory=true;
+    const control=$('history-retry'),status=$('jobs-status'),targets=new Map();
+    control.disabled=true;
+    try{
+      status.textContent='正在查找所有任务中的失败曲目…';
+      // Read every page before mutating: requeueing removes rows from this filter.
+      for(let offset=0;;offset+=30){
+        const page=await api(historyPath(offset,'retryable'));
+        if(!Array.isArray(page.jobs)||typeof page.hasMore!=='boolean'||(page.hasMore&&page.jobs.length!==30))throw Error('invalid_page');
+        for(const job of page.jobs){
+          if(['partial','failed'].includes(job.status)&&job.failed>0&&Number.isSafeInteger(job.attempt))
+            targets.set(job.id,job.attempt);
+        }
+        if(!page.hasMore)break;
+      }
+      if(!targets.size){status.textContent='没有可单独重试的失败曲目。';return;}
+      if(!confirm('重试全部历史记录中 '+targets.size+' 个任务的失败曲目？已成功的曲目不会重下，暂停的任务不会恢复。')){status.textContent='';return;}
+      let done=0,processed=0;
+      for(const [id,attempt] of targets){
+        if(!jobOperations.has(id)&&!removedJobs.has(id)){
+          try{await api('/api/v1/jobs/'+id+'/retry?failedOnlyAttempt='+attempt,'POST');done++;}catch{}
+        }
+        status.textContent='正在重新排队 '+(++processed)+' / '+targets.size;
+      }
+      ++jobListVersion;
+      await refreshJobsAfterMutation();
+      status.textContent='已重新排队 '+done+' 个任务。'+(done<targets.size?'另有 '+(targets.size-done)+' 个任务状态已变化或未能入队。':'');
+    }catch{status.textContent='未能读取完整任务列表，请刷新后再试。';}
+    finally{retryingHistory=false;control.disabled=false;}
+  };
   function jobs() {
     if (jobRefresh) return jobRefresh;
     const version = jobListVersion;
     jobRefresh = (async () => {
       try {
-        const result = await api('/api/v1/jobs?limit=30&summary=true');
+        const result = await api(historyPath(historyOffset,historyFilter));
         if (state.view !== 'tasks' || version !== jobListVersion) return;
+        if(!Array.isArray(result.jobs))throw Error('invalid_jobs');
+        if(historyOffset&&!result.jobs.length){changeHistory(historyOffset-30,historyFilter);return;}
+        $('history-pages').hidden=!historyOffset&&!result.hasMore;
+        $('history-prev').disabled=!historyOffset;
+        $('history-next').disabled=!result.hasMore;
+        $('history-page').textContent='第 '+(1+historyOffset/30)+' 页';
         const list = $('jobs'), visible = new Set();
         list.querySelector('.jobs-empty')?.remove();
         let previous = null;
@@ -964,7 +1020,7 @@
           previous = card;
         }
         for (const [id, card] of jobCards) if (!visible.has(id) && !jobOperations.has(id)) { motion?.cancelTree(card);card.remove(); jobCards.delete(id); }
-        if (!jobCards.size) list.append(node('p', '还没有下载任务。', 'jobs-empty'));
+        if (!jobCards.size) list.append(node('p', historyFilter?'没有符合筛选条件的任务。':'还没有下载任务。', 'jobs-empty'));
         void resolveJobNames();
         if (jobListFailed) { $('jobs-status').textContent = ''; jobListFailed = false; }
       } catch {

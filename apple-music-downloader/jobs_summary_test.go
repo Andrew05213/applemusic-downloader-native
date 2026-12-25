@@ -46,6 +46,67 @@ func summaryGET(t *testing.T, router http.Handler, path string, code int, value 
 	return res.Body.Bytes()
 }
 
+func TestHistoryPagesAndGuardedRetry(t *testing.T) {
+	ctx := context.Background()
+	m, router, id := summaryAPI(t)
+	if _, err := m.store.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err := m.store.Complete(ctx, id, JobStatusPartial, JobResult{Total: 2, Succeeded: 1, Failed: 1, Items: []JobItemInput{
+		{SourceID: "successful", Status: JobItemStatusSucceeded},
+		{SourceID: "retry", Status: JobItemStatusFailed, ErrorCode: "manifest_failed"},
+	}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 101; i++ {
+		if _, err := m.store.Create(ctx, CreateJobsRequest{URLs: []string{"https://music.apple.com/us/album/example/" + strconv.Itoa(500+i)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "/api/v1/jobs?limit=30&summary=true"
+	var page struct {
+		Jobs    []JobSummary
+		HasMore bool
+	}
+	seen := map[string]bool{}
+	for offset := 0; offset <= 90; offset += 30 {
+		summaryGET(t, router, path+"&offset="+strconv.Itoa(offset), 200, &page)
+		if page.HasMore != (offset < 90) || len(page.Jobs) > 30 {
+			t.Fatalf("wrong page at %d", offset)
+		}
+		for _, j := range page.Jobs {
+			if seen[j.ID] {
+				t.Fatal("duplicate job")
+			}
+			seen[j.ID] = true
+		}
+	}
+	if len(seen) != 102 || !seen[id] {
+		t.Fatalf("lost history: %d", len(seen))
+	}
+	for _, filter := range []string{"partial", "retryable"} {
+		summaryGET(t, router, path+"&filter="+filter, 200, &page)
+		if len(page.Jobs) != 1 || page.Jobs[0].ID != id || page.HasMore {
+			t.Fatal("failed to find older partial job")
+		}
+	}
+	for _, bad := range []string{"&offset=-1", "&offset=x", "&filter=bad", "&active=true&filter=failed"} {
+		summaryGET(t, router, path+bad, 400, nil)
+	}
+	if _, err := m.RetryFailedOnly(ctx, id, job.Attempt+1); !errors.Is(err, ErrJobNotRetryable) {
+		t.Fatalf("stale retry: %v", err)
+	}
+	retried, err := m.RetryFailedOnly(ctx, id, job.Attempt)
+	if err != nil || retried.Succeeded != 1 || retried.Failed != 0 {
+		t.Fatalf("retry: %+v %v", retried, err)
+	}
+	summaryGET(t, router, path+"&filter=retryable", 200, &page)
+	if len(page.Jobs) != 0 {
+		t.Fatal("selected active job twice")
+	}
+}
+
 func TestSummaryAPIProblemsTelemetryAndLegacyList(t *testing.T) {
 	ctx := context.Background()
 	m, router, id := summaryAPI(t)

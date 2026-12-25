@@ -115,6 +115,7 @@ function safeDownloadReason(code) {
 }
 downloadReasons.add('retry_item_not_observed');
 downloadReasons.add('retry_source_missing');
+for(const code of ['manifest_lookup_rejected','manifest_lookup_failed','manifest_read_failed','manifest_too_large'])downloadReasons.add(code);
 function safeDownloadTasks(input) {
   if (!Array.isArray(input?.jobs)) return {available:false};
   return {available:true, jobs:input.jobs.slice(0,32).map(job=>{

@@ -34,13 +34,20 @@ async function install(page) {
         if(target.startsWith('/api/v1/catalog/detail'))return f.details[new URL(target,'http://fixture').searchParams.get('id')]||{groups:[]};
         if(target.startsWith('/api/v1/catalog/'))return{groups:[]};
         if(target==='/api/v1/jobs?active=true&limit=100&summary=true')return {jobs:f.jobs.filter(job=>['running','cancelling','queued'].includes(job.status)).map(summary)};
-        if(target==='/api/v1/jobs?limit=30&summary=true'){
-          const snapshot=structuredClone(f.jobs.map(summary));
+        if(target.startsWith('/api/v1/jobs?limit=30&summary=true')){
+          const q=new URL(target,'http://fixture').searchParams,offset=Number(q.get('offset')),filter=q.get('filter');
+          const rows=f.jobs.filter(j=>!filter||(filter==='retryable'?j.failed>0&&['partial','failed'].includes(j.status):j.status===filter));
+          const snapshot=structuredClone(rows.slice(offset,offset+30).map(summary));
           if(f.holdList)await new Promise(resolve=>f.pendingLists.push(resolve));
           if(f.failList)throw new Error('native_api_failed');
-          return{jobs:snapshot};
+          return{jobs:snapshot,hasMore:rows.length>offset+30};
         }
         const url=new URL(target,'http://fixture');
+        if(url.searchParams.has('failedOnlyAttempt')&&options.method==='POST'){
+          const job=f.jobs.find(j=>j.id===url.pathname.split('/')[4]);
+          if(job.attempt!==Number(url.searchParams.get('failedOnlyAttempt')))throw Error('stale');
+          job.status='queued';return job;
+        }
         if(url.pathname.endsWith('/items')){
           const job=f.jobs.find(j=>j.id===url.pathname.split('/')[4]);
           const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
@@ -80,6 +87,28 @@ const expand = page => card(page).locator('.job-details summary').click();
 const record = page => card(page).getByRole('button',{name:'仅删除任务',exact:true});
 const mutations = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.method==='DELETE'));
 const pageCalls = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.target.includes('/items?')).map(call=>call.target));
+
+test('history pages, filters and bulk retry cover more than one page',async({page})=>{
+  await install(page);
+  await page.evaluate(()=>{
+    const f=window.jobFixture;
+    f.jobs=Array.from({length:104},(_,i)=>({...f.jobs[0],id:'h'+i,attempt:1,status:i<65?'succeeded':'partial',failed:i<65?0:1}));
+  });
+  await page.clock.fastForward(1100);
+  await expect(page.locator('.job')).toHaveCount(30);
+  await page.locator('#history-next').click();
+  await expect(page.locator('[data-job-id="h30"]')).toBeVisible();
+  await page.locator('[data-filter="partial"]').click();
+  await expect(page.locator('[data-job-id="h65"]')).toBeVisible();
+  await page.locator('#history-next').click();
+  await expect(page.locator('.job')).toHaveCount(9);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#history-retry').click();
+  await expect(page.locator('#jobs-status')).toContainText('已重新排队 39 个任务');
+  await expect(page.locator('.job')).toHaveCount(0);
+  const calls=await page.evaluate(()=>window.jobFixture.calls.filter(c=>c.method==='POST').map(c=>c.target));
+  expect(calls).toEqual(Array.from({length:39},(_,i)=>'/api/v1/jobs/h'+(65+i)+'/retry?failedOnlyAttempt=1'));
+});
 
 test('a 5000-track job polls summaries and only reads a bounded visible page on demand',async({page})=>{
   await install(page);
