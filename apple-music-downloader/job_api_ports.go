@@ -20,6 +20,7 @@ type jobAPIJobs interface {
 	SummaryPage(context.Context, bool, int, int, string) ([]JobSummary, bool, error)
 	ItemPage(context.Context, string, int, int) (JobItemsPage, error)
 	Retry(context.Context, string) (Job, error)
+	RetryTargets(context.Context) ([]retryTarget, error)
 	RetryFailedOnly(context.Context, string, int) (Job, error)
 	EventsAfter(context.Context, string, int64) ([]JobEvent, error)
 }

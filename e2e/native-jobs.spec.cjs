@@ -34,9 +34,14 @@ async function install(page) {
         if(target.startsWith('/api/v1/catalog/detail'))return f.details[new URL(target,'http://fixture').searchParams.get('id')]||{groups:[]};
         if(target.startsWith('/api/v1/catalog/'))return{groups:[]};
         if(target==='/api/v1/jobs?active=true&limit=100&summary=true')return {jobs:f.jobs.filter(job=>['running','cancelling','queued'].includes(job.status)).map(summary)};
+        if(target==='/api/v1/jobs?retryTargets=true'){
+          const targets=f.jobs.filter(j=>j.failed>0&&['partial','failed'].includes(j.status)).map(({id,attempt})=>({id,attempt}));
+          if(f.removeFirstTarget)f.jobs=f.jobs.filter(j=>j.id!==targets[0].id);
+          return {targets};
+        }
         if(target.startsWith('/api/v1/jobs?limit=30&summary=true')){
           const q=new URL(target,'http://fixture').searchParams,offset=Number(q.get('offset')),filter=q.get('filter');
-          const rows=f.jobs.filter(j=>!filter||(filter==='retryable'?j.failed>0&&['partial','failed'].includes(j.status):j.status===filter));
+          const rows=f.jobs.filter(j=>!filter||j.status===filter);
           const snapshot=structuredClone(rows.slice(offset,offset+30).map(summary));
           if(f.holdList)await new Promise(resolve=>f.pendingLists.push(resolve));
           if(f.failList)throw new Error('native_api_failed');
@@ -87,6 +92,18 @@ const expand = page => card(page).locator('.job-details summary').click();
 const record = page => card(page).getByRole('button',{name:'仅删除任务',exact:true});
 const mutations = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.method==='DELETE'));
 const pageCalls = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.target.includes('/items?')).map(call=>call.target));
+
+test('deletion after snapshot cannot shift the 31st bulk retry out of selection',async({page})=>{
+  await install(page);
+  await page.evaluate(()=>{
+    const f=window.jobFixture;f.removeFirstTarget=true;
+    f.jobs=Array.from({length:61},(_,i)=>({...f.jobs[0],id:'r'+i,attempt:1,status:'partial',failed:1}));
+  });
+  page.once('dialog',d=>d.accept());
+  await page.locator('#history-retry').click();
+  await expect(page.locator('#jobs-status')).toContainText('已重新排队 60 个任务');
+  expect(await page.evaluate(()=>window.jobFixture.jobs.every(j=>j.status==='queued'))).toBe(true);
+});
 
 test('history pages, filters and bulk retry cover more than one page',async({page})=>{
   await install(page);

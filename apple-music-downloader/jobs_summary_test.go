@@ -85,11 +85,15 @@ func TestHistoryPagesAndGuardedRetry(t *testing.T) {
 	if len(seen) != 102 || !seen[id] {
 		t.Fatalf("lost history: %d", len(seen))
 	}
-	for _, filter := range []string{"partial", "retryable"} {
-		summaryGET(t, router, path+"&filter="+filter, 200, &page)
-		if len(page.Jobs) != 1 || page.Jobs[0].ID != id || page.HasMore {
-			t.Fatal("failed to find older partial job")
-		}
+	summaryGET(t, router, path+"&filter=partial", 200, &page)
+	if len(page.Jobs) != 1 || page.Jobs[0].ID != id || page.HasMore {
+		t.Fatal("failed to find older partial job")
+	}
+	const candidates = "/api/v1/jobs?retryTargets=true"
+	var snapshot struct{ Targets []retryTarget }
+	summaryGET(t, router, candidates, 200, &snapshot)
+	if len(snapshot.Targets) != 1 || snapshot.Targets[0] != (retryTarget{id, job.Attempt}) {
+		t.Fatal("incorrect retry selection")
 	}
 	for _, bad := range []string{"&offset=-1", "&offset=x", "&filter=bad", "&active=true&filter=failed"} {
 		summaryGET(t, router, path+bad, 400, nil)
@@ -101,8 +105,8 @@ func TestHistoryPagesAndGuardedRetry(t *testing.T) {
 	if err != nil || retried.Succeeded != 1 || retried.Failed != 0 {
 		t.Fatalf("retry: %+v %v", retried, err)
 	}
-	summaryGET(t, router, path+"&filter=retryable", 200, &page)
-	if len(page.Jobs) != 0 {
+	summaryGET(t, router, candidates, 200, &snapshot)
+	if len(snapshot.Targets) != 0 {
 		t.Fatal("selected active job twice")
 	}
 }

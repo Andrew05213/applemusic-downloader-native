@@ -971,15 +971,11 @@
     control.disabled=true;
     try{
       status.textContent='正在查找所有任务中的失败曲目…';
-      // Read every page before mutating: requeueing removes rows from this filter.
-      for(let offset=0;;offset+=30){
-        const page=await api(historyPath(offset,'retryable'));
-        if(!Array.isArray(page.jobs)||typeof page.hasMore!=='boolean'||(page.hasMore&&page.jobs.length!==30))throw Error('invalid_page');
-        for(const job of page.jobs){
-          if(['partial','failed'].includes(job.status)&&job.failed>0&&Number.isSafeInteger(job.attempt))
-            targets.set(job.id,job.attempt);
-        }
-        if(!page.hasMore)break;
+      const snapshot=await api('/api/v1/jobs?retryTargets=true');
+      if(!Array.isArray(snapshot.targets))throw Error('invalid_snapshot');
+      for(const {id,attempt} of snapshot.targets){
+        if(typeof id!=='string'||!id||!Number.isSafeInteger(attempt)||attempt<0)throw Error('invalid_target');
+        targets.set(id,attempt);
       }
       if(!targets.size){status.textContent='没有可单独重试的失败曲目。';return;}
       if(!confirm('重试全部历史记录中 '+targets.size+' 个任务的失败曲目？已成功的曲目不会重下，暂停的任务不会恢复。')){status.textContent='';return;}

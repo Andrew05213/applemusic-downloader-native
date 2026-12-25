@@ -47,6 +47,38 @@ func (m *JobManager) ListSummaries(ctx context.Context, active bool, limit int) 
 	return jobs, err
 }
 
+type retryTarget struct {
+	ID      string `json:"id"`
+	Attempt int    `json:"attempt"`
+}
+
+// A single SQLite statement fixes membership before the confirmation dialog.
+// Return no partial selection if a pathological queue exceeds the IPC budget.
+func (m *JobManager) RetryTargets(ctx context.Context) ([]retryTarget, error) {
+	const maxTargets = 10000
+	rows, err := m.store.db.QueryContext(ctx, `SELECT id,attempt FROM jobs
+		WHERE deleted_at IS NULL AND status IN ('partial','failed') AND failed>0
+		AND EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='failed')
+		AND NOT EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='interrupted')
+		ORDER BY created_at DESC,id DESC LIMIT ?`, maxTargets+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	targets := []retryTarget{}
+	for rows.Next() {
+		if len(targets) == maxTargets {
+			return nil, newInputError("too many retry targets")
+		}
+		var target retryTarget
+		if err := rows.Scan(&target.ID, &target.Attempt); err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	return targets, rows.Err()
+}
+
 func (m *JobManager) SummaryPage(ctx context.Context, active bool, limit, offset int, filter string) ([]JobSummary, bool, error) {
 	if offset < 0 || (active && filter != "") {
 		return nil, false, newInputError("invalid job page")
@@ -58,12 +90,6 @@ func (m *JobManager) SummaryPage(ctx context.Context, active bool, limit, offset
 		condition = " AND status IN ('queued','running','cancelling')"
 	case "partial", "failed", "succeeded", "interrupted", "cancelled":
 		condition = " AND status='" + filter + "'"
-	case "retryable":
-		// Manual bulk retry never resumes paused jobs or repeats a whole job
-		// whose individual failed tracks are unknown.
-		condition = ` AND status IN ('partial','failed') AND failed>0
-			AND EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='failed')
-			AND NOT EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='interrupted')`
 	default:
 		return nil, false, newInputError("invalid job filter")
 	}

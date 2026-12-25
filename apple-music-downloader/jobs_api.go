@@ -98,6 +98,15 @@ func (a *JobAPI) handleDownloadConcurrencySetting(w http.ResponseWriter, r *http
 func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("retryTargets") == "true" {
+			targets, err := a.jobs.RetryTargets(r.Context())
+			if err != nil {
+				writeManagerError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
+			return
+		}
 		limit := 50
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
@@ -238,6 +247,10 @@ func (a *JobAPI) handleRetry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		job, err = a.jobs.RetryFailedOnly(r.Context(), id, attempt)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
+			return
+		}
 	} else {
 		job, err = a.jobs.Retry(r.Context(), id)
 	}
