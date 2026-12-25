@@ -88,6 +88,7 @@
         <input id="track-volume" aria-label="音量" type="range" min="0" max="1" step="0.01" value="1">
         <select id="play-rate" aria-label="播放速度" title="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
         <button id="show-lyrics" aria-label="查看歌词" title="查看歌词"><span data-icon="lyrics"></span></button>
+        <button id="show-queue" popovertarget="play-queue" aria-label="当前播放列表" title="当前播放列表"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M3 11h18M3 17h9"/><path d="M16 15v6l5-3z" fill="currentColor"/></svg></button>
         <button id="stop-playback" aria-label="停止播放" title="停止播放"><span data-icon="clear"></span></button>
       </div>
     </div>
@@ -95,4 +96,8 @@
   </div>
   <div id="lyrics-panel"><div id="lyric-lines" role="region" tabindex="0" aria-label="歌曲歌词"></div><button id="follow-line" hidden>回到当前歌词</button></div>
 </footer>
+<section id="play-queue" popover aria-label="当前播放列表">
+  <header><strong>播放列表</strong><button id="clear-upcoming">清空待播</button><button id="hide-queue" popovertarget="play-queue" popovertargetaction="hide" aria-label="关闭播放列表">×</button></header>
+  <div id="queue-rows"></div>
+</section>
 <script src="native-stream.js"></script><script src="native-motion.js"></script><script src="native-covers.js"></script><script src="native-player.js"></script><script src="native-renderer.js"></script></body></html>

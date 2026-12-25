@@ -89,6 +89,66 @@ test('a single muted cover previews on hover, supports pause, and respects reduc
   expect(await page.evaluate(() => window.coverCalls)).toEqual(['us/albums/42']);
 });
 
+test('only the hovered or keyboard-focused track reveals actions in place',async ({page},info)=>{
+  await install(page);
+  await page.locator('.catalog-title-action').first().click();
+  const tracks=page.locator('.track-row'), row=tracks.nth(1);
+  const play=row.locator('button').first(), dl=row.locator('[data-download]');
+  await tracks.first().hover();
+  await expect(dl).toHaveCSS('opacity','0');
+  const title=row.locator('span').nth(1);
+  const x=(await title.boundingBox()).x;
+  await row.hover();
+  await expect(play).toHaveCSS('opacity','1');
+  await expect(row.locator('span').first()).toHaveCSS('opacity','0');
+  await expect(dl).toHaveCSS('opacity','1');
+  expect((await title.boundingBox()).x).toBe(x);
+  await page.screenshot({path:info.outputPath('tracks.png')});
+  await tracks.first().hover();
+  await page.keyboard.press('Tab');
+  await play.focus();
+  await expect(dl).toHaveCSS('opacity','1');
+});
+
+test('editing the live queue preserves audio and Escape closes only the list',async ({page},info)=>{
+  await openPlayerFixture(page);
+  await page.locator('#show-queue').click();
+  const list=page.locator('#queue-rows');
+  await expect(list.locator('[aria-current]')).toContainText('夏至');
+  await list.getByRole('button',{name:'下一首播放 余晖'}).click();
+  await list.getByRole('button',{name:'移除 第一束光'}).click();
+  await expect(list.locator('div').nth(2)).toContainText('余晖');
+  expect(await page.locator('#audio').evaluate(a=>a.currentTime)).toBe(9);
+  await page.screenshot({path:info.outputPath('queue.png')});
+  await page.keyboard.press('Escape');
+  await page.locator('#next-track').click();
+  await expect(page.locator('#player-title')).toContainText('余晖');
+  await page.locator('#open-player').click();
+  await page.locator('#show-queue').click();
+  await page.locator('#clear-upcoming').click();
+  await expect(page.locator('#next-track')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#play-queue')).toBeHidden();
+  await expect(page.locator('#player')).toHaveClass(/expanded/);
+});
+
+test('appending a repeat keeps its own queue position and advances on full playback',async ({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#show-queue').click();
+  await page.locator('#clear-upcoming').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.track-row').nth(2).hover();
+  await page.locator('.track-row').nth(2).locator('.add-upcoming').click();
+  await expect(page.locator('#next-track')).toBeEnabled();
+  await page.locator('#audio').evaluate(a=>{
+    Object.defineProperty(a,'ended',{value:true});
+    a.dispatchEvent(new Event('ended'));
+  });
+  await expect(page.locator('#next-track')).toBeDisabled();
+  await page.locator('#show-queue').click();
+  await expect(page.locator('#queue-rows > div').nth(3)).toHaveAttribute('aria-current','true');
+});
+
 async function openPlayerFixture(page) {
   await page.addInitScript(()=>{
     let position=0,paused=true;
@@ -104,6 +164,7 @@ async function openPlayerFixture(page) {
   await page.route('http://127.0.0.1:45321/**', route => route.fulfill({status:204}));
   await install(page);
   await page.locator('.catalog-title-action').first().click();
+  await page.locator('.track-row').nth(2).hover();
   await page.locator('.track-row').nth(2).locator('button').first().click();
   await page.locator('#audio').evaluate(a=>{window.sameAudio=a;a.currentTime=9;});
 }

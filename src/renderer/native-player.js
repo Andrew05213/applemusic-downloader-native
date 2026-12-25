@@ -114,20 +114,34 @@
     // Fast phrases can start mid-glide. Carry the remaining offset into the
     // next move instead of snapping the rows to the previous target first.
     const offsets = new Map();
-    for (const [row,{motion,distance}] of shifting) {
+    for (const [row,{motion,distance,rate,launch}] of shifting) {
       const progress = motion.effect.getComputedTiming().progress ?? 1;
-      offsets.set(row,distance * (1-progress));
+      const t = Math.max(0,motion.currentTime-motion.effect.getTiming().delay)*rate;
+      const speed = distance*rate*(launch+(1-launch)*t)*Math.exp(-t);
+      offsets.set(row,{offset:distance*(1-progress),speed:progress>=1?0:speed});
     }
     settle();
     const phrase = (items[index+1]?.start - items[index].start) / audio.playbackRate;
-    const duration = Math.min(510, Math.max(180, (phrase || 800)*.78));
+    const glide = Math.min(570, Math.max(190, (phrase || 800)*.82));
     for (let i = Math.max(0,index-6); i <= Math.min(index+6,items.length-1); i++) {
       const row = items[i].element;
-      const distance = delta + (offsets.get(row) || 0);
-      const delay = Math.min(5, Math.max(0, (i-index)*Math.sign(delta))) * duration * .055;
+      const previous = offsets.get(row);
+      const distance = delta + (previous?.offset || 0);
+      if (Math.abs(distance)<.5) continue;
+      // Critically damped displacement: the outgoing line leads, following
+      // lines settle progressively later. Never stall a moving line on retarget.
+      const depth = Math.min(4, Math.max(-1,(i-index)*Math.sign(delta)));
+      const duration = glide*(1+depth*.055);
+      const delay = previous?.speed ? 0 : (depth+1)*glide*.038;
+      const rate = 8/duration;
+      const launch = Math.min(1,Math.max(0,(previous?.speed || 0)/(distance*rate)));
+      const samples = Array.from({length:33},(_,n)=>{
+        const t=n/4;
+        return n===32 ? 1 : (1-(1+(1-launch)*t)*Math.exp(-t)).toFixed(5);
+      });
       const motion = row.animate([{translate:'0 '+distance+'px'},{translate:'0 0'}],
-        {duration,delay,easing:spring,fill:'backwards'});
-      shifting.set(row,{motion,distance});
+        {duration,delay,easing:'linear('+samples.join(',')+')',fill:'backwards'});
+      shifting.set(row,{motion,distance,rate,launch});
     }
   }
   function follow() {
@@ -416,7 +430,73 @@
   }
   $('open-player').onclick = $('show-lyrics').onclick = () => expand(true);
   $('collapse-player').onclick = () => expand(false);
+  const panel = $('play-queue'), rows = $('queue-rows');
+  function cue(song) {
+    if (song && current) current.play(song,current.queue,current.region,song!==current.item);
+  }
+  function refreshQueue() {
+    const {queue,pos} = current;
+    for (const [id,delta] of [['previous-track',-1],['next-track',1]]) {
+      const target = queue[pos+delta];
+      $(id).disabled = !target;
+      $(id).onclick = target ? () => cue(target) : null;
+    }
+    $('clear-upcoming').disabled = pos===queue.length-1;
+    if (!panel.matches(':popover-open')) return;
+    const fragment = document.createDocumentFragment();
+    queue.forEach((song,i)=>{
+      const row = document.createElement('div');
+      if (i===pos) row.setAttribute('aria-current','true');
+      function action(text,label,fn) {
+        const button = document.createElement('button');
+        button.textContent = text;
+        button.title = label;
+        button.setAttribute('aria-label',label);
+        button.onclick = fn;
+        row.append(button);
+      }
+      const title = [song.title,song.artist].filter(Boolean).join(' · ');
+      action(title,(i===pos?'正在播放 ':'播放 ')+title,()=>cue(song));
+      if (i===pos) {
+        const badge=document.createElement('small');
+        badge.textContent='当前';
+        row.append(badge);
+      } else {
+        if (i>pos+1) action('↑','下一首播放 '+song.title,()=>{
+          queue.splice(pos+1,0,queue.splice(i,1)[0]);
+          refreshQueue();
+          rows.children[pos+1].firstChild.focus();
+        });
+        action('×','移除 '+song.title,()=>{
+          queue.splice(i,1);
+          if (i<pos) current.pos--;
+          refreshQueue();
+          rows.children[Math.min(i,queue.length-1)].firstChild.focus();
+        });
+      }
+      fragment.append(row);
+    });
+    rows.replaceChildren(fragment);
+  }
+  $('clear-upcoming').onclick = ()=>{
+    current.queue.splice(current.pos+1);
+    refreshQueue();
+    rows.children[current.pos].firstChild.focus();
+  };
+  panel.ontoggle = ()=>{
+    if (!current || !panel.matches(':popover-open')) return rows.replaceChildren();
+    refreshQueue();
+    rows.children[current.pos].scrollIntoView({block:'center'});
+  };
+  audio.addEventListener('ended',()=>{
+    if (audio.ended && current && audio.dataset.mode==='完整播放') cue(current.queue[current.pos+1]);
+  });
   document.addEventListener('keydown', e => {
+    if (e.key==='Escape' && panel.matches(':popover-open')) {
+      e.preventDefault();
+      panel.hidePopover();
+      return;
+    }
     if (!expanded || e.defaultPrevented) return;
     if (e.key === 'Escape' && !$('play-rate').matches(':open')) {
       e.preventDefault();
@@ -424,6 +504,12 @@
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') expand(false);
   });
   window.nativePlayer = {
+    append(song,region) {
+      if (!current || current.region!==region) return false;
+      current.queue.push({...song});
+      refreshQueue();
+      return true;
+    },
     set(item,region,art,queue,play) {
       settle();
       cancelAnimationFrame(frameID);
@@ -433,18 +519,15 @@
         dissolve('ambient-art');
       }
       if (!$('dock-map').hasAttribute('href')) prepareGlass();
-      current = {item,region,art};
+      const pos = queue.includes(item) ? queue.indexOf(item) : queue.findIndex(song=>song.id===item.id);
+      current = {item,region,art,play,queue:pos<0?[item]:queue.slice(),pos:Math.max(0,pos)};
       index = -1;
       items = [];
       lines.classList.remove('manual');
       lines.replaceChildren();
       $('follow-line').hidden = true;
-      const pos = queue.findIndex(v=>v.id===item.id);
-      for (const [id,delta] of [['previous-track',-1],['next-track',1]]) {
-        const target = pos < 0 ? null : queue[pos+delta];
-        $(id).disabled = !target;
-        $(id).onclick = target ? () => play(target,queue,region) : null;
-      }
+      refreshQueue();
+      rows.children[current.pos]?.scrollIntoView({block:'nearest'});
       if (expanded) display();
       else {
         // Tint the dock with the same static artwork as the mini cover.
@@ -457,6 +540,8 @@
       update();
     },
     close() {
+      panel.hidePopover();
+      rows.replaceChildren();
       releaseGlass();
       expand(false);
       clearArtMotion();
