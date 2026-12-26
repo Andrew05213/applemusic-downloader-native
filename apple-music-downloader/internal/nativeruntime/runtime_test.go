@@ -21,8 +21,14 @@ import (
 func testBundle(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
+	profile, ok := runtimeProfiles[expectedArchitecture]
+	if !ok {
+		t.Fatalf("missing test profile for %s", expectedArchitecture)
+	}
+	qemu := "bin/" + profile.qemuExecutable
+	firmwareFile := testFirmwareFile(expectedArchitecture)
 	files := map[string]FileIdentity{}
-	for _, name := range []string{"bin/qemu-system-x86_64.exe", "firmware/bios-256k.bin", "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/system.qcow2", "guest/blank.img"} {
+	for _, name := range []string{qemu, "firmware/" + firmwareFile, "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/system.qcow2", "guest/blank.img"} {
 		content := []byte("synthetic fixture " + name)
 		sum := sha256.Sum256(content)
 		files[name] = FileIdentity{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(content))}
@@ -34,13 +40,20 @@ func testBundle(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	b := Bundle{SchemaVersion: 1, WrapperCommit: WrapperCommit, QEMU: "bin/qemu-system-x86_64.exe", Firmware: "firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", SystemDisk: "guest/system.qcow2", DataTemplate: "guest/blank.img", Files: files}
+	b := Bundle{SchemaVersion: 1, Architecture: expectedArchitecture, WrapperCommit: WrapperCommit, QEMU: qemu, Firmware: "firmware", Kernel: "guest/kernel", Initramfs: "guest/initrd", SystemDisk: "guest/system.qcow2", DataTemplate: "guest/blank.img", Files: files}
 	raw, _ := json.Marshal(b)
 	manifest := filepath.Join(root, "bundle.json")
 	if err := os.WriteFile(manifest, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	return manifest
+}
+
+func testFirmwareFile(architecture string) string {
+	if architecture == "arm64" {
+		return "keymaps/en-us"
+	}
+	return "bios-256k.bin"
 }
 
 func TestBundleCheckAndMutation(t *testing.T) {
@@ -132,7 +145,13 @@ func TestBundleRejectsInvalidSchemaAndPaths(t *testing.T) {
 		{"missing-system", func(b *Bundle) { b.SystemDisk = "" }},
 		{"system-is-data", func(b *Bundle) { b.SystemDisk = b.DataTemplate }},
 		{"wrong-digest", func(b *Bundle) { f := b.Files[b.Kernel]; f.SHA256 = "not-a-digest"; b.Files[b.Kernel] = f }},
-		{"missing-firmware", func(b *Bundle) { delete(b.Files, "firmware/bios-256k.bin") }},
+		{"missing-firmware", func(b *Bundle) {
+			for name := range b.Files {
+				if strings.HasPrefix(name, "firmware/") {
+					delete(b.Files, name)
+				}
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest := testBundle(t)
@@ -173,7 +192,8 @@ func TestCommandAndStateImage(t *testing.T) {
 		t.Fatalf("second owner: %v", err)
 	}
 	cmd := b.command(state, 12340, 0, acceleratorTCG)
-	if cmd.Path != filepath.Join(filepath.Dir(manifest), "bin", "qemu-system-x86_64.exe") {
+	profile := runtimeProfiles[expectedArchitecture]
+	if cmd.Path != filepath.Join(filepath.Dir(manifest), "bin", profile.qemuExecutable) {
 		t.Fatal("unexpected executable")
 	}
 	joined := strings.Join(cmd.Args, " ")
@@ -181,7 +201,11 @@ func TestCommandAndStateImage(t *testing.T) {
 		t.Fatal("ordinary bundle unexpectedly changed network policy")
 	}
 	b.ControlProtocol = 1
-	if args := strings.Join(b.command(state, 12340, 40123, acceleratorWHPX).Args, " "); !strings.Contains(args, "-fw_cfg name=opt/amdl/music-dns-port,string=40123") || !strings.Contains(args, "-accel whpx,kernel-irqchip=off") {
+	whpxArgs := "-accel whpx,kernel-irqchip=off"
+	if expectedArchitecture == "arm64" {
+		whpxArgs = "-accel whpx"
+	}
+	if args := strings.Join(b.command(state, 12340, 40123, acceleratorWHPX).Args, " "); !strings.Contains(args, "-fw_cfg name=opt/amdl/music-dns-port,string=40123") || !strings.Contains(args, whpxArgs) {
 		t.Fatal("missing private DNS bridge bootstrap")
 	}
 	b.Isolated = true
@@ -204,7 +228,11 @@ func TestCommandAndStateImage(t *testing.T) {
 	if !strings.Contains(joined, "-accel tcg,tb-size=64 ") || !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:12340-:12340") || !strings.Contains(joined, "file=data.img,format=raw,if=none,id=userdata") {
 		t.Fatalf("incorrect command: %s", joined)
 	}
-	for _, part := range []string{"model=virtio-net-pci", "serial=amdl-data", "system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on", "serial=amdl-system"} {
+	networkDevice := "model=virtio-net-pci"
+	if expectedArchitecture == "arm64" {
+		networkDevice = "-device virtio-net-device,netdev=guestnet"
+	}
+	for _, part := range []string{networkDevice, "serial=amdl-data", "system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on", "serial=amdl-system"} {
 		if !strings.Contains(joined, part) {
 			t.Fatalf("missing disk or network constraint %s", part)
 		}
@@ -291,7 +319,7 @@ func TestDeepWindowsInputPath(t *testing.T) {
 	short := b.runtimeInputsDirectory("C:\\state")
 	deep := "C:\\" + strings.Repeat("x", 165)
 	compact := b.runtimeInputsDirectory(deep)
-	if len(short) != 72 || len(compact) != 54 || len(filepath.Join(deep, compact, "firmware", "linuxboot_dma.bin")) >= 260 {
+	if len(short) != 72 || len(compact) != 54 || len(filepath.Join(deep, compact, "firmware", testFirmwareFile(expectedArchitecture))) >= 260 {
 		t.Fatalf("unexpected cache names %q %q", short, compact)
 	}
 	cmd := b.command(deep, 12340, 0, acceleratorTCG)
@@ -326,6 +354,9 @@ func TestRuntimeInputsCancellationAndUnexpectedDirectory(t *testing.T) {
 func (p *fakeProcess) Done() <-chan struct{} { return p.done }
 func (p *fakeProcess) Stop() error           { p.once.Do(func() { close(p.done) }); return nil }
 func (p *fakeProcess) Err() error            { return nil }
+func (p *fakeProcess) GuestMachine() string {
+	return runtimeProfiles[expectedArchitecture].guestMachine
+}
 
 type fakeStatus func(context.Context) (wrapperlite.Status, error)
 
