@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; frame-src 'none'; img-src 'self' data: amdl-artwork: https://*.mzstatic.com; media-src blob: http://127.0.0.1:* https://*.mzstatic.com https://audio-ssl.itunes.apple.com; style-src 'self'; script-src 'self'"><title>Music</title><link rel="stylesheet" href="native.css"><link rel="stylesheet" href="native-shell.css"><link rel="stylesheet" href="native-motion.css"><link rel="stylesheet" href="native-covers.css"><link rel="stylesheet" href="native-player.css"><link rel="stylesheet" href="native-appearance.css"><script src="native-appearance.js"></script></head>
 <body class="native-shell">
+<img id="release-background" class="release-tint" alt="" hidden>
 <header id="app-header">
   <div class="window-brand"><button id="browse-back" type="button" aria-label="返回上一页" title="返回上一页（Esc）" disabled><span data-icon="back"></span></button><img class="brand-mark" src="../assets/app-icon.png" alt="" width="24" height="24"><span class="app-name">Music 下载器</span><button id="nav-toggle" aria-label="展开侧边栏" aria-expanded="false" title="切换侧边栏"><span data-icon="sidebar"></span></button></div>
   <div class="app-header-right">
@@ -63,7 +64,7 @@
   <defs>
     <filter id="dock-refraction" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <feImage id="dock-map" preserveAspectRatio="none" result="lens"/>
-      <feDisplacementMap in="SourceGraphic" in2="lens" scale="18" xChannelSelector="R" yChannelSelector="G"/>
+      <feDisplacementMap in="SourceGraphic" in2="lens" scale="22" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
   </defs>
 </svg>

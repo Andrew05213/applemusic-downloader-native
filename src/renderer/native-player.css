@@ -8,8 +8,8 @@
   margin-inline:auto;max-width:1380px;padding:9px 18px 9px 10px;
   border:1px solid transparent;border-radius:28px;
   background:transparent;backdrop-filter:none;box-shadow:none;view-transition-name:none;
-  --glass-tint:#16161c6b;
-  --glass-optics:blur(11px) saturate(1.7) brightness(.78);
+  --glass-tint:#16161c5c;
+  --glass-optics:blur(9px) saturate(1.65) brightness(.74);
   --glass-edge:#ffffff32;
   --glass-shadow:0 12px 30px #0003,0 2px 5px #0002;
 }
@@ -137,22 +137,37 @@
 #player #play-rate::picker(select) {min-width:118px}
 #player #stop-playback {color:#c4c4cc}
 #play-queue {
-  position:fixed;inset:auto 18px 104px auto;margin:0;width:min(386px,calc(100vw - 36px));
-  padding:10px;border:0;border-radius:22px;color:#fafafa;background:#22222beb;
-  backdrop-filter:blur(24px) saturate(1.5);box-shadow:0 14px 46px #0004;
+  position:fixed;inset:68px 16px 100px auto;margin:0;width:min(364px,calc(100vw - 32px));height:auto;
+  padding:12px;border:0;border-radius:26px;color:#fafafa;background:#24242bc9;
+  backdrop-filter:blur(34px) saturate(1.5);box-shadow:0 14px 46px #0003;
 }
-:root[data-theme=light] #play-queue {color:#202027;background:#fffffff2}
+#play-queue:popover-open {display:flex;flex-direction:column}
+body:has(#player.expanded) #play-queue {bottom:16px}
+:root[data-theme=light] #play-queue {color:#202027;background:#ffffffe0}
+#play-queue header {border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);margin-bottom:6px}
 #play-queue header,#queue-rows>div {display:flex;align-items:center;gap:4px;padding:4px;border-radius:12px}
 #play-queue strong {margin:0 auto 0 10px;font-size:17px}
 #play-queue button {padding:7px 10px;background:none;color:inherit;border-radius:10px}
 #play-queue button:enabled:hover,#queue-rows [aria-current] {background:color-mix(in srgb,currentColor 8%,transparent)}
-#queue-rows {max-height:min(56vh,calc(100vh - 190px));overflow:auto;overscroll-behavior:contain}
+#queue-rows {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;overflow-anchor:none}
+#queue-rows>div {height:60px}
+#queue-rows button:first-child span {display:block;overflow:hidden;text-overflow:ellipsis}
+#queue-rows button:first-child span+span {font-size:12px;opacity:.7;margin-top:3px}
+#queue-rows [aria-current] small {color:#ff8da2}
+:root[data-theme=light] #queue-rows [aria-current] small {color:var(--accent)}
 #queue-rows button:first-child {text-align:left;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #queue-rows small {margin-right:10px;color:var(--accent,currentColor)}
 #play-queue #hide-queue,#queue-rows button:not(:first-child) {font-size:18px;line-height:1}
 @media (prefers-reduced-motion:no-preference) {
-  #play-queue:popover-open {animation:queue-in 210ms var(--motion-ease)}
-  @keyframes queue-in {from {opacity:0;translate:0 8px;scale:.985}}
+  #play-queue {
+    opacity:0;translate:44px 0;
+    transition:opacity 160ms ease-in,translate 200ms ease-in,display 200ms allow-discrete,overlay 200ms allow-discrete;
+  }
+  #play-queue:popover-open {opacity:1;translate:0;transition:opacity 200ms ease-out,translate 340ms var(--motion-ease)}
+  @starting-style {#play-queue:popover-open {opacity:0;translate:64px 0}}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+  #play-queue,:root[data-theme=light] #play-queue {background:Canvas;color:CanvasText;backdrop-filter:none}
 }
 @media(max-width:850px){#player.expanded #track-volume {display:none}}
 @media(max-width:470px){#player.expanded .sound{justify-content:center}}
@@ -216,14 +231,14 @@ body:has(#player.expanded) {overflow:hidden}
 
 #player.expanded #lyrics-panel {display:block;position:relative;height:100%;min-height:0;width:100%;max-width:none}
 #lyric-lines {position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;
-  mask-image:linear-gradient(transparent,#000 15%,#000 81%,transparent);
+  mask-image:linear-gradient(transparent,#0009 13%,#000 30%,#000 66%,#0009 83%,transparent);
   font:650 clamp(23px,min(2.55vw,4.6vh),52px)/1.36 "Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif;
   color:#ffffff68}
 #lyric-lines::before,#lyric-lines::after {content:"";display:block;height:45%}
 #lyric-lines::after {height:55%}
 #player #lyric-lines>* {display:block;margin:0;padding:clamp(10px,1.65vh,24px) .16em;height:auto;width:100%;background:none;
   font:inherit;text-align:start;letter-spacing:-.012em;overflow-wrap:anywhere;text-wrap:balance;color:inherit;transform-origin:left center}
-#player #lyric-lines [data-near="1"] {color:#ffffff92}
+#player #lyric-lines [data-near="1"] {color:#ffffffa3}
 #player #lyric-lines [data-near="2"] {color:#ffffff7a}
 #player #lyric-lines.manual button:not([aria-current]) {color:#ffffffbf}
 #player #lyric-lines button:is(:hover,:focus-visible):not([aria-current]) {background:#ffffff0d;color:#ffffffe8}
@@ -276,6 +291,12 @@ body:has(#player.expanded) {overflow:hidden}
   #player.expanded .now-meta{margin:10px 0 0}
 }
 @media(prefers-reduced-motion:no-preference){
+  #player #follow-line:not([hidden]) {animation:follow-in 210ms var(--motion-ease)}
+  @keyframes follow-in {from{opacity:0;translate:0 6px;scale:.97}}
+  #player :is(#toggle-track,#mute-track) [data-icon] {animation:control-in 160ms var(--motion-ease)}
+  @keyframes control-in {from{opacity:.45;scale:.82}}
+  #player #lyric-lines .interlude {transition:opacity 250ms ease}
+  #player #lyric-lines button:active {scale:.975;transition-duration:90ms}
   #player.expanded :is(.now-meta,.transport,#lyrics-panel) {animation:now-enter 440ms var(--motion-ease) backwards}
   #player.expanded .transport {animation-delay:45ms}
   #player.expanded #lyrics-panel {animation-delay:85ms}
@@ -287,7 +308,7 @@ body:has(#player.expanded) {overflow:hidden}
   @keyframes drift {from{translate:-4% 3%;rotate:-6deg}to{translate:5% -4%;rotate:7deg}}
   @keyframes eddy {from{translate:4% -5%;rotate:150deg}to{translate:-8% 6%;rotate:215deg}}
   #player #lyric-lines button {transition:color 310ms ease,scale 440ms var(--motion-ease),filter 280ms ease,background-color 140ms ease}
-  #player #lyric-lines:not(.manual) button:not([aria-current],:hover,:focus-visible) {scale:.945}
+  #player #lyric-lines:not(.manual) button:not([aria-current],:hover,:focus-visible) {scale:.922}
   #player #lyric-lines:not(.manual) button[data-near="1"]:not(:hover,:focus-visible) {scale:.965}
   #player #lyric-lines .interlude[aria-current] i {animation:breath 1.45s ease-in-out infinite both}
   #player #lyric-lines .interlude[aria-current] i:nth-child(2) {animation-delay:160ms}

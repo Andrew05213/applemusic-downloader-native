@@ -132,6 +132,21 @@ test('editing the live queue preserves audio and Escape closes only the list',as
   await expect(page.locator('#player')).toHaveClass(/expanded/);
 });
 
+test('queue edits slide the remaining rows without restarting playback',async ({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#show-queue').click();
+  const rows=page.locator('#queue-rows');
+  await expect(rows.locator('div')).toHaveCount(6);
+  const removeFirst = () => rows.evaluate(list=>{
+    list.children[0].lastChild.click();
+    return list.children[0].getAnimations().some(a=>a.effect.getKeyframes()[0].translate);
+  });
+  expect(await removeFirst()).toBe(true);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  expect(await removeFirst()).toBe(false);
+  await expect(page.locator('#audio')).toHaveJSProperty('currentTime',9);
+});
+
 test('appending a repeat keeps its own queue position and advances on full playback',async ({page})=>{
   await openPlayerFixture(page);
   await page.locator('#show-queue').click();
@@ -308,6 +323,74 @@ test('syllables follow audio time through holds, reverse seeks, interludes and r
   await expect(page.locator('#follow-line')).toBeHidden();
 });
 
+test('clicks seek immediately but the lyric viewport glides and can reverse mid-flight', async ({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#open-player').click();
+  await expectCentered(page);
+  // Use both synchronous timeupdate and a later seeked, as the audio backend
+  // may report a seek before or after the handler returns.
+  const result=await page.evaluate(async()=>{
+    const audio=document.querySelector('#audio'), lines=document.querySelector('#lyric-lines');
+    const buttons=lines.querySelectorAll('button');
+    Object.defineProperty(audio,'seeking',{configurable:true,value:true});
+    const before=lines.scrollTop;
+    buttons[6].click();
+    const initial=lines.scrollTop, time=audio.currentTime;
+    Object.defineProperty(audio,'seeking',{value:false});
+    audio.dispatchEvent(new Event('seeked'));
+    for(let i=0;i<5 && lines.scrollTop===initial;i++) await new Promise(requestAnimationFrame);
+    const during=lines.scrollTop;
+    const end=buttons[6].offsetTop+buttons[6].offsetHeight/2-lines.clientHeight*.45;
+    buttons[1].click();
+    return {before,initial,time,during,end,reversed:lines.scrollTop};
+  });
+  expect(result.time).toBe(24);
+  expect(result.initial).toBe(result.before);
+  expect(result.during).toBeGreaterThan(result.before);
+  expect(result.during).toBeLessThan(result.end);
+  expect(result.reversed).toBe(result.during);
+  await expect(page.locator('#audio')).toHaveJSProperty('currentTime',4);
+  await expectCentered(page);
+});
+
+test('scrubbing, manual takeover and returning to a paused lyric keep the visible position',async ({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#open-player').click();
+  await page.locator('#toggle-track').click();
+  await expectCentered(page);
+  const lines=page.locator('#lyric-lines');
+  const result=await lines.evaluate(async el=>{
+    const seek=document.querySelector('#seek');
+    const before=el.scrollTop;
+    for (const value of [16,20,24]) {
+      seek.value=value;
+      seek.dispatchEvent(new Event('input'));
+    }
+    const start=el.scrollTop;
+    await new Promise(requestAnimationFrame);
+    el.dispatchEvent(new WheelEvent('wheel'));
+    el.scrollTop=50;
+    for(let i=0;i<3;i++) await new Promise(requestAnimationFrame);
+    const stopped=el.scrollTop;
+    document.querySelector('#follow-line').click();
+    return {before,start,stopped,resume:el.scrollTop};
+  });
+  expect(result.start).toBe(result.before);
+  expect(result.stopped).toBe(50);
+  expect(result.resume).toBe(50);
+  await expect(page.locator('#audio')).toHaveJSProperty('paused',true);
+  await expect(page.locator('#audio')).toHaveJSProperty('currentTime',24);
+  await expectCentered(page);
+  await lines.locator('button').first().evaluate(button=>button.click());
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expectCentered(page);
+  expect(await lines.evaluate(el=>{
+    const before=el.scrollTop;
+    el.querySelector('button:last-child').click();
+    return el.scrollTop-before;
+  })).toBeGreaterThan(100);
+});
+
 test('a fast phrase carries the previous lyric glide forward instead of snapping', async ({page}) => {
   await openPlayerFixture(page);
   await page.locator('#open-player').click();
@@ -362,7 +445,7 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
   expect(await page.evaluate(()=>window.captionMode)).toBe('light');
   expect(await page.evaluate(()=>document.getElementById('audio')===window.sameAudio)).toBe(true);
   await page.setViewportSize({width:1440,height:900});
-  await expect(page.locator('.release-hero .detail-artist')).toHaveCSS('color','rgb(255, 131, 155)');
+  await expect(page.locator('.release-hero .detail-artist')).toHaveCSS('color','rgb(29, 29, 32)');
   await page.screenshot({path:info.outputPath('bottom.png'),animations:'disabled'});
   await page.locator('#show-lyrics').click();
   await page.locator('#next-track').click();
@@ -403,10 +486,14 @@ test('missing motion keeps a static cover and detail actions in view at all widt
   await expect(page.locator('.release-hero .release-cover img')).toBeVisible();
   await expect(page.locator('video,.cover-toggle')).toHaveCount(0);
   await expect(page.locator('.track-list .track-row')).toHaveCount(6);
+  await expect(page.locator('#release-background')).toBeVisible();
+  await expect(page.locator('.track-list .artist').first()).toBeHidden();
   for (const width of [1280,800,390]) {
     await page.setViewportSize({width,height:850});
     await expect(page.locator('.release-hero [data-download]')).toBeInViewport();
     expect(await page.locator('.release-hero').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({path:info.outputPath('detail-'+width+'.png'), animations:'disabled'});
   }
+  await page.locator('[data-view="tasks"]').click();
+  await expect(page.locator('#release-background')).toBeHidden();
 });

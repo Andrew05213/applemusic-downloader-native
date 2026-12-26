@@ -71,7 +71,7 @@
     const silent = audio.muted || audio.volume === 0;
     $('mute-track').setAttribute('aria-label', silent ? '取消静音' : '静音');
     root.classList.toggle('muted', silent);
-    if (expanded) syncLyrics();
+    if (expanded && !writingSeek) syncLyrics();
   }
   for (const event of ['timeupdate','durationchange','seeked','playing','pause','ended','volumechange','emptied','loadedmetadata']) {
     audio.addEventListener(event,update);
@@ -88,29 +88,82 @@
     else audio.muted = !audio.muted;
   };
   $('track-volume').oninput = event => { audio.volume = event.target.valueAsNumber; audio.muted = false; };
+  // Some backends dispatch timeupdate during the assignment. Commit the audio
+  // position immediately, but choose the visual destination only once.
+  let writingSeek = false;
+  function seekTo(seconds) {
+    writingSeek = true;
+    try { audio.currentTime = seconds; }
+    finally { writingSeek = false; }
+    if (expanded) follow();
+  }
   seek.oninput = () => {
-    if (!seek.disabled) { audio.currentTime = seek.valueAsNumber; fill(seek); follow(); }
+    if (!seek.disabled) { seekTo(seek.valueAsNumber); fill(seek); }
   };
   new MutationObserver(() => { $('now-status').textContent = $('player-status').textContent; })
     .observe($('player-status'), {childList:true,characterData:true,subtree:true});
 
   // The audio clock is authoritative, including pause, rate changes and seeks.
-  // Move the viewport once; animate only the rows around the new focal line.
+  // Natural line changes stagger a few rows. For interactive seeks move the
+  // actual scroll position instead: the visible text stays clickable in flight.
   const spring = 'linear(0, .06 5%, .24 12%, .48 20%, .74 32%, .91 46%, .98 61%, 1 78%, 1)';
   let frameID;
+  let glide;
+  function stopGlide() {
+    if (glide) cancelAnimationFrame(glide.frame);
+    glide = null;
+  }
+  function glideTo(target) {
+    if (glide?.target === target) return;
+    const from = lines.scrollTop;
+    const delta = target - from;
+    const velocity = glide?.velocity || 0;
+    stopGlide();
+    if (Math.abs(delta)<1) return;
+    // Critically damped travel. Preserve velocity on repeated scrubs, but
+    // brake on reversal. Position is sampled from the clock, not frame count.
+    const duration = Math.min(620, 330+Math.sqrt(Math.abs(delta))*10);
+    const rate = 8/duration;
+    const launch = Math.min(1,Math.max(0,velocity/(delta*rate)));
+    const start = performance.now();
+    const move = glide = {target,velocity:launch*delta*rate};
+    function tick(now) {
+      if (move!==glide) return;
+      const elapsed = Math.max(0,now-start);
+      if (elapsed>=duration) {
+        lines.scrollTop = target;
+        glide = null;
+        return;
+      }
+      const t = elapsed*rate, decay = Math.exp(-t);
+      move.velocity = delta*rate*(launch+(1-launch)*t)*decay;
+      lines.scrollTop = target - delta*(1+(1-launch)*t)*decay;
+      move.frame = requestAnimationFrame(tick);
+    }
+    move.frame = requestAnimationFrame(tick);
+  }
   const shifting = new Map();
   function settle() {
+    stopGlide();
     for (const {motion} of shifting.values()) motion.cancel();
     shifting.clear();
   }
-  function centerLine(instant = false) {
+  function centerLine(mode = 'auto') {
     if (manual || !expanded || !items.length) return;
     const old = lines.scrollTop;
     const line = items[index]?.element;
-    lines.scrollTop = line ? line.offsetTop + line.offsetHeight / 2 - lines.clientHeight * .45 : 0;
+    const target = line ? line.offsetTop + line.offsetHeight / 2 - lines.clientHeight * .45 : 0;
+    if (mode==='instant' || reduced.matches || document.hidden) {
+      settle();
+      lines.scrollTop = target;
+      return;
+    }
+    if (mode==='glide' || glide || audio.seeking || !line || Math.abs(target-old)>lines.clientHeight/3) {
+      return glideTo(target);
+    }
+    lines.scrollTop = target;
     const delta = lines.scrollTop - old;
-    if (instant || reduced.matches || audio.seeking || !line || Math.abs(delta)<1 ||
-        Math.abs(delta)>lines.clientHeight/3) return settle();
+    if (Math.abs(delta)<1) return;
     // Fast phrases can start mid-glide. Carry the remaining offset into the
     // next move instead of snapping the rows to the previous target first.
     const offsets = new Map();
@@ -122,7 +175,7 @@
     }
     settle();
     const phrase = (items[index+1]?.start - items[index].start) / audio.playbackRate;
-    const glide = Math.min(570, Math.max(190, (phrase || 800)*.82));
+    const lineDuration = Math.min(610, Math.max(190, (phrase || 800)*.82));
     for (let i = Math.max(0,index-6); i <= Math.min(index+6,items.length-1); i++) {
       const row = items[i].element;
       const previous = offsets.get(row);
@@ -131,8 +184,8 @@
       // Critically damped displacement: the outgoing line leads, following
       // lines settle progressively later. Never stall a moving line on retarget.
       const depth = Math.min(4, Math.max(-1,(i-index)*Math.sign(delta)));
-      const duration = glide*(1+depth*.055);
-      const delay = previous?.speed ? 0 : (depth+1)*glide*.038;
+      const duration = lineDuration*(1+depth*.055);
+      const delay = previous?.speed ? 0 : (depth+1)*lineDuration*.048;
       const rate = 8/duration;
       const launch = Math.min(1,Math.max(0,(previous?.speed || 0)/(distance*rate)));
       const samples = Array.from({length:33},(_,n)=>{
@@ -144,27 +197,29 @@
       shifting.set(row,{motion,distance,rate,launch});
     }
   }
-  function follow() {
+  function follow(mode = 'glide') {
     manual = false;
     lines.classList.remove('manual');
     $('follow-line').hidden = true;
-    syncLyrics(true);
-    centerLine(true);
+    const before = index;
+    syncLyrics(mode);
+    if (before===index) centerLine(mode);
   }
   function manualScroll() {
     if (!items.length || manual) return;
-    settle();
+    // Let the current row offsets finish instead of snapping them to zero.
+    stopGlide();
     manual = true;
     lines.classList.add('manual');
     $('follow-line').hidden = false;
   }
-  $('follow-line').onclick = follow;
+  $('follow-line').onclick = () => follow();
   lines.addEventListener('wheel',manualScroll,{passive:true});
   lines.addEventListener('touchmove',manualScroll,{passive:true});
   lines.addEventListener('keydown',e => {
     if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manualScroll();
   });
-  new ResizeObserver(() => centerLine(true)).observe(lines);
+  new ResizeObserver(() => centerLine('instant')).observe(lines);
 
   function paintWords(line, ms) {
     if (!line?.words.length) return;
@@ -184,7 +239,7 @@
   }
   // Only a small window around the current cue needs distance styling.
   const lyricRadius = 4;
-  function syncLyrics(instant = false) {
+  function syncLyrics(mode = 'auto') {
     const ms = audio.currentTime*1000;
     let lo = 0, hi = items.length;
     while (lo < hi) {
@@ -202,7 +257,7 @@
         items[i]?.element.setAttribute('data-near',String(Math.abs(i-index)));
       }
       items[index]?.element.setAttribute('aria-current','true');
-      centerLine(instant);
+      centerLine(mode);
     }
     paintWords(items[index],ms);
   }
@@ -219,18 +274,25 @@
   }
   for (const name of ['playing','pause','ended','emptied']) audio.addEventListener(name,runClock);
   audio.addEventListener('waiting',()=>{cancelAnimationFrame(frameID);root.classList.remove('flowing');});
-  document.addEventListener('visibilitychange',runClock);
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) centerLine('instant');
+    runClock();
+  });
   reduced.addEventListener('change',()=>{
     settle();
     for (const row of items) for (const word of row.words) {
       word.span.removeAttribute('style');
       word.progress = undefined;
     }
-    if (expanded) syncLyrics(true);
+    if (expanded) {
+      syncLyrics('instant');
+      centerLine('instant');
+    }
     runClock();
   });
 
   function renderLyrics(rows) {
+    settle();
     index = -1;
     items = [];
     lines.replaceChildren();
@@ -269,8 +331,7 @@
       if (timed) {
         line.onclick = () => {
           if (Number.isFinite(audio.duration) && start/1000 < audio.duration) {
-            audio.currentTime = start / 1000;
-            follow();
+            seekTo(start/1000);
           }
         };
         items.push(row);
@@ -284,11 +345,11 @@
       msg.textContent = '暂无歌词';
       lines.append(msg);
     }
-    follow();
+    follow('instant');
     runClock();
   }
   async function loadLyrics(entry) {
-    if (entry.loaded) { follow(); runClock(); return; }
+    if (entry.loaded) { follow('instant'); runClock(); return; }
     lines.textContent = '正在载入歌词…';
     const {item,region} = entry;
     let rows = [];
@@ -302,6 +363,8 @@
     if (entry !== current || !expanded) return;
     entry.loaded = !!rows.length;
     renderLyrics(rows);
+    if (entry.changed) window.nativeMotion?.enter(lines,'content');
+    entry.changed = false;
   }
 
   // Analyse a copy of the current stream. Never route the player's output
@@ -431,10 +494,39 @@
   $('open-player').onclick = $('show-lyrics').onclick = () => expand(true);
   $('collapse-player').onclick = () => expand(false);
   const panel = $('play-queue'), rows = $('queue-rows');
+  // Each occurrence has its own song object, even when IDs repeat. Measure
+  // just the visible slice so editing a long playlist doesn't force a scan.
+  function visibleQueueRows() {
+    const height = rows.firstElementChild?.offsetHeight;
+    if (!height) return [];
+    const start = Math.max(0,Math.floor(rows.scrollTop/height)-1);
+    const end = Math.min(rows.childElementCount,Math.ceil((rows.scrollTop+rows.clientHeight)/height)+1);
+    const visible = [];
+    for (let i=start;i<end;i++) visible.push(rows.children[i]);
+    return visible;
+  }
+  function queuePositions() {
+    return new Map(visibleQueueRows().map(row=>[row.song,row.getBoundingClientRect().top]));
+  }
+  function moveQueueRows(before) {
+    const limit = rows.clientHeight/3;
+    const moves = visibleQueueRows().map(row=>[row,before.get(row.song)-row.getBoundingClientRect().top]);
+    for (const [row,dy] of moves) {
+      if (!Number.isFinite(dy) || Math.abs(dy)<1) continue;
+      const shift = Math.max(-limit,Math.min(limit,dy));
+      row.animate([{translate:'0 '+shift+'px',opacity:dy===shift?1:.4},{translate:'0 0',opacity:1}],
+        {duration:280,easing:'cubic-bezier(.2,0,0,1)'});
+    }
+  }
+  reduced.addEventListener('change',()=>{
+    if (reduced.matches) for (const row of visibleQueueRows()) {
+      for (const animation of row.getAnimations()) animation.cancel();
+    }
+  });
   function cue(song) {
     if (song && current) current.play(song,current.queue,current.region,song!==current.item);
   }
-  function refreshQueue() {
+  function refreshQueue(focusIndex) {
     const {queue,pos} = current;
     for (const [id,delta] of [['previous-track',-1],['next-track',1]]) {
       const target = queue[pos+delta];
@@ -443,9 +535,11 @@
     }
     $('clear-upcoming').disabled = pos===queue.length-1;
     if (!panel.matches(':popover-open')) return;
+    const before = focusIndex!=null && !reduced.matches ? queuePositions() : null;
     const fragment = document.createDocumentFragment();
     queue.forEach((song,i)=>{
       const row = document.createElement('div');
+      row.song = song;
       if (i===pos) row.setAttribute('aria-current','true');
       function action(text,label,fn) {
         const button = document.createElement('button');
@@ -454,9 +548,15 @@
         button.setAttribute('aria-label',label);
         button.onclick = fn;
         row.append(button);
+        return button;
       }
       const title = [song.title,song.artist].filter(Boolean).join(' · ');
-      action(title,(i===pos?'正在播放 ':'播放 ')+title,()=>cue(song));
+      const songButton = action('',(i===pos?'正在播放 ':'播放 ')+title,()=>cue(song));
+      for (const text of [song.title,song.artist]) {
+        const line = document.createElement('span');
+        line.textContent = text || '';
+        songButton.append(line);
+      }
       if (i===pos) {
         const badge=document.createElement('small');
         badge.textContent='当前';
@@ -464,27 +564,30 @@
       } else {
         if (i>pos+1) action('↑','下一首播放 '+song.title,()=>{
           queue.splice(pos+1,0,queue.splice(i,1)[0]);
-          refreshQueue();
-          rows.children[pos+1].firstChild.focus();
+          refreshQueue(pos+1);
         });
         action('×','移除 '+song.title,()=>{
           queue.splice(i,1);
           if (i<pos) current.pos--;
-          refreshQueue();
-          rows.children[Math.min(i,queue.length-1)].firstChild.focus();
+          refreshQueue(Math.min(i,queue.length-1));
         });
       }
       fragment.append(row);
     });
     rows.replaceChildren(fragment);
+    if (focusIndex!=null) {
+      const focused = rows.children[focusIndex];
+      focused.firstChild.focus({preventScroll:true});
+      focused.scrollIntoView({block:'nearest',behavior:reduced.matches?'instant':'smooth'});
+      if (before) moveQueueRows(before);
+    }
   }
   $('clear-upcoming').onclick = ()=>{
     current.queue.splice(current.pos+1);
-    refreshQueue();
-    rows.children[current.pos].firstChild.focus();
+    refreshQueue(current.pos);
   };
   panel.ontoggle = ()=>{
-    if (!current || !panel.matches(':popover-open')) return rows.replaceChildren();
+    if (!current || !panel.matches(':popover-open')) return;
     refreshQueue();
     rows.children[current.pos].scrollIntoView({block:'center'});
   };
@@ -520,14 +623,17 @@
       }
       if (!$('dock-map').hasAttribute('href')) prepareGlass();
       const pos = queue.includes(item) ? queue.indexOf(item) : queue.findIndex(song=>song.id===item.id);
-      current = {item,region,art,play,queue:pos<0?[item]:queue.slice(),pos:Math.max(0,pos)};
+      const changed = !!current;
+      current = {item,region,art,play,queue:pos<0?[item]:queue.slice(),pos:Math.max(0,pos),changed:changed && expanded};
       index = -1;
       items = [];
       lines.classList.remove('manual');
       lines.replaceChildren();
       $('follow-line').hidden = true;
       refreshQueue();
-      rows.children[current.pos]?.scrollIntoView({block:'nearest'});
+      if (panel.matches(':popover-open')) {
+        rows.children[current.pos]?.scrollIntoView({block:'nearest',behavior:reduced.matches?'instant':'smooth'});
+      }
       if (expanded) display();
       else {
         // Tint the dock with the same static artwork as the mini cover.
@@ -537,6 +643,7 @@
         if (art) tint.src = art;
         else tint.removeAttribute('src');
       }
+      if (changed) window.nativeMotion?.enter(expanded ? $('now-title').parentElement : $('player-title').parentElement,'content');
       update();
     },
     close() {

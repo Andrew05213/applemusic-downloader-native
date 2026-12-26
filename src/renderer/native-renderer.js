@@ -374,6 +374,15 @@
       content.append(overview);
     }
   }
+  // Keep the wash outside animated catalog containers, including when a
+  // detached navigation snapshot is restored without rebuilding the hero.
+  new MutationObserver(()=>{
+    const tint = $('release-background');
+    const src = $('catalog-content').querySelector('.release-hero .release-cover img')?.getAttribute('src');
+    tint.hidden = !src;
+    if (!src) tint.removeAttribute('src');
+    else if (src!==tint.getAttribute('src')) tint.src=src;
+  }).observe($('catalog-content'),{childList:true});
   function detailHeader(item, tracks = []) {
     const hero = node('div', undefined, 'detail-hero release-hero');
     hero.resource = item;
@@ -381,11 +390,6 @@
     const poster = image(item.artwork);
     poster.loading = 'eager';
     cover.append(poster);
-    if (poster.src) {
-      const tint = poster.cloneNode();
-      tint.className = 'release-tint';
-      hero.append(tint);
-    }
     window.nativeCovers.detail(cover, item, $('region').value);
     const info = node('div', undefined, 'detail-info');
     const type = {albums:'专辑', songs:'歌曲', playlists:'歌单', 'library-playlists':'歌单', 'music-videos':'音乐视频'}[item.type];
@@ -532,7 +536,16 @@
           content.append(detailHeader(data.resource, data.tracks || []), node('div', undefined, 'track-list'), node('p', '', 'detail-metadata'), related);
           void relatedWorks(data.resource, related, generation);
         }
-        const list = content.querySelector('.track-list'); const start = list.childElementCount; for (const [index, item] of (data.tracks || []).entries()){const row=track(item,start+index);row.dataset.duration=String(Math.max(0,item.duration||0));list.append(row);}drawDetailMetadata(content);
+        const list = content.querySelector('.track-list');
+        const start = list.childElementCount;
+        const release = content.querySelector('.release-hero')?.resource;
+        for (const [index,item] of (data.tracks || []).entries()) {
+          const row=track(item,start+index);
+          if (release?.type==='albums' && release.artist && item.artist===release.artist) row.classList.add('album-artist');
+          row.dataset.duration=String(Math.max(0,item.duration||0));
+          list.append(row);
+        }
+        drawDetailMetadata(content);
       } else {
         if(data.resource?.type==='artists'&&!append)artistHome(content,data);
         if(searchPage&&!append&&data.bestResults?.length){const section=node('section',undefined,'search-best');section.setAttribute('aria-label','最佳结果');section.append(node('h2','最佳结果'));const grid=node('div',undefined,'search-best-grid');for(const item of data.bestResults.slice(0,8))grid.append(searchBestCard(item));section.append(grid);content.append(section);}
