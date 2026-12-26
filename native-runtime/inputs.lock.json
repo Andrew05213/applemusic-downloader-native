@@ -16,6 +16,48 @@
     "cacheName": "qemu-w64-setup-20260811.exe",
     "sha512": "5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543"
   },
+  "arm64": {
+    "architecture": "arm64",
+    "wrapper": {
+      "repository": "https://github.com/Andrew05213/wrapper",
+      "branch": "windows-arm64",
+      "commit": "a557c75126289fa43360167b889e58bb79c3eb8d",
+      "url": "https://codeload.github.com/Andrew05213/wrapper/tar.gz/a557c75126289fa43360167b889e58bb79c3eb8d",
+      "cacheName": "wrapper-windows-arm64-a557c751.tar.gz",
+      "sha256": "212e002997d5a916dc1a24049ef31cde7037a77bcc129b274ad0ec2cde59e6e6",
+      "caBundleSHA256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285"
+    },
+    "rootfs": {
+      "release": "wrapper.arm64.latest",
+      "url": "https://github.com/SyngUp/wrapper/releases/download/wrapper.arm64.latest/Wrapper.arm64.latest.zip",
+      "cacheName": "Wrapper.arm64.latest.zip",
+      "sha256": "8de5da67e375038ff5a08761c71ccaf90ac5ec711a6d0924ba7328b5e116e0a6",
+      "upstreamCommit": "c0a456f578212ef77d53aa2b5ad8cfdfe25a63c2"
+    },
+    "kernel": {
+      "release": "6.12.118+deb13-arm64",
+      "package": "linux-image-6.12.118+deb13-arm64",
+      "version": "6.12.118-1",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/l/linux-signed-arm64/linux-image-6.12.118+deb13-arm64_6.12.118-1_arm64.deb",
+      "cacheName": "linux-image-6.12.118+deb13-arm64_6.12.118-1_arm64.deb",
+      "sha256": "e4326441e404a21af104a07bf207090737c1a276a30c67413c3548b764e4c050"
+    },
+    "busybox": {
+      "package": "busybox-static",
+      "version": "1:1.37.0-6+b9",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb",
+      "cacheName": "busybox-static_1.37.0-6+b9_arm64.deb",
+      "sha256": "c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c"
+    },
+    "qemu": {
+      "version": "11.2.0",
+      "url": "https://qemu.weilnetz.de/aarch64/2026/qemu-arm-setup-20261218.exe",
+      "cacheName": "qemu-arm-setup-20261218.exe",
+      "sha512": "99186d68e96f8924fcab15f33695ba87e2fa3eee0b4e9f9cf1be8e89b81650dfb823aad302e3764e606d490b5a3e2802b8290ca6825c46845b50a9f054b967da"
+    }
+  },
   "toolchain": {
     "definition": "native-runtime/toolchain/inputs.lock.json",
     "ndk": "23.1.7779620",

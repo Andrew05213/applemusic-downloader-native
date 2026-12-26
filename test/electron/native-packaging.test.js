@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');
 const root=path.resolve(__dirname,'../..');
+const {pe,PE_MACHINE}=require('./pe-fixture');
 
 test('native 1.0 and 1.1 versions are validated independently of public release permission',()=>{
  const vm=require('node:vm');const source=fs.readFileSync(path.join(root,'electron/native-version.js'),'utf8');
@@ -46,9 +47,16 @@ test('native installer offers a directory picker without changing per-user ident
  assert.match(template,/!ifdef allowToChangeInstallationDirectory[\s\S]*?!insertmacro MUI_PAGE_DIRECTORY/);
 });
 
+test('native builder config selects ARM64 Electron and a distinct installer artifact',()=>{
+ const result=require('node:child_process').spawnSync(process.execPath,['-e',"process.stdout.write(JSON.stringify(require('./electron-builder.native.cjs')))"],{cwd:root,env:{...process.env,AMDL_NATIVE_ARCH:'arm64'},encoding:'utf8',shell:false,windowsHide:true});
+ assert.equal(result.status,0);const config=JSON.parse(result.stdout);
+ assert.deepEqual(config.win.target[0].arch,['arm64']);
+ assert.equal(config.nsis.artifactName,'AppleMusicDownloader-${version}-Setup-arm64.${ext}');
+});
+
 test('native package resource receipt rejects changed content and public builds retain staging verification',async t=>{
  const os=require('node:os');const crypto=require('node:crypto');const {verifyReceipt}=require('../../electron/native-package');const directory=fs.mkdtempSync(path.join(os.tmpdir(),'native-resource-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
- fs.mkdirSync(path.join(directory,'bin'));fs.writeFileSync(path.join(directory,'bin/amdl-service.exe'),'fixture');const receipt={schemaVersion:1,version:require('../../package.json').version,publicReleaseAllowed:false,electronVersion:'45.0.0',ui:{},files:{'bin/amdl-service.exe':{sha256:crypto.createHash('sha256').update('fixture').digest('hex'),size:7}}};assert.equal(verifyReceipt(directory,receipt),true);fs.writeFileSync(path.join(directory,'bin/amdl-service.exe'),'changed');assert.throws(()=>verifyReceipt(directory,receipt),/identity_mismatch/);
+ fs.mkdirSync(path.join(directory,'bin'));fs.writeFileSync(path.join(directory,'bin/amdl-service.exe'),'fixture');const receipt={schemaVersion:1,architecture:'amd64',version:require('../../package.json').version,publicReleaseAllowed:false,electronVersion:'45.0.0',ui:{},files:{'bin/amdl-service.exe':{sha256:crypto.createHash('sha256').update('fixture').digest('hex'),size:7}}};assert.equal(verifyReceipt(directory,receipt),true);fs.writeFileSync(path.join(directory,'bin/amdl-service.exe'),'changed');assert.throws(()=>verifyReceipt(directory,receipt),/identity_mismatch/);
  const previous=process.env.AMDL_PUBLIC_RELEASE;process.env.AMDL_PUBLIC_RELEASE='1';try{await assert.rejects(require('../../electron-builder.native.cjs').beforePack(),error=>error.message!=='native_public_release_blocked');}finally{if(previous===undefined)delete process.env.AMDL_PUBLIC_RELEASE;else process.env.AMDL_PUBLIC_RELEASE=previous;}
 });
 test('native public gate still rejects when its policy is disabled',async()=>{
@@ -81,11 +89,11 @@ function freshnessFixture(t){
   const name=part+'/fixture.go';write(path.join(repository,'apple-music-downloader',name),'package fixture\n');sources[name]=hash(path.join(repository,'apple-music-downloader',name));
   write(path.join(repository,'apple-music-downloader',part,'excluded_test.go'),'not a production source');
  }
- write(path.join(repository,'node_modules/electron/dist/version'),'45.0.0');write(path.join(repository,'node_modules/electron/dist/electron.exe'),'fixture electron');
+ write(path.join(repository,'node_modules/electron/dist/version'),'45.0.0');write(path.join(repository,'node_modules/electron/dist/electron.exe'),pe(PE_MACHINE.amd64));
  for(const file of UI_FILES)write(path.join(repository,file),'fixture '+file);
  for(const file of ['qemu/qemu-system-x86_64.exe','qemu/share/bios-256k.bin','guest/vmlinuz','guest/initramfs.cpio.zst','guest/system.qcow2','guest/data.img','notices/wrapper-LICENSE'])write(path.join(bundle,file),file);
  write(path.join(bundle,'bundle.json'),JSON.stringify(makeManifest(bundle,{isolated:false})));
- const guestSource={goVersion:'go version '+agentLock.goVersion+' fixture/amd64',binarySHA256:'c'.repeat(64),sources};
+ const guestSource={goarch:'amd64',goVersion:'go version '+agentLock.goVersion+' fixture/amd64',binarySHA256:'c'.repeat(64),sources};
  write(path.join(bundle,'evidence/guest-agent-source.json'),JSON.stringify(guestSource));
  write(path.join(bundle,'evidence/toolchain-build.json'),JSON.stringify(toolchain));
  const evidence={schemaVersion:1,publicReleaseAllowed:false,sourceDateEpoch:inputs.sourceDateEpoch,toolchainID:toolchain.imageID,
@@ -215,4 +223,5 @@ test('installer audit accepts exactly one nested archive and rejects a missing p
  const os=require('node:os');const {selectPayload}=require('../../electron/audit-native-installer');const directory=fs.mkdtempSync(path.join(os.tmpdir(),'native-nested-payload-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  assert.throws(()=>selectPayload(directory),/payload_missing/);fs.mkdirSync(path.join(directory,'plugin'));const archive=path.join(directory,'plugin/app-64.7z');fs.writeFileSync(archive,'fixture');
  assert.deepEqual(selectPayload(directory),{layout:'nested_7z',payload:null,archive});fs.mkdirSync(path.join(directory,'other'));fs.writeFileSync(path.join(directory,'other/app-64.7z'),'fixture');assert.throws(()=>selectPayload(directory),/payload_missing/);
+ const arm=path.join(directory,'arm');fs.mkdirSync(path.join(arm,'plugin'),{recursive:true});const armArchive=path.join(arm,'plugin/app-arm64.7z');fs.writeFileSync(armArchive,'fixture');assert.deepEqual(selectPayload(arm),{layout:'nested_7z',payload:null,archive:armArchive});
 });

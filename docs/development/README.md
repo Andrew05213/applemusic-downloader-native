@@ -1,6 +1,6 @@
 # 从 clone 到运行与打包
 
-本指南面向 Windows x64。只需要标准开发工具，不需要旧仓库、维护者的 Docker 镜像、账号目录或已有 runtime。
+本指南面向 Windows x64 和 Windows 11 ARM64。只需要标准开发工具，不需要旧仓库、维护者的 Docker 镜像、账号目录或已有 runtime。Windows x64 开发机也可以交叉构建 ARM64 安装包。
 
 ## 1. 安装前置工具
 
@@ -60,6 +60,27 @@ npm run package:native
 首次打包还会从锁定来源预取 WinCodeSign、NSIS 及 NSIS resources，并核对归档和解包内容；传输失败会重试。无需从维护者机器复制 electron-builder 缓存。
 
 安装包未签名。正式发行还需[发布审核](../RELEASE.md)，不能把打包成功视为授权、真实账号或覆盖安装验收已完成。
+
+### Windows ARM64 构建
+
+ARM64 构建复用同一套 Go/Electron 界面，但会交叉编译 ARM64 后端与服务，组装 AArch64 Wrapper Lite guest，并使用 ARM64 Electron、ARM64 QEMU 与 winarm64 FFmpeg/FFprobe。可在 Windows x64 上执行：
+
+```powershell
+npm test
+npm run package:native:arm64
+```
+
+打包入口会在 `.artifacts/installers/<版本>-<唯一标识>/` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 SHA-256 和 `native-build-evidence.json`；`native-package.json` 与安装器审计会检查主程序、服务端、FFmpeg/FFprobe、QEMU 和 guest 的架构身份。在 Windows ARM64 实机上也可运行 `npm run setup:native:arm64` / `npm run dev:native:arm64`；x64 主机只能交叉构建，不能直接运行 ARM64 应用。
+
+ARM64 guest 构建输入、SyngUp AArch64 运行时、Debian arm64 内核和 BusyBox 均由 `native-runtime/inputs.lock.json` 的 `arm64` 节锁定。Docker 构建阶段仍使用 `linux/amd64` 工具链容器，使用 NDK r23b 的 `aarch64-linux-android22-clang++` 编译 Lite；Windows 阶段复用固定 x64 `qemu-img.exe` 生成架构无关的压缩 QCOW2 系统盘。
+
+Windows 11 ARM64 上默认优先尝试 WHPX，失败时自动回退到 TCG；可用 x64 QEMU 的 `aarch64` 模拟器执行 guest 冒烟：
+
+```powershell
+node test/native/native-arm64-guest-smoke.cjs <runtime目录> --qemu <qemu-system-aarch64.exe>
+```
+
+该冒烟验证 AArch64 内核、`virtio-mmio` 设备、只读系统盘、数据盘、guest agent 与 `/status`。物理 Windows ARM64 的 WHPX、真实账号登录、播放和下载仍需在 ARM64 实机验收。
 
 ## 工具链如何取得
 

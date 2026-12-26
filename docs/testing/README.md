@@ -58,6 +58,16 @@ go -C apple-music-downloader test -race ./internal/motionartwork
 
 CI 还用开发工具生成 4 秒、120 帧的合成 H.264/fMP4 HLS 输入，经原生下载器导出后完整解码；这项测试不使用账号或商业视频。`TestDownloadGeneratedArtworkFixture` 通过 `AMDL_ARTWORK_FIXTURE` 指定输入目录（内含 `index.m3u8`），可通过 `AMDL_ARTWORK_OUTPUT` 指定导出文件。未提供夹具时该项跳过，常规回归不受影响。生成和验证命令见 `.github/workflows/verify.yml`。
 
+## ARM64 guest 冒烟
+
+`npm run package:native:arm64` 生成的 ARM64 runtime 包含 `vmlinuz`、`initramfs.cpio.zst`、`system.qcow2`、`data.img` 和 ARM64 清单。可在 Windows x64 开发机上用 x64 QEMU 的 `qemu-system-aarch64.exe` 以 TCG 启动同一个 ARM64 guest；在 Windows 11 ARM64 上则直接使用 runtime 中的 ARM64 QEMU：
+
+```powershell
+node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> --qemu <qemu-system-aarch64.exe>
+```
+
+该脚本使用隔离数据盘与随机能力密钥，要求串口依次出现 `machine=aarch64`、`modules_ready`、`network_ready`、`state_mounted`、`service_start`，并验证 guest agent 的认证 `/status` 返回 `controlProtocol: 1`。它覆盖 AArch64 内核与 Lite 启动、VirtIO MMIO、只读系统盘和数据盘，不代替物理 Windows ARM64 的 WHPX、账号登录、播放或下载验收。
+
 ## 打包应用验收
 
 构建后使用以下工具和参数：

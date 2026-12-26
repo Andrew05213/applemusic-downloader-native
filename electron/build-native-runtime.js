@@ -6,6 +6,8 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const lock = require('../native-runtime/inputs.lock.json');
 const agentLock = require('../native-runtime/guest-agent.lock.json');
+const { normalizeNativeArch, qemuExecutable } = require('./native-arch');
+const { verifyPeMachine } = require('./native-pe');
 
 function digest(file, algorithm = 'sha256') {
   const hash = crypto.createHash(algorithm);
@@ -23,7 +25,25 @@ function verifyFile(file, algorithm, expected) {
   throw new Error('native_input_identity_mismatch');
 }
 
-function makeManifest(root,options={}) {
+function architectureSpec(arch) {
+  const selected = normalizeNativeArch(arch);
+  if (selected === 'arm64') {
+    return {
+      arch: selected, wrapper: lock.arm64.wrapper, qemu: lock.arm64.qemu,
+      dockerfile: 'Dockerfile.arm64', init: 'init-arm64', assembly: 'build-guest-arm64.sh',
+      rootfs: lock.arm64.rootfs, kernel: lock.arm64.kernel, busybox: lock.arm64.busybox,
+    };
+  }
+  return {
+    arch: 'amd64', wrapper: lock.wrapper, qemu: lock.qemu,
+    dockerfile: 'Dockerfile', init: 'init', assembly: 'build-guest.sh',
+  };
+}
+
+function makeManifest(root, options = {}) {
+  const arch = normalizeNativeArch(options.arch || 'amd64');
+  const profile = architectureSpec(arch);
+  const qemu = 'qemu/' + qemuExecutable(arch);
   const files = {};
   function walk(directory) {
     for (const name of fs.readdirSync(directory).sort()) {
@@ -36,11 +56,15 @@ function makeManifest(root,options={}) {
     }
   }
   try { for (const name of ['guest', 'notices', 'qemu']) walk(path.join(root, name)); } catch { throw new Error('native_bundle_incomplete'); }
-  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img']) {
-    if (!files[name]) throw new Error('native_bundle_incomplete');
+  const required = [qemu, 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img'];
+  if (arch === 'arm64') required.splice(1, 1, 'qemu/share');
+  for (const name of required) {
+    if (name === 'qemu/share') {
+      if (!Object.keys(files).some(file => file.startsWith('qemu/share/'))) throw new Error('native_bundle_incomplete');
+    } else if (!files[name]) throw new Error('native_bundle_incomplete');
   }
-  return { schemaVersion: 1, wrapperCommit: lock.wrapper.commit, isolated: options.isolated!==false, controlProtocol: 1,
-    qemu: 'qemu/qemu-system-x86_64.exe', firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.zst', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/data.img',
+  return { schemaVersion: 1, architecture: arch, wrapperCommit: profile.wrapper.commit, isolated: options.isolated !== false, controlProtocol: 1,
+    qemu, firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.zst', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/data.img',
     files: Object.fromEntries(Object.keys(files).sort().map((name) => [name, files[name]])) };
 }
 
@@ -55,7 +79,7 @@ function cachedInput(cache, input, algorithm) {
   const file = path.join(cache, input.cacheName);
   if (!fs.existsSync(file)) {
     const temporary = file + '.' + crypto.randomUUID() + '.partial';
-    run(process.platform==='win32'?'curl.exe':'curl', ['--fail', '--location', '--retry', '2', '--connect-timeout', '20', '--max-time', '1800', '--output', temporary, input.url]);
+    run(process.platform === 'win32' ? 'curl.exe' : 'curl', ['--fail', '--location', '--retry', '2', '--connect-timeout', '20', '--max-time', '1800', '--output', temporary, input.url]);
     verifyFile(temporary, algorithm, input[algorithm]);
     fs.renameSync(temporary, file);
   }
@@ -68,7 +92,9 @@ function unusedQemuFlash(name) {
   return /^edk2-[^/]+\.fd$/i.test(name);
 }
 
-function copyQemu(extracted, output) {
+function copyQemu(extracted, output, arch = 'amd64') {
+  const selected = normalizeNativeArch(arch);
+  const executable = qemuExecutable(selected);
   const target = path.join(output, 'qemu');
   fs.mkdirSync(path.join(target, 'share'), { recursive: true });
   // The installer is never executed. Only runtime support, firmware and
@@ -80,7 +106,7 @@ function copyQemu(extracted, output) {
       const stat = fs.lstatSync(file);
       if (stat.isSymbolicLink()) throw new Error('native_qemu_layout_invalid');
       if (stat.isDirectory()) copyDLLs(file);
-      else if (/\.dll$/i.test(name) || (directory === extracted && name === 'qemu-system-x86_64.exe')) {
+      else if (/\.dll$/i.test(name) || (directory === extracted && name === executable)) {
         const destination = path.join(target, path.relative(extracted, file));
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         fs.copyFileSync(file, destination);
@@ -89,19 +115,47 @@ function copyQemu(extracted, output) {
   }
   copyDLLs(extracted);
   const share = path.join(extracted, 'share');
-  for (const name of fs.readdirSync(share).sort()) {
-    // The x86_64 guest boots the kernel through SeaBIOS, never UEFI/pflash.
-    // Omit flash images before manifest generation, not during verification.
-    if (unusedQemuFlash(name)) continue;
-    const file = path.join(share, name);
-    if (fs.lstatSync(file).isFile()) fs.copyFileSync(file, path.join(target, 'share', name));
+  if (!fs.existsSync(share)) throw new Error('native_qemu_layout_invalid');
+  function copyShare(source, prefix = '') {
+    for (const name of fs.readdirSync(source).sort()) {
+      if (unusedQemuFlash(name)) continue;
+      const file = path.join(source, name);
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink()) throw new Error('native_qemu_layout_invalid');
+      const destination = path.join(target, 'share', prefix, name);
+      if (stat.isDirectory()) {
+        fs.mkdirSync(destination, { recursive: true });
+        copyShare(file, path.join(prefix, name));
+      } else if (stat.isFile()) {
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.copyFileSync(file, destination);
+      } else throw new Error('native_qemu_layout_invalid');
+    }
   }
+  copyShare(share);
   for (const name of ['COPYING', 'COPYING.LIB']) {
-    fs.copyFileSync(path.join(extracted, name), path.join(output, 'notices', 'qemu-' + name));
+    const notice = path.join(extracted, name);
+    if (!fs.lstatSync(notice).isFile()) throw new Error('native_qemu_layout_invalid');
+    fs.copyFileSync(notice, path.join(output, 'notices', 'qemu-' + name));
   }
 }
 
-function runtimeOutput(root,id) { return path.join(root, '.artifacts', 'runtime', id); }
+function verifyQemuPe(output, arch) {
+  const root = path.join(output, 'qemu');
+  function check(directory) {
+    for (const name of fs.readdirSync(directory).sort()) {
+      const file = path.join(directory, name);
+      const stat = fs.lstatSync(file);
+      if (stat.isDirectory()) check(file);
+      else if (/\.(?:exe|dll)$/i.test(name)) verifyPeMachine(file, arch);
+    }
+  }
+  check(root);
+  verifyPeMachine(path.join(root, qemuExecutable(arch)), arch);
+}
+
+function runtimeOutput(root, id) { return path.join(root, '.artifacts', 'runtime', id); }
+
 function guestSourceInventory(root) {
   const sources = {};
   for (const directory of ['internal/nativeauth', 'internal/nativebatch', 'internal/guestagent', 'internal/processing', 'cmd/amdl-guest']) {
@@ -114,107 +168,152 @@ function guestSourceInventory(root) {
   }
   return sources;
 }
+
 function buildGuest(options = {}) {
   const root = options.repositoryRoot || path.resolve(__dirname, '..');
+  const arch = normalizeNativeArch(options.arch || process.env.AMDL_NATIVE_ARCH || process.arch);
+  const profile = architectureSpec(arch);
   const id = crypto.randomUUID();
   const output = path.resolve(root, options.output || runtimeOutput(root, id));
   const relative = path.relative(root, output);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || fs.existsSync(output)) throw new Error('native_output_must_be_new');
-  const toolchain = require('./native-toolchain').ensureToolchain({repositoryRoot:root});
+  const toolchain = require('./native-toolchain').ensureToolchain({repositoryRoot: root});
   const toolchainReference = 'amdl-native-toolchain-runtime:' + id;
   run('docker', ['tag', toolchain.imageID, toolchainReference]);
-  const toolchainID = () => run('docker', ['image', 'inspect', toolchainReference, '--format', '{{.Id}}'], { capture: true });
+  const toolchainID = () => run('docker', ['image', 'inspect', toolchainReference, '--format', '{{.Id}}'], {capture: true});
   if (toolchainID() !== toolchain.imageID) throw new Error('native_toolchain_identity_mismatch');
   const cache = path.join(root, '.tmp-v2-native', 'cache');
-  fs.mkdirSync(cache, { recursive: true });
-  const source = cachedInput(cache, lock.wrapper, 'sha256');
+  fs.mkdirSync(cache, {recursive: true});
   const context = path.join(root, '.tmp-v2-native', 'context-' + id);
   fs.mkdirSync(context);
-  for (const name of ['Dockerfile', 'inputs.lock.json', 'guest-agent.lock.json', 'lite-native.patch', 'lite-session.patch', 'lite-store-bridge.patch', 'native_login.h', 'native_service.h', 'native_store_bridge.h', 'check-wrapper-network.py', 'build-guest.sh', 'init']) fs.copyFileSync(path.join(root, 'native-runtime', name), path.join(context, name));
-  const goVersion = run('go', ['version'], { capture: true });
+  const commonFiles = ['inputs.lock.json', 'guest-agent.lock.json', 'lite-native.patch', 'lite-session.patch', 'lite-store-bridge.patch', 'native_login.h', 'native_service.h', 'native_store_bridge.h', 'check-wrapper-network.py'];
+  const buildFiles = arch === 'arm64'
+    ? [...commonFiles, 'Dockerfile.arm64', 'extract-arm64-rootfs.py', 'build-guest-arm64.sh', 'init-arm64']
+    : [...commonFiles, 'Dockerfile', 'build-guest.sh', 'init'];
+  for (const name of buildFiles) fs.copyFileSync(path.join(root, 'native-runtime', name), path.join(context, name));
+  const source = cachedInput(cache, profile.wrapper, 'sha256');
+  fs.copyFileSync(source, path.join(context, 'wrapper.tar.gz'));
+  if (arch === 'arm64') {
+    fs.copyFileSync(cachedInput(cache, profile.rootfs, 'sha256'), path.join(context, 'wrapper-arm64-rootfs.zip'));
+    fs.copyFileSync(cachedInput(cache, profile.kernel, 'sha256'), path.join(context, 'kernel.deb'));
+    fs.copyFileSync(cachedInput(cache, profile.busybox, 'sha256'), path.join(context, 'busybox.deb'));
+  }
+  const goVersion = run('go', ['version'], {capture: true});
   if (!goVersion.startsWith('go version ' + agentLock.goVersion + ' ')) throw new Error('native_go_identity_mismatch');
   const agentBinary = path.join(context, 'amdl-guest');
   run('go', ['build', '-mod=readonly', '-trimpath', '-buildvcs=false', '-ldflags=-s -w -buildid=', '-o', agentBinary, './cmd/amdl-guest'],
-    { cwd: path.join(root, 'apple-music-downloader'), env: { ...process.env, GOOS: 'linux', GOARCH: 'amd64', CGO_ENABLED: '0' } });
+    {cwd: path.join(root, 'apple-music-downloader'), env: {...process.env, GOOS: 'linux', GOARCH: arch, CGO_ENABLED: '0'}});
   const agentSources = guestSourceInventory(root);
-  fs.writeFileSync(path.join(context, 'guest-agent-source.json'), JSON.stringify({ goVersion, binarySHA256: digest(agentBinary), sources: agentSources }, null, 2) + '\n');
-  fs.copyFileSync(source, path.join(context, 'wrapper.tar.gz'));
-  const image = 'amdl-v2-guest:' + id;
-  run('docker', ['build', '--pull=false', '--network=none', '--progress=plain', '--target', 'runtime-export', '--build-arg', 'TOOLCHAIN_IMAGE=' + toolchainReference,
-    '--build-arg', 'GUEST_REPRO_RUN=' + id, '--tag', image, context], { cwd: root });
+  fs.writeFileSync(path.join(context, 'guest-agent-source.json'), JSON.stringify({goarch: arch, goVersion, binarySHA256: digest(agentBinary), sources: agentSources}, null, 2) + '\n');
+  const image = 'amdl-v2-guest-' + arch + ':' + id;
+  const dockerArgs = ['build', '--pull=false', '--network=none', '--progress=plain', '--target', 'runtime-export', '--build-arg', 'TOOLCHAIN_IMAGE=' + toolchainReference,
+    '--build-arg', 'GUEST_REPRO_RUN=' + id, '--tag', image];
+  if (arch === 'arm64') dockerArgs.push('--file', path.join(context, 'Dockerfile.arm64'));
+  dockerArgs.push(context);
+  run('docker', dockerArgs, {cwd: root});
   if (toolchainID() !== toolchain.imageID) throw new Error('native_toolchain_identity_mismatch');
-  fs.mkdirSync(output, { recursive: true });
+  fs.mkdirSync(output, {recursive: true});
   const container = 'amdl-v2-export-' + id;
   run('docker', ['create', '--name', container, image, '/never-executed']);
   try {
     for (const directory of ['guest', 'notices', 'evidence']) run('docker', ['cp', container + ':/' + directory, path.join(output, directory)]);
   } finally { run('docker', ['rm', container]); }
-  fs.writeFileSync(path.join(output, 'evidence', 'toolchain-build.json'), JSON.stringify(toolchain,null,2)+'\n');
-  fs.writeFileSync(path.join(output, 'evidence', 'build.json'), JSON.stringify({ schemaVersion: 1, publicReleaseAllowed: false, sourceDateEpoch: lock.sourceDateEpoch,
-    toolchainID: toolchain.imageID, toolchainDefinitionSHA256:toolchain.definitionSHA256,
-    toolchainEvidenceSHA256:digest(path.join(output,'evidence','toolchain-build.json')),
-    wrapperCommit: lock.wrapper.commit, sourceSHA256: lock.wrapper.sha256,
-    qemuInstallerSHA512: lock.qemu.sha512, patchSHA256: digest(path.join(context, 'lite-native.patch')),
-    recipeSHA256: digest(path.join(context, 'Dockerfile')), initSHA256: digest(path.join(context, 'init')),
-    extractionToolsLockSHA256:digest(path.join(root,'native-runtime/build-tools.lock.json')),
-    assemblySHA256: digest(path.join(context, 'build-guest.sh')), inputsLockSHA256: digest(path.join(context, 'inputs.lock.json')),
+  fs.writeFileSync(path.join(output, 'evidence', 'toolchain-build.json'), JSON.stringify(toolchain, null, 2) + '\n');
+  const evidence = {schemaVersion: 1, architecture: arch, publicReleaseAllowed: false, sourceDateEpoch: lock.sourceDateEpoch,
+    toolchainID: toolchain.imageID, toolchainDefinitionSHA256: toolchain.definitionSHA256,
+    toolchainEvidenceSHA256: digest(path.join(output, 'evidence', 'toolchain-build.json')),
+    wrapperCommit: profile.wrapper.commit, sourceSHA256: profile.wrapper.sha256,
+    qemuInstallerSHA512: profile.qemu.sha512, patchSHA256: digest(path.join(context, 'lite-native.patch')),
+    recipeSHA256: digest(path.join(context, profile.dockerfile)), initSHA256: digest(path.join(context, profile.init)),
+    extractionToolsLockSHA256: digest(path.join(root, 'native-runtime/build-tools.lock.json')),
+    assemblySHA256: digest(path.join(context, profile.assembly)), inputsLockSHA256: digest(path.join(context, 'inputs.lock.json')),
     sessionPatchSHA256: digest(path.join(context, 'lite-session.patch')), nativeLoginSHA256: digest(path.join(context, 'native_login.h')),
     nativeServiceSHA256: digest(path.join(context, 'native_service.h')), guestAgentSHA256: digest(agentBinary), guestAgentSourceSHA256: digest(path.join(context, 'guest-agent-source.json')),
-    storeBridgeSHA256: digest(path.join(context,'native_store_bridge.h')), storeBridgePatchSHA256: digest(path.join(context,'lite-store-bridge.patch')),
-    networkCheckSHA256: digest(path.join(context,'check-wrapper-network.py')),
-    guestAssemblyRun: id,
-  }, null, 2) + '\n');
+    storeBridgeSHA256: digest(path.join(context, 'native_store_bridge.h')), storeBridgePatchSHA256: digest(path.join(context, 'lite-store-bridge.patch')),
+    networkCheckSHA256: digest(path.join(context, 'check-wrapper-network.py')), guestAssemblyRun: id};
+  if (arch === 'arm64') Object.assign(evidence, {rootfsSHA256: profile.rootfs.sha256, kernelSHA256: profile.kernel.sha256,
+    busyboxSHA256: profile.busybox.sha256, rootfsExtractorSHA256: digest(path.join(context, 'extract-arm64-rootfs.py'))});
+  fs.writeFileSync(path.join(output, 'evidence', 'build.json'), JSON.stringify(evidence, null, 2) + '\n');
   return output;
 }
 
-// Convert only the freshly assembled, account-free system partition. Both
-// cloud and local builds use qemu-img from the SHA-512-pinned Windows archive.
-// Work with ASCII relative paths, including on Unicode Windows worktrees.
+// Convert only the freshly assembled, account-free system partition. The
+// Windows stage uses the pinned x64 qemu-img build tool for either target;
+// the resulting qcow2 is architecture-neutral.
 function compressSystem(extracted, output, context) {
   const guest = path.join(output, 'guest');
   const image = path.join(extracted, 'qemu-img.exe');
   const raw = path.join(guest, 'system.raw');
-  if (!fs.lstatSync(raw).isFile() || fs.existsSync(path.join(guest,'system.qcow2'))) throw Error('native_system_input_invalid');
-  run(image, ['convert','-m','1','-f','raw','-O','qcow2','-c','-o','compression_type=zstd','system.raw','system.qcow2'], {cwd:guest});
-  run(image, ['check','-q','-f','qcow2','system.qcow2'], {cwd:guest});
-  run(image, ['compare','-q','-f','raw','-F','qcow2','system.raw','system.qcow2'], {cwd:guest});
+  if (!fs.lstatSync(raw).isFile() || fs.existsSync(path.join(guest, 'system.qcow2'))) throw Error('native_system_input_invalid');
+  run(image, ['convert', '-m', '1', '-f', 'raw', '-O', 'qcow2', '-c', '-o', 'compression_type=zstd', 'system.raw', 'system.qcow2'], {cwd: guest});
+  run(image, ['check', '-q', '-f', 'qcow2', 'system.qcow2'], {cwd: guest});
+  run(image, ['compare', '-q', '-f', 'raw', '-F', 'qcow2', 'system.raw', 'system.qcow2'], {cwd: guest});
   fs.renameSync(raw, path.join(context, 'system.raw'));
 }
 
+function extractQemu(archive, destination, sevenZip, root, arch) {
+  if (arch === 'arm64') {
+    run(sevenZip, ['x', '-y', '-o' + path.relative(root, destination), path.relative(root, archive)], {cwd: root});
+  } else {
+    run(sevenZip, ['x', '-y', '-o' + path.relative(root, destination), path.relative(root, archive), 'qemu-system-x86_64.exe', 'qemu-img.exe', '*.dll', 'share/*', 'COPYING', 'COPYING.LIB'], {cwd: root});
+  }
+}
+
 function buildNativeRuntime(options = {}) {
-  if(process.platform!=='win32')throw new Error('native_windows_build_host_required');
-  const root=options.repositoryRoot||path.resolve(__dirname,'..');
-  const output=path.resolve(root,options.output||runtimeOutput(root,crypto.randomUUID()));
-  const relative=path.relative(root,output);
-  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||fs.existsSync(output))throw new Error('native_output_must_be_new');
-  if(options.guestInput){
-    const input=path.resolve(options.guestInput);
-    require('./native-cloud-guest').verifyGuestExport(input,options.commit,options.receiptSHA256,root);
-    fs.mkdirSync(output,{recursive:true});
-    for(const name of ['guest','notices','evidence'])require('./native-package').copyTree(path.join(input,name),path.join(output,name));
-  }else buildGuest({...options,output});
-  const context=path.join(root,'.tmp-v2-native','qemu-'+crypto.randomUUID());fs.mkdirSync(context,{recursive:true});
-  const cache=path.join(root,'.tmp-v2-native','cache');fs.mkdirSync(cache,{recursive:true});
-  const qemu=cachedInput(cache,lock.qemu,'sha512'),extracted=path.join(context,'qemu-extracted');
-  const sevenZip=options.sevenZip||require('./native-archive-tools').prepare(root);
-  run(sevenZip,['x','-y','-o'+path.relative(root,extracted),path.relative(root,qemu),'qemu-system-x86_64.exe','qemu-img.exe','*.dll','share/*','COPYING','COPYING.LIB'],{cwd:root});
-  compressSystem(extracted,output,context);
-  copyQemu(extracted,output);
-  const qemuVersion=run(path.join(output,'qemu','qemu-system-x86_64.exe'),['--version'],{capture:true});
-  if(!qemuVersion.includes('version '+lock.qemu.version))throw new Error('native_qemu_version_mismatch');
-  fs.writeFileSync(path.join(output,'bundle.json'),JSON.stringify(makeManifest(output,{isolated:options.isolated}),null,2)+'\n');
-  const file=path.join(output,'evidence/build.json'),build=JSON.parse(fs.readFileSync(file));
-  fs.writeFileSync(file,JSON.stringify({...build,qemuVersion,manifestSHA256:digest(path.join(output,'bundle.json'))},null,2)+'\n');
-  require('./native-package').verifyBundleSources(output,root);
+  if (process.platform !== 'win32') throw new Error('native_windows_build_host_required');
+  const root = options.repositoryRoot || path.resolve(__dirname, '..');
+  const arch = normalizeNativeArch(options.arch || process.env.AMDL_NATIVE_ARCH || process.arch);
+  const profile = architectureSpec(arch);
+  const output = path.resolve(root, options.output || runtimeOutput(root, crypto.randomUUID()));
+  const relative = path.relative(root, output);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || fs.existsSync(output)) throw new Error('native_output_must_be_new');
+  if (options.guestInput) {
+    const input = path.resolve(options.guestInput);
+    require('./native-cloud-guest').verifyGuestExport(input, options.commit, options.receiptSHA256, root);
+    fs.mkdirSync(output, {recursive: true});
+    for (const name of ['guest', 'notices', 'evidence']) require('./native-package').copyTree(path.join(input, name), path.join(output, name));
+  } else buildGuest({...options, arch, output});
+  const context = path.join(root, '.tmp-v2-native', 'qemu-' + crypto.randomUUID());
+  fs.mkdirSync(context, {recursive: true});
+  const cache = path.join(root, '.tmp-v2-native', 'cache');
+  fs.mkdirSync(cache, {recursive: true});
+  const sevenZip = options.sevenZip || require('./native-archive-tools').prepare(root);
+  const extracted = path.join(context, 'qemu-extracted');
+  const targetQemu = cachedInput(cache, profile.qemu, 'sha512');
+  extractQemu(targetQemu, extracted, sevenZip, root, arch);
+  let hostTools = extracted;
+  if (arch === 'arm64') {
+    hostTools = path.join(context, 'host-tools');
+    const hostQemu = cachedInput(cache, lock.qemu, 'sha512');
+    run(sevenZip, ['x', '-y', '-o' + path.relative(root, hostTools), path.relative(root, hostQemu), 'qemu-img.exe', '*.dll'], {cwd: root});
+  }
+  compressSystem(hostTools, output, context);
+  copyQemu(extracted, output, arch);
+  verifyQemuPe(output, arch);
+  const qemuVersion = arch === 'arm64' ? profile.qemu.version : run(path.join(output, 'qemu', qemuExecutable(arch)), ['--version'], {capture: true});
+  if (arch === 'amd64' && !qemuVersion.includes('version ' + profile.qemu.version)) throw new Error('native_qemu_version_mismatch');
+  fs.writeFileSync(path.join(output, 'bundle.json'), JSON.stringify(makeManifest(output, {isolated: options.isolated, arch}), null, 2) + '\n');
+  const file = path.join(output, 'evidence/build.json');
+  const build = JSON.parse(fs.readFileSync(file));
+  fs.writeFileSync(file, JSON.stringify({...build, qemuVersion, manifestSHA256: digest(path.join(output, 'bundle.json'))}, null, 2) + '\n');
+  require('./native-package').verifyBundleSources(output, root);
   return output;
 }
 
-module.exports = { buildNativeRuntime, buildGuest, copyQemu, unusedQemuFlash, verifyFile, makeManifest, runtimeOutput, guestSourceInventory };
+module.exports = { buildNativeRuntime, buildGuest, copyQemu, unusedQemuFlash, verifyFile, makeManifest, runtimeOutput, guestSourceInventory, architectureSpec };
 
 if (require.main === module) {
   try {
-    const args = process.argv.slice(2);const allow=args.includes('--allow-network');const selected=args.filter(value=>value!=='--allow-network');
-    if (selected.length !== 0 && (selected.length !== 2 || selected[0] !== '--out')||args.filter(value=>value==='--allow-network').length>1) throw new Error('native_build_arguments_invalid');
-    process.stdout.write(buildNativeRuntime({ output: selected[1],isolated:!allow }) + '\n');
+    const args = process.argv.slice(2);
+    const allow = args.includes('--allow-network');
+    let arch;
+    let selected = [];
+    for (let index = 0; index < args.length; index++) {
+      if (args[index] === '--allow-network') continue;
+      if (args[index] === '--arch' && index + 1 < args.length && arch === undefined) { arch = args[++index]; continue; }
+      selected.push(args[index]);
+    }
+    if (selected.length !== 0 && (selected.length !== 2 || selected[0] !== '--out') || args.filter(value => value === '--allow-network').length > 1) throw new Error('native_build_arguments_invalid');
+    process.stdout.write(buildNativeRuntime({output: selected[1], isolated: !allow, arch}) + '\n');
   } catch (error) { process.stderr.write((/^native_[a-z_]+$/.test(error.message) ? error.message : 'native_runtime_build_failed') + '\n'); process.exitCode = 1; }
 }

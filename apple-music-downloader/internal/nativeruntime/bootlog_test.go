@@ -15,6 +15,7 @@ func TestBootLogRetainsOnlyExactBoundedMarkers(t *testing.T) {
 	for _, chunk := range []string{
 		"private path /foo/bar\n[amdl-guest] init_",
 		"start\r\n[amdl-guest] network_ready secret\r\n",
+		"[amdl-guest] machine=x86_64 secret\n[amdl-guest] machine=aarch64\n",
 		strings.Repeat("x", 8192) + "[amdl-guest] data_mount_failed\n",
 		"[amdl-guest] service_exit=999\n[amdl-guest] service_exit=private\n",
 	} {
@@ -22,6 +23,9 @@ func TestBootLogRetainsOnlyExactBoundedMarkers(t *testing.T) {
 	}
 	if got := log.result(); got != "init_start" {
 		t.Fatalf("unrecognized output changed marker: %q", got)
+	}
+	if got := log.guestMachine(); got != "aarch64" {
+		t.Fatalf("unexpected guest machine marker: %q", got)
 	}
 	_, _ = io.WriteString(&log, "[amdl-guest] data_mount_failed\r\n[amdl-guest] service_exit=1\n")
 	if got := log.result(); got != "data_mount_failed" {

@@ -23,6 +23,7 @@ type State struct {
 	Code                string          `json:"code,omitempty"`
 	ProcessExitCode     *uint32         `json:"processExitCode,omitempty"`
 	GuestBootEvent      string          `json:"guestBootEvent,omitempty"`
+	GuestMachine        string          `json:"guestMachine,omitempty"`
 	Regions             []string        `json:"regions"`
 	SessionVerified     bool            `json:"sessionVerified"`
 	AuthState           string          `json:"authState,omitempty"`
@@ -155,7 +156,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			}
 			c.mu.Lock()
 			c.cancel = nil
-			c.state = State{Runtime: "native-lite", Phase: "failed", Stage: stage, Code: result.Error(), ProcessExitCode: exitCode, GuestBootEvent: processBootEvent(process), Regions: []string{}, Accelerator: accelerator, AcceleratorFallback: fallback}
+			c.state = State{Runtime: "native-lite", Phase: "failed", Stage: stage, Code: result.Error(), ProcessExitCode: exitCode, GuestBootEvent: processBootEvent(process), GuestMachine: processGuestMachine(process), Regions: []string{}, Accelerator: accelerator, AcceleratorFallback: fallback}
 			c.mu.Unlock()
 		}
 	}()
@@ -181,6 +182,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	if err != nil {
 		return err
 	}
+	profile := runtimeProfiles[bundle.Architecture]
 	if c.requireControl && bundle.ControlProtocol != 1 {
 		return ErrBundleInvalid
 	}
@@ -252,7 +254,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 		if err != nil {
 			err = ErrProcessStart
 		} else {
-			status, err = c.waitForGuest(ctx, process, probe, timeout)
+			status, err = c.waitForGuest(ctx, process, probe, timeout, profile.guestMachine)
 		}
 		if ctx.Err() != nil {
 			return ErrCancelled
@@ -268,7 +270,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			c.lease = lease
 			c.musicDNS = dnsBridge
 			c.cancel = nil
-			c.state = State{Runtime: "native-lite", Phase: "ready", Regions: append([]string{}, status.Regions...), Accelerator: accelerator, AcceleratorFallback: fallback}
+			c.state = State{Runtime: "native-lite", Phase: "ready", Regions: append([]string{}, status.Regions...), GuestMachine: processGuestMachine(process), Accelerator: accelerator, AcceleratorFallback: fallback}
 			c.state.BundleVerifyMS = stateStart.Sub(verifyStart).Milliseconds()
 			c.state.StatePrepareMS = bootStart.Sub(stateStart).Milliseconds()
 			c.state.GuestBootMS = time.Since(bootStart).Milliseconds()
@@ -276,7 +278,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			go c.watch(process, generation)
 			return nil
 		}
-		if accelerator != acceleratorWHPX || errors.Is(err, ErrCancelled) {
+		if accelerator != acceleratorWHPX || errors.Is(err, ErrCancelled) || errors.Is(err, ErrBundleIdentity) {
 			return err
 		}
 		fallback = err.Error()
@@ -320,7 +322,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	}
 }
 
-func (c *Controller) waitForGuest(ctx context.Context, process Process, probe statusProbe, timeout time.Duration) (wrapperlite.Status, error) {
+func (c *Controller) waitForGuest(ctx context.Context, process Process, probe statusProbe, timeout time.Duration, expectedMachine string) (wrapperlite.Status, error) {
 	boot, finishBoot := context.WithTimeout(ctx, timeout)
 	defer finishBoot()
 	for {
@@ -338,7 +340,11 @@ func (c *Controller) waitForGuest(ctx context.Context, process Process, probe st
 			}
 			return wrapperlite.Status{}, ErrGuestNotReady
 		}
-		if err == nil {
+		machine := processGuestMachine(process)
+		if machine != "" && machine != expectedMachine {
+			return wrapperlite.Status{}, ErrBundleIdentity
+		}
+		if err == nil && (expectedMachine != "aarch64" || machine == "aarch64") {
 			select {
 			case <-process.Done():
 				return wrapperlite.Status{}, ErrGuestExited
@@ -383,7 +389,7 @@ func (c *Controller) watch(process Process, generation uint64) {
 		_ = c.musicDNS.Close()
 		c.musicDNS = nil
 	}
-	c.state = State{Runtime: "native-lite", Phase: "failed", Stage: "runtime_boot", Code: ErrGuestExited.Error(), ProcessExitCode: processExitCode(process), GuestBootEvent: processBootEvent(process), Regions: []string{}, Accelerator: c.state.Accelerator, AcceleratorFallback: c.state.AcceleratorFallback}
+	c.state = State{Runtime: "native-lite", Phase: "failed", Stage: "runtime_boot", Code: ErrGuestExited.Error(), ProcessExitCode: processExitCode(process), GuestBootEvent: processBootEvent(process), GuestMachine: processGuestMachine(process), Regions: []string{}, Accelerator: c.state.Accelerator, AcceleratorFallback: c.state.AcceleratorFallback}
 	c.mu.Unlock()
 }
 

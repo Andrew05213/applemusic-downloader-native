@@ -9,8 +9,9 @@ test('archive bootstrap is an explicit locked dependency, not a builder implemen
  assert.equal(lock.packages[''].devDependencies['7zip-bin'],pkg.devDependencies['7zip-bin']);
 });
 test('developer commands have explicit isolated mode and never publish',()=>{
- assert.deepEqual(argumentsFor(['setup','--isolated']),{action:'setup',isolated:true});
- assert.deepEqual(argumentsFor(['package']),{action:'package',isolated:false});
+ assert.deepEqual(argumentsFor(['setup','--isolated']),{action:'setup',isolated:true,arch:'amd64'});
+ assert.deepEqual(argumentsFor(['package']),{action:'package',isolated:false,arch:'amd64'});
+ assert.deepEqual(argumentsFor(['package','--arch','arm64']),{action:'package',isolated:false,arch:'arm64'});
  for(const args of [['publish'],['package','--isolated'],['doctor','--skip-checks'],['run','--isolated','--isolated']])assert.throws(()=>argumentsFor(args),/native_dev_arguments_invalid/);
 });
 test('developer preflight reports missing prerequisites with recovery steps without starting builds',t=>{
