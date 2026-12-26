@@ -141,6 +141,17 @@ function fail(error) {
   app.exit(1);
 }
 app.whenReady().then(async () => {
+  const expectedSetting = process.env.AMDL_SYNTHETIC_SETTING;
+  if (!stateRoot || !/^[a-f0-9]{32}$/.test(expectedSetting || '')) throw new Error('synthetic_setting_fixture_invalid');
+  const userData = app.getPath('userData');
+  const settingFile = path.join(userData, 'upgrade-setting.txt');
+  const version = app.getVersion();
+  if (version === '1.0.0') {
+    fs.mkdirSync(userData, {recursive: true});
+    fs.writeFileSync(settingFile, expectedSetting, {flag: 'wx'});
+  } else if (version === '1.1.0') {
+    if (fs.readFileSync(settingFile, 'utf8') !== expectedSetting) throw new Error('synthetic_upgrade_setting_mismatch');
+  } else throw new Error('synthetic_setting_version_unknown');
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => callback({cancel: !String(details.url).startsWith('data:')}));
   const window = new BrowserWindow({show: false, width: 320, height: 180, webPreferences: {sandbox: true, contextIsolation: true, nodeIntegration: false}});
   const html = ${JSON.stringify(html)};
@@ -262,12 +273,12 @@ function runInstaller(installer, targetDirectory) {
   waitFor(() => fs.existsSync(targetDirectory), 30000, 'install_directory');
 }
 
-function launchInstalled(executable, stateRoot, markerPath, version, arch) {
+function launchInstalled(executable, stateRoot, markerPath, version, arch, expectedSetting) {
   fs.rmSync(markerPath, {force: true});
   fs.mkdirSync(stateRoot, {recursive: true});
   const result = run(executable, ['--synthetic-smoke'], {
     cwd: stateRoot, timeout: 90000,
-    env: {...process.env, AMDL_SYNTHETIC_MARKER: markerPath, AMDL_SYNTHETIC_STATE: stateRoot, ELECTRON_ENABLE_LOGGING: '0'},
+    env: {...process.env, AMDL_SYNTHETIC_MARKER: markerPath, AMDL_SYNTHETIC_STATE: stateRoot, AMDL_SYNTHETIC_SETTING: expectedSetting, ELECTRON_ENABLE_LOGGING: '0'},
   });
   if (result.error || result.status !== 0) throw new Error('synthetic_launch_failed:v' + version + ':' + (result.error?.message || result.status) + '\n' + String(result.stderr || result.stdout || '').slice(-4000));
   if (!fs.existsSync(markerPath)) throw new Error('synthetic_marker_missing:v' + version);
@@ -317,11 +328,12 @@ async function runLifecycle(options) {
     const executable = path.join(installDir, EXECUTABLE_NAME);
     if (!fs.existsSync(executable)) throw new Error('synthetic_installed_executable_missing');
     verifyPeMachine(executable, arch);
-    const firstState = path.join(work, 'state-v1');
-    evidence.launches.push({stage: 'fresh-install', ...launchInstalled(executable, firstState, path.join(work, 'marker-v1.json'), VERSIONS[0], arch)});
+    const sharedState = path.join(work, 'state');
+    const expectedSetting = crypto.randomBytes(16).toString('hex');
+    evidence.launches.push({stage: 'fresh-install', ...launchInstalled(executable, sharedState, path.join(work, 'marker-v1.json'), VERSIONS[0], arch, expectedSetting)});
     runInstaller(builds[VERSIONS[1]].installer, installDir);
-    const upgradedState = path.join(work, 'state-v2');
-    evidence.launches.push({stage: 'upgrade', ...launchInstalled(executable, upgradedState, path.join(work, 'marker-v2.json'), VERSIONS[1], arch)});
+    evidence.launches.push({stage: 'upgrade', ...launchInstalled(executable, sharedState, path.join(work, 'marker-v2.json'), VERSIONS[1], arch, expectedSetting)});
+    evidence.upgradeSettingPreserved = true;
     uninstall(installDir);
     evidence.uninstall = {removed: !fs.existsSync(installDir)};
     if (!evidence.uninstall.removed) throw new Error('synthetic_uninstall_residual');
