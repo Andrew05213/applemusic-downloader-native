@@ -193,7 +193,7 @@ func TestCommandAndStateImage(t *testing.T) {
 	}
 	cmd := b.command(state, 12340, 0, acceleratorTCG)
 	profile := runtimeProfiles[expectedArchitecture]
-	if cmd.Path != filepath.Join(filepath.Dir(manifest), "bin", profile.qemuExecutable) {
+	if cmd.Path != filepath.Join(b.root, "bin", profile.qemuExecutable) {
 		t.Fatal("unexpected executable")
 	}
 	joined := strings.Join(cmd.Args, " ")
@@ -255,7 +255,7 @@ func TestCommandAndStateImage(t *testing.T) {
 	if string(changed) == string(original) {
 		t.Fatal("existing state overwritten")
 	}
-	if _, err := prepareState(context.Background(), b, filepath.Dir(manifest)); !errors.Is(err, ErrInvalidState) {
+	if _, err := prepareState(context.Background(), b, b.root); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("bundle state accepted: %v", err)
 	}
 }
