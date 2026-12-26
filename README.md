@@ -25,13 +25,15 @@
 
 运行安装器并选择安装位置。首次启动时，按提示登录 Apple 账号。如需双重认证，请在受信任设备上批准登录，再回到下载器输入六位验证码。详见[使用指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
 
-### Windows 11 ARM64（本地测试预览）
+### Windows 11 ARM64（测试预览）
 
-本分支提供原生 Windows 11 ARM64 的**本地测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64，并可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件。它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
+本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可在 GitHub Actions 手动运行 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`），在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，只上传保留 7 天的 Actions artifact `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）。该预览不创建标签、草稿或 Release。
+
+它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
 
 ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)，使用 AArch64 Wrapper Lite/AArch64 Android 运行时。在 Windows 11 ARM64 上优先尝试 WHPX（需要 24H2 及后续更新并启用 Windows Hypervisor Platform），不可用或启动失败时自动回退到 TCG。x64 构建机可用 x64 QEMU 的 `aarch64` 系统模拟完成 guest 启动冒烟，但真实 ARM64 Windows 的 WHPX、账号登录与下载仍需在 ARM64 实机验收。
 
-`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上原生运行架构/PE/安装器审计测试及合成 Electron 应用的安装、启动、升级和卸载；它和 Wrapper TCG guest 冒烟都不等同于完整下载器在 ARM64 实机上的登录、播放、下载与发行验收。
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上原生运行架构/PE/安装器审计测试及合成 Electron 应用的安装、启动、升级和卸载；Beta Preview 还会在该 runner 上组装并解包审计完整安装器。它们和 Wrapper TCG guest 冒烟都不等同于完整下载器在 ARM64 实机上的 WHPX、登录、播放、下载与发行验收。
 
 ## 界面与快速上手
 

@@ -81,6 +81,14 @@ node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --ar
 
 这些测试只使用合成程序、临时用户资料和临时安装目录，不访问 Apple 账号或受保护媒体，也不覆盖当前下载器的 Wrapper/Lite 真实登录、播放、下载或发行验收。
 
+## ARM64 云端 Beta Preview 构建
+
+`.github/workflows/preview-arm64.yml` 只能手动触发，权限固定为 `contents: read`。它先复用 `Native Verify` 与 `Native ARM64 Offline Verify`，然后在 `ubuntu-24.04` 从锁文件构建当前提交的 AArch64 guest，并以独立回执哈希和精确 artifact ID 传到同次运行的 `windows-11-arm` 任务。Windows 任务确认 Node `process.arch`、Go 宿主工具链和提交身份均为 ARM64/一致后才调用现有的 `dist-native`，最后检查架构、文件名、SHA-256 并解包审计完整安装器。
+
+构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希。工作流只上传保留 7 天的 artifact `native-arm64-beta-preview`，其中只有安装器、`.sha256` 和该证据；不创建标签、草稿或 Release，也不上传 guest、源码、账号、日志或未打包目录。
+
+Linux 阶段只负责交叉编译 guest；完整桌面安装器由原生 Windows 11 ARM64 runner 组装和审计。该预览不使用真实账号或受保护媒体，仍不覆盖 WHPX、真实账号登录、媒体播放/下载，也不替代发行验收。
+
 ## 打包应用验收
 
 构建后使用以下工具和参数：

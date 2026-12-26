@@ -1,6 +1,7 @@
 name: Native ARM64 Offline Verify
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]

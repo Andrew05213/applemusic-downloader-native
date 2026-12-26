@@ -232,7 +232,8 @@ function buildGuest(options = {}) {
     storeBridgeSHA256: digest(path.join(context, 'native_store_bridge.h')), storeBridgePatchSHA256: digest(path.join(context, 'lite-store-bridge.patch')),
     networkCheckSHA256: digest(path.join(context, 'check-wrapper-network.py')), guestAssemblyRun: id};
   if (arch === 'arm64') Object.assign(evidence, {rootfsSHA256: profile.rootfs.sha256, kernelSHA256: profile.kernel.sha256,
-    busyboxSHA256: profile.busybox.sha256, rootfsExtractorSHA256: digest(path.join(context, 'extract-arm64-rootfs.py'))});
+    busyboxSHA256: profile.busybox.sha256, qemuVersion: profile.qemu.version,
+    rootfsExtractorSHA256: digest(path.join(context, 'extract-arm64-rootfs.py'))});
   fs.writeFileSync(path.join(output, 'evidence', 'build.json'), JSON.stringify(evidence, null, 2) + '\n');
   return output;
 }

@@ -128,6 +128,35 @@ test('cloud guest transfer binds commit, independent receipt hash, bytes and cur
  assert.throws(()=>verifyGuestExport(directory,commit,digest,f.repository),/native_bundle_source_stale/);
 });
 
+test('ARM64 cloud guest evidence carries the locked QEMU version before sealing',t=>{
+ const {sealGuestExport,verifyGuestExport}=require('../../electron/native-cloud-guest');
+ const {verifyGuestSources,copyTree,hash}=require('../../electron/native-package');
+ const f=freshnessFixture(t),inputs=require('../../native-runtime/inputs.lock.json'),profile=inputs.arm64;
+ const runtime=path.join(f.repository,'native-runtime');
+ for(const file of ['Dockerfile.arm64','init-arm64','build-guest-arm64.sh','extract-arm64-rootfs.py'])f.write(path.join(runtime,file),'fixture '+file);
+ const directory=path.join(path.dirname(f.bundle),'arm64-exported');fs.mkdirSync(directory);
+ copyTree(path.join(f.bundle,'guest'),path.join(directory,'guest'));
+ copyTree(path.join(f.bundle,'notices'),path.join(directory,'notices'));
+ copyTree(path.join(f.bundle,'evidence'),path.join(directory,'evidence'));
+ fs.renameSync(path.join(directory,'guest/system.qcow2'),path.join(directory,'guest/system.raw'));
+ const sourceFile=path.join(directory,'evidence/guest-agent-source.json');
+ const guestSource={...f.guestSource,goarch:'arm64',goVersion:'go version '+require('../../native-runtime/guest-agent.lock.json').goVersion+' linux/arm64'};
+ f.write(sourceFile,JSON.stringify(guestSource));
+ const evidence={...f.evidence,architecture:'arm64',wrapperCommit:profile.wrapper.commit,sourceSHA256:profile.wrapper.sha256,
+  qemuInstallerSHA512:profile.qemu.sha512,rootfsSHA256:profile.rootfs.sha256,kernelSHA256:profile.kernel.sha256,busyboxSHA256:profile.busybox.sha256,
+  qemuVersion:profile.qemu.version,recipeSHA256:hash(path.join(runtime,'Dockerfile.arm64')),initSHA256:hash(path.join(runtime,'init-arm64')),
+  assemblySHA256:hash(path.join(runtime,'build-guest-arm64.sh')),rootfsExtractorSHA256:hash(path.join(runtime,'extract-arm64-rootfs.py')),
+  guestAgentSourceSHA256:hash(sourceFile)};
+ delete evidence.manifestSHA256;
+ const evidenceFile=path.join(directory,'evidence/build.json');
+ f.write(evidenceFile,JSON.stringify(evidence));
+ assert.doesNotThrow(()=>verifyGuestSources(directory,f.repository));
+ const commit='c'.repeat(40),digest=sealGuestExport(directory,commit,f.repository);
+ assert.equal(verifyGuestExport(directory,commit,digest,f.repository).commit,commit);
+ delete evidence.qemuVersion;f.write(evidenceFile,JSON.stringify(evidence));
+ assert.throws(()=>verifyGuestSources(directory,f.repository),/native_bundle_source_stale/);
+});
+
 test('staging an older runtime omits only unused flash and preserves the verified source',t=>{
  const {stageRuntime,createReceipt,hash}=require('../../electron/native-package');
  const {makeManifest}=require('../../electron/build-native-runtime');
