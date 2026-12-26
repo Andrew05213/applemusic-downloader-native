@@ -61,16 +61,16 @@ npm run package:native
 
 安装包未签名。正式发行还需[发布审核](../RELEASE.md)，不能把打包成功视为授权、真实账号或覆盖安装验收已完成。
 
-### Windows ARM64 构建
+### Windows ARM64 本地测试预览构建
 
-ARM64 构建复用同一套 Go/Electron 界面，但会交叉编译 ARM64 后端与服务，组装 AArch64 Wrapper Lite guest，并使用 ARM64 Electron、ARM64 QEMU 与 winarm64 FFmpeg/FFprobe。可在 Windows x64 上执行：
+ARM64 构建复用同一套 Go/Electron 界面，但会交叉编译 ARM64 后端与服务，组装 AArch64 Wrapper Lite guest，并使用 ARM64 Electron、ARM64 QEMU 与 winarm64 FFmpeg/FFprobe。它只用于本地测试预览，不属于当前发行流程：`release:native`、Native Release 和 Native Cloud Release 仍仅支持 Windows x64，且会拒绝 ARM64 runtime。可在 Windows x64 上执行：
 
 ```powershell
 npm test
 npm run package:native:arm64
 ```
 
-打包入口会在 `.artifacts/installers/<版本>-<唯一标识>/` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 SHA-256 和 `native-build-evidence.json`；`native-package.json` 与安装器审计会检查主程序、服务端、FFmpeg/FFprobe、QEMU 和 guest 的架构身份。在 Windows ARM64 实机上也可运行 `npm run setup:native:arm64` / `npm run dev:native:arm64`；x64 主机只能交叉构建，不能直接运行 ARM64 应用。
+本地预览打包入口会在 `.artifacts/installers/<版本>-<唯一标识>/` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 SHA-256 和 `native-build-evidence.json`；`native-package.json` 与安装器审计会检查主程序、服务端、FFmpeg/FFprobe、QEMU 和 guest 的架构身份。在 Windows ARM64 实机上也可运行 `npm run setup:native:arm64` / `npm run dev:native:arm64`；x64 主机只能交叉构建，不能直接运行 ARM64 应用。发行架构边界见[发行指南](../RELEASE.md#发行架构范围当前)。
 
 ARM64 guest 构建输入、SyngUp AArch64 运行时、Debian arm64 内核和 BusyBox 均由 `native-runtime/inputs.lock.json` 的 `arm64` 节锁定。Docker 构建阶段仍使用 `linux/amd64` 工具链容器，使用 NDK r23b 的 `aarch64-linux-android22-clang++` 编译 Lite；Windows 阶段复用固定 x64 `qemu-img.exe` 生成架构无关的压缩 QCOW2 系统盘。
 

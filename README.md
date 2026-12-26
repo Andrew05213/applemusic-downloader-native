@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Andrew05213/applemusic-downloader-native/actions/workflows/verify.yml"><img alt="Native Verify" src="https://img.shields.io/github/actions/workflow/status/Andrew05213/applemusic-downloader-native/verify.yml?branch=main&style=flat-square&label=Native%20Verify&labelColor=2B3245"></a>
-  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest"><img alt="Windows x64 / ARM64" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-4B67B4?style=flat-square&labelColor=2B3245"></a>
+  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest"><img alt="Windows x64 / ARM64 preview" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64%20preview-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="LICENSE"><img alt="许可证 Apache-2.0" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-Apache--2.0-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues"><img alt="问题反馈" src="https://img.shields.io/badge/%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88-GitHub%20Issues-4B67B4?style=flat-square&logo=github&logoColor=white&labelColor=2B3245"></a>
   <a href="https://qun.qq.com/universal-share/share?ac=1&amp;authKey=aRFZEm8UHKTmbnDbXMIS9Pb71v0OtSxD%2FEnrQXar%2Bg3%2FkZfYZQKMVCRleIwcV13Q&amp;busi_data=eyJncm91cENvZGUiOiIxMTMxMjc3MDM2IiwidG9rZW4iOiJubVVESUNBODJRSkQ3Q2xMK2VpZWtudjFaNEFlNkloc3ZNVGlaT2hvVWZCVzkwYWJ6MU9ocWJwRExFcFFPQWZzIiwidWluIjoiMzEyOTk0NjcwMSJ9&amp;data=CPyNCmgNvrBf-z0RY3PcYqswhr2yYWEGmBocySkcnBszLAjpuZckyrAk9wups58lj6uLA26mDcYhj1Q9TjhHNw&amp;svctype=4&amp;tempid=h5_group_info"><img alt="QQ 群 1131277036" src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1131277036-4B67B4?style=flat-square&logo=qq&logoColor=white&labelColor=2B3245"></a>
@@ -25,11 +25,13 @@
 
 运行安装器并选择安装位置。首次启动时，按提示登录 Apple 账号。如需双重认证，请在受信任设备上批准登录，再回到下载器输入六位验证码。详见[使用指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
 
-### Windows 11 ARM64
+### Windows 11 ARM64（本地测试预览）
 
-本分支支持原生 Windows 11 ARM64 构建：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。当前仓库没有已上传的公开 ARM64 附件，可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件。
+本分支提供原生 Windows 11 ARM64 的**本地测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64，并可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件。它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
 
 ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)，使用 AArch64 Wrapper Lite/AArch64 Android 运行时。在 Windows 11 ARM64 上优先尝试 WHPX（需要 24H2 及后续更新并启用 Windows Hypervisor Platform），不可用或启动失败时自动回退到 TCG。x64 构建机可用 x64 QEMU 的 `aarch64` 系统模拟完成 guest 启动冒烟，但真实 ARM64 Windows 的 WHPX、账号登录与下载仍需在 ARM64 实机验收。
+
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上原生运行架构/PE/安装器审计测试及合成 Electron 应用的安装、启动、升级和卸载；它和 Wrapper TCG guest 冒烟都不等同于完整下载器在 ARM64 实机上的登录、播放、下载与发行验收。
 
 ## 界面与快速上手
 
@@ -91,7 +93,7 @@ npm run doctor:native
 npm run dev:native
 # 构建本地 x64 安装包，不上传
 npm run package:native
-# 在 Windows x64 上交叉构建 ARM64 安装包，或在 ARM64 实机构建
+# 本地测试预览：在 Windows x64 上交叉构建 ARM64 包，或在 ARM64 实机构建（不进入发行流程）
 npm run package:native:arm64
 ```
 

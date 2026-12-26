@@ -1,0 +1,89 @@
+name: Native ARM64 Offline Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-arm64-offline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOMAXPROCS: '2'
+  GOFLAGS: '-p=2'
+
+jobs:
+  windows-arm64:
+    name: Windows 11 ARM64 native offline
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Record actual Node, Go and ARM64 host architecture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hostArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          $nodeVersion = (& node --version).Trim()
+          $nodeArchitecture = (& node -p 'process.arch').Trim()
+          $goVersion = (& go version).Trim()
+          $goOs = (& go env GOOS).Trim()
+          $goArchitecture = (& go env GOARCH).Trim()
+          if ($hostArchitecture -ne 'Arm64' -or $nodeArchitecture -ne 'arm64' -or $goOs -ne 'windows' -or $goArchitecture -ne 'arm64') {
+            throw "Native ARM64 runner identity mismatch: host=$hostArchitecture node=$nodeArchitecture go=$goOs/$goArchitecture"
+          }
+          New-Item -ItemType Directory -Force -Path .artifacts/ci | Out-Null
+          $record = [ordered]@{
+            runner = $env:RUNNER_NAME
+            runnerOs = $env:RUNNER_OS
+            runnerArch = $env:RUNNER_ARCH
+            processorArchitecture = $env:PROCESSOR_ARCHITECTURE
+            osArchitecture = $hostArchitecture
+            nodeVersion = $nodeVersion
+            nodeArchitecture = $nodeArchitecture
+            goVersion = $goVersion
+            goOs = $goOs
+            goArchitecture = $goArchitecture
+            workflowRunId = $env:GITHUB_RUN_ID
+            commit = $env:GITHUB_SHA
+          }
+          $record | ConvertTo-Json | Set-Content -Encoding utf8 .artifacts/ci/arm64-host.json
+          Get-Content .artifacts/ci/arm64-host.json
+      - run: npm ci
+      - name: Verify native delivery contract
+        run: npm run verify:native
+      - name: Architecture, PE machine and installer audit tests
+        run: node electron/native-build-environment.js --test test/electron/native-dev.test.js test/electron/native-arch.test.js test/electron/native-build.test.js test/electron/native-packaging.test.js
+      - name: Full native JavaScript suite
+        run: npm test
+      - name: Go ARM64 runtime architecture tests
+        working-directory: apple-music-downloader
+        run: go test -count=1 ./internal/nativeruntime ./cmd/amdl-desktop
+      - name: Prepare pinned offline lifecycle tools (network bootstrap)
+        run: node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64 --evidence .artifacts/ci/synthetic-installer-tools.json
+      - name: Synthetic Electron install, launch, upgrade and uninstall (offline)
+        run: node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64 --evidence .artifacts/ci/synthetic-installer-evidence.json
+      - name: Upload ARM64 native evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-arm64-offline-evidence
+          path: |
+            .artifacts/ci/arm64-host.json
+            .artifacts/ci/synthetic-installer-tools.json
+            .artifacts/ci/synthetic-installer-evidence.json
+          if-no-files-found: warn
+          retention-days: 14

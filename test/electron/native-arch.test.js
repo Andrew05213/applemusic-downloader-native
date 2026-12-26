@@ -7,6 +7,7 @@ const path = require('node:path');
 const { normalizeNativeArch, toNodeArch, qemuExecutable, artifactSuffix } = require('../../electron/native-arch');
 const { peMachine, verifyPeMachine } = require('../../electron/native-pe');
 const { pe, PE_MACHINE } = require('./pe-fixture');
+const syntheticLifecycle = require('../native/synthetic-electron-installer-lifecycle.cjs');
 
 test('native architecture names map consistently to Go, Electron and QEMU', () => {
   assert.equal(normalizeNativeArch('x64'), 'amd64');
@@ -34,4 +35,14 @@ test('PE machine checks reject malformed and cross-architecture executables', (t
   assert.throws(() => verifyPeMachine(arm64, 'amd64'), /native_pe_arch_mismatch/);
   assert.throws(() => verifyPeMachine(amd64, 'arm64'), /native_pe_arch_mismatch/);
   assert.throws(() => peMachine(invalid), /native_pe_invalid/);
+});
+
+test('synthetic installer lifecycle has explicit prepare, offline, arch and host arguments', () => {
+  assert.deepEqual(syntheticLifecycle.argumentsFor(['--prepare', '--arch', 'arm64', '--require-host', 'aarch64', '--evidence', 'evidence.json']),
+    {mode: 'prepare', arch: 'arm64', requireHost: 'arm64', offline: false, evidence: 'evidence.json', keep: false});
+  assert.deepEqual(syntheticLifecycle.argumentsFor(['--run', '--offline', '--arch', 'x64', '--require-host', 'x64', '--keep']),
+    {mode: 'run', arch: 'amd64', requireHost: 'amd64', offline: true, evidence: null, keep: true});
+  assert.throws(() => syntheticLifecycle.argumentsFor(['--arch', 'ia32']), /native_arch_unsupported/);
+  assert.throws(() => syntheticLifecycle.argumentsFor(['--unknown']), /synthetic_lifecycle_arguments_invalid/);
+  assert.doesNotThrow(() => new Function(syntheticLifecycle.fixtureMain()));
 });

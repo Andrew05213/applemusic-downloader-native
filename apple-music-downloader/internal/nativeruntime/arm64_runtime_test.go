@@ -3,6 +3,7 @@ package nativeruntime
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,36 +18,88 @@ type machineProcess struct {
 
 func (p *machineProcess) GuestMachine() string { return p.machine }
 
-func TestBundleProfilesBindArchitectureAndWrapperPin(t *testing.T) {
-	if expectedArchitecture != "amd64" || WrapperCommit != wrapperCommitAMD64 {
-		t.Fatalf("wrong test host profile: %s %s", expectedArchitecture, WrapperCommit)
-	}
+func bundleForProfile(architecture, wrapperCommit, qemu, firmwareFile string) Bundle {
 	base := Bundle{SchemaVersion: 1, Kernel: "guest/kernel", Initramfs: "guest/initrd", SystemDisk: "guest/system.qcow2", DataTemplate: "guest/data.img", Files: map[string]FileIdentity{}}
 	for _, name := range []string{"guest/kernel", "guest/initrd", "guest/system.qcow2", "guest/data.img"} {
 		base.Files[name] = FileIdentity{SHA256: strings.Repeat("a", 64), Size: 1}
 	}
-	arm := base
-	arm.Architecture, arm.WrapperCommit, arm.QEMU, arm.Firmware = "arm64", wrapperCommitARM64, "qemu/qemu-system-aarch64.exe", "qemu/share"
-	arm.Files = map[string]FileIdentity{
-		arm.QEMU:                   {SHA256: strings.Repeat("b", 64), Size: 1},
-		"qemu/share/keymaps/en-us": {SHA256: strings.Repeat("a", 64), Size: 1},
-		"guest/kernel":             {SHA256: strings.Repeat("a", 64), Size: 1}, "guest/initrd": {SHA256: strings.Repeat("a", 64), Size: 1},
+	b := base
+	b.Architecture, b.WrapperCommit, b.QEMU, b.Firmware = architecture, wrapperCommit, qemu, "qemu/share"
+	b.Files = map[string]FileIdentity{
+		b.QEMU:                          {SHA256: strings.Repeat("b", 64), Size: 1},
+		b.Firmware + "/" + firmwareFile: {SHA256: strings.Repeat("a", 63) + "0", Size: 1},
+		"guest/kernel":                  {SHA256: strings.Repeat("a", 64), Size: 1}, "guest/initrd": {SHA256: strings.Repeat("a", 64), Size: 1},
 		"guest/system.qcow2": {SHA256: strings.Repeat("a", 64), Size: 1}, "guest/data.img": {SHA256: strings.Repeat("a", 64), Size: 1},
 	}
-	arch, profile, err := validateBundleProfile(&arm, "arm64")
-	if err != nil || arch != "arm64" || profile.guestMachine != "aarch64" {
-		t.Fatalf("valid arm64 profile rejected: %v %v", arch, profile)
+	return b
+}
+
+func TestBundleProfilesBindArchitectureAndWrapperPin(t *testing.T) {
+	profiles := []struct {
+		name, arch, commit, qemu, firmwareFile, guestMachine string
+	}{
+		{"amd64", "amd64", wrapperCommitAMD64, "qemu/qemu-system-x86_64.exe", "bios-256k.bin", "x86_64"},
+		{"arm64", "arm64", wrapperCommitARM64, "qemu/qemu-system-aarch64.exe", "keymaps/en-us", "aarch64"},
 	}
-	if _, _, err := validateBundleProfile(&arm, "amd64"); !errors.Is(err, ErrBundleInvalid) {
-		t.Fatalf("arm64 bundle accepted by amd64 host: %v", err)
+	for _, tc := range profiles {
+		t.Run(tc.name+" profile", func(t *testing.T) {
+			bundle := bundleForProfile(tc.arch, tc.commit, tc.qemu, tc.firmwareFile)
+			arch, profile, err := validateBundleProfile(&bundle, tc.arch)
+			if err != nil || arch != tc.arch || profile.wrapperCommit != tc.commit || profile.qemuExecutable != strings.TrimPrefix(tc.qemu, "qemu/") || profile.guestMachine != tc.guestMachine {
+				t.Fatalf("valid %s profile rejected: arch=%q profile=%+v err=%v", tc.arch, arch, profile, err)
+			}
+			for _, other := range profiles {
+				if other.arch == tc.arch {
+					continue
+				}
+				if _, _, err := validateBundleProfile(&bundle, other.arch); !errors.Is(err, ErrBundleInvalid) {
+					t.Fatalf("%s bundle accepted by %s host: %v", tc.arch, other.arch, err)
+				}
+				wrongPin := bundle
+				wrongPin.WrapperCommit = other.commit
+				if _, _, err := validateBundleProfile(&wrongPin, tc.arch); !errors.Is(err, ErrBundleInvalid) {
+					t.Fatalf("wrong Wrapper pin for %s accepted: %v", tc.arch, err)
+				}
+				wrongQEMU := bundle
+				wrongQEMU.QEMU = other.qemu
+				if _, _, err := validateBundleProfile(&wrongQEMU, tc.arch); !errors.Is(err, ErrBundleInvalid) {
+					t.Fatalf("%s QEMU accepted by %s profile: %v", other.arch, tc.arch, err)
+				}
+			}
+		})
 	}
-	arm.WrapperCommit = wrapperCommitAMD64
-	if _, _, err := validateBundleProfile(&arm, "arm64"); !errors.Is(err, ErrBundleInvalid) {
-		t.Fatalf("wrong Wrapper pin accepted: %v", err)
+}
+
+func TestCompiledHostProfileMatchesRuntimeArchitecture(t *testing.T) {
+	type hostExpectation struct {
+		commit, qemu, firmwareFile, guestMachine string
 	}
-	arm.WrapperCommit, arm.QEMU = wrapperCommitARM64, "qemu/qemu-system-x86_64.exe"
-	if _, _, err := validateBundleProfile(&arm, "arm64"); !errors.Is(err, ErrBundleInvalid) {
-		t.Fatalf("x64 QEMU accepted in arm64 bundle: %v", err)
+	expectations := map[string]hostExpectation{
+		"amd64": {commit: wrapperCommitAMD64, qemu: "qemu-system-x86_64.exe", firmwareFile: "bios-256k.bin", guestMachine: "x86_64"},
+		"arm64": {commit: wrapperCommitARM64, qemu: "qemu-system-aarch64.exe", firmwareFile: "keymaps/en-us", guestMachine: "aarch64"},
+	}
+	expected, ok := expectations[runtime.GOARCH]
+	if !ok {
+		t.Fatalf("unsupported test host architecture %q", runtime.GOARCH)
+	}
+	if expectedArchitecture != runtime.GOARCH || WrapperCommit != expected.commit {
+		t.Fatalf("compiled host profile mismatch: expected %s/%s, got %s/%s", runtime.GOARCH, expected.commit, expectedArchitecture, WrapperCommit)
+	}
+	profile, ok := runtimeProfiles[expectedArchitecture]
+	if !ok || profile.qemuExecutable != expected.qemu || profile.guestMachine != expected.guestMachine || profile.wrapperCommit != expected.commit {
+		t.Fatalf("runtime profile mismatch for %s: %+v", runtime.GOARCH, profile)
+	}
+	bundle := bundleForProfile(runtime.GOARCH, expected.commit, "qemu/"+expected.qemu, expected.firmwareFile)
+	if _, _, err := validateBundleProfile(&bundle, expectedArchitecture); err != nil {
+		t.Fatalf("compiled %s host rejected its own profile: %v", runtime.GOARCH, err)
+	}
+	for _, other := range []string{"amd64", "arm64"} {
+		if other == runtime.GOARCH {
+			continue
+		}
+		if _, _, err := validateBundleProfile(&bundle, other); !errors.Is(err, ErrBundleInvalid) {
+			t.Fatalf("%s host accepted %s test profile: %v", other, runtime.GOARCH, err)
+		}
 	}
 }
 

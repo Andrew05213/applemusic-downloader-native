@@ -12,7 +12,7 @@ test('native control backend build uses fixed Go argv, never WSL or a shell', (t
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-native-build-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   let call;
-  const result = buildNativeBackend({ repositoryRoot: root, runner: (...args) => { call = args; fs.mkdirSync(path.join(root,'electron','bin'),{recursive:true}); fs.writeFileSync(path.join(root,'electron','bin','amdl-desktop.exe'),pe(PE_MACHINE.amd64)); return { status: 0 }; } });
+  const result = buildNativeBackend({ repositoryRoot: root, arch: 'amd64', runner: (...args) => { call = args; fs.mkdirSync(path.join(root,'electron','bin'),{recursive:true}); fs.writeFileSync(path.join(root,'electron','bin','amdl-desktop.exe'),pe(PE_MACHINE.amd64)); return { status: 0 }; } });
   assert.equal(call[0], 'go');
   assert.equal(call[1].at(-1), './cmd/amdl-desktop');
   assert.equal(call[2].shell, false);

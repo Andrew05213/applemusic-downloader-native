@@ -68,6 +68,19 @@ node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> -
 
 该脚本使用隔离数据盘与随机能力密钥，要求串口依次出现 `machine=aarch64`、`modules_ready`、`network_ready`、`state_mounted`、`service_start`，并验证 guest agent 的认证 `/status` 返回 `controlProtocol: 1`。它覆盖 AArch64 内核与 Lite 启动、VirtIO MMIO、只读系统盘和数据盘，不代替物理 Windows ARM64 的 WHPX、账号登录、播放或下载验收。
 
+## Windows ARM64 原生离线 CI
+
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 托管 runner 上原生运行，并把实际 `OSArchitecture`、Node 版本/`process.arch`、Go 版本/`GOOS`/`GOARCH` 写入 `arm64-host.json` 证据 artifact。任何一项不是 ARM64 原生执行时，该步骤直接失败；它不使用交叉编译结果或 Wrapper 的 TCG guest 冒烟冒充桌面应用真机验收。
+
+该工作流运行原生架构单测、通用 PE machine 校验、安装器审计逻辑测试，以及 `test/native/synthetic-electron-installer-lifecycle.cjs`。后者使用随机包名的合成 Electron 45 应用和 `data:` 本地页面（CSP/`webRequest` 禁止外部请求），静默安装 v1.0.0、启动并检查 Electron 进程架构与渲染标记，再覆盖安装 v1.1.0、再次启动并在卸载后确认安装目录被移除；同时用锁定 7-Zip 解开 NSIS 的 `app-arm64.7z` 核对应用 PE 架构。工具下载只发生在准备步骤，离线步骤缺少本地工具会直接失败。
+
+```powershell
+node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64
+node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64
+```
+
+这些测试只使用合成程序、临时用户资料和临时安装目录，不访问 Apple 账号或受保护媒体，也不覆盖当前下载器的 Wrapper/Lite 真实登录、播放、下载或发行验收。
+
 ## 打包应用验收
 
 构建后使用以下工具和参数：

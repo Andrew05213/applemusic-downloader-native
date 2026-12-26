@@ -15,7 +15,7 @@ test('native 1.0 and 1.1 versions are validated independently of public release 
  assert.equal(require('../../appliance/release-policy.json').publicReleaseAllowed,false);
 });
 test('native installer selects standard Electron and retains compatible per-user identity',()=>{
- const pkg=require('../../package.json');const config=require('../../electron-builder.native.cjs');
+ const pkg=require('../../package.json');const loaded=require('node:child_process').spawnSync(process.execPath,['-e',"process.stdout.write(JSON.stringify(require('./electron-builder.native.cjs')))"],{cwd:root,env:{...process.env,AMDL_NATIVE_ARCH:'amd64'},encoding:'utf8',shell:false,windowsHide:true});assert.equal(loaded.status,0);const config=JSON.parse(loaded.stdout);
  const lock=require('../../package-lock.json');assert.equal(lock.version,pkg.version);assert.equal(lock.packages['node_modules/electron'].version,'45.0.0');assert.equal(lock.packages['node_modules/electron'].resolved,'https://registry.npmjs.org/electron/-/electron-45.0.0.tgz');
  assert.equal(pkg.version,require('../../electron/native-version').VERSION);assert.equal(pkg.main,'src/main/native-main.js');assert.equal(pkg.devDependencies.electron,'45.0.0');assert.equal(config.electronVersion,'45.0.0');
  assert.equal(config.appId,'io.github.andrew05213.applemusicdownloader.v2test');assert.equal(config.nsis.deleteAppDataOnUninstall,false);assert.equal(config.publish,null);

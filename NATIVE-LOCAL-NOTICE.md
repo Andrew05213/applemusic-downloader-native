@@ -1,6 +1,6 @@
 # Apple Music Downloader Native installation notes
 
-Version: 1.1.0-beta.2. Windows x64 / ARM64 build. Third-party rights and corresponding-source review remain incomplete.
+Version: 1.1.0-beta.2. Windows x64 release build / Windows 11 ARM64 local test preview build. Third-party rights and corresponding-source review remain incomplete.
 
 Original project-authored code and modifications the maintainer has the right
 to license are licensed under Apache-2.0; see the included LICENSE and NOTICE.

@@ -40,7 +40,7 @@ function prepare(root=ROOT){
   }
   if(hash(archive,'sha512','base64')!==spec.sha512||hash(archive)!==spec.builderSHA256)throw Error('native_nsis_identity_mismatch');
   const stage=path.join(cache,'extract-'+crypto.randomUUID());
-  run(path.join(root,'node_modules/7zip-bin/win/x64/7za.exe'),['x','-y',path.relative(root,archive),'-o'+path.relative(root,stage)]);
+  run(require('7zip-bin').path7za,['x','-y',path.relative(root,archive),'-o'+path.relative(root,stage)]);
   const expected=tree(stage),target=path.join(cache,spec.name);
   if(fs.existsSync(target))verifyCache(expected,target);else fs.renameSync(stage,target);
   directories[spec.name]=target;
