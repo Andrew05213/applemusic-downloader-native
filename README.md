@@ -27,7 +27,7 @@
 
 ### Windows 11 ARM64（测试预览）
 
-本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可在 GitHub Actions 手动运行 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`），在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，只上传保留 7 天的 Actions artifact `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）。该预览不创建标签、草稿或 Release。
+本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可由 GitHub Actions 的 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，只上传保留 7 天的 Actions artifact `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）。该预览不创建标签、草稿或 Release。
 
 它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
 

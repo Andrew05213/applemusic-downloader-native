@@ -83,7 +83,7 @@ node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --ar
 
 ## ARM64 云端 Beta Preview 构建
 
-`.github/workflows/preview-arm64.yml` 只能手动触发，权限固定为 `contents: read`。它先复用 `Native Verify` 与 `Native ARM64 Offline Verify`，然后在 `ubuntu-24.04` 从锁文件构建当前提交的 AArch64 guest，并以独立回执哈希和精确 artifact ID 传到同次运行的 `windows-11-arm` 任务。Windows 任务确认 Node `process.arch`、Go 宿主工具链和提交身份均为 ARM64/一致后才调用现有的 `dist-native`，最后检查架构、文件名、SHA-256 并解包审计完整安装器。
+`.github/workflows/preview-arm64.yml` 只接受 `codex/windows-arm64-native` 分支推送或注册后的手动调度，权限固定为 `contents: read`；同一 ref 上出现新提交时会取消被取代的预览运行。它先复用 `Native Verify` 与 `Native ARM64 Offline Verify`，然后在 `ubuntu-24.04` 从锁文件构建当前提交的 AArch64 guest，并以独立回执哈希和精确 artifact ID 传到同次运行的 `windows-11-arm` 任务。Windows 任务确认 Node `process.arch`、Go 宿主工具链和提交身份均为 ARM64/一致后才调用现有的 `dist-native`，最后检查架构、文件名、SHA-256 并解包审计完整安装器。
 
 构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希。工作流只上传保留 7 天的 artifact `native-arm64-beta-preview`，其中只有安装器、`.sha256` 和该证据；不创建标签、草稿或 Release，也不上传 guest、源码、账号、日志或未打包目录。
 

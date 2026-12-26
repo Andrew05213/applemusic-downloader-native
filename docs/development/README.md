@@ -72,7 +72,7 @@ npm run package:native:arm64
 
 本地预览打包入口会在 `.artifacts/installers/<版本>-<唯一标识>/` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 SHA-256 和 `native-build-evidence.json`；`native-package.json` 与安装器审计会检查主程序、服务端、FFmpeg/FFprobe、QEMU 和 guest 的架构身份。在 Windows ARM64 实机上也可运行 `npm run setup:native:arm64` / `npm run dev:native:arm64`；x64 主机只能交叉构建，不能直接运行 ARM64 应用。发行架构边界见[发行指南](../RELEASE.md#发行架构范围当前)。
 
-没有本地 Docker 时，可在 GitHub Actions 手动触发 `Native ARM64 Beta Preview`（`.github/workflows/preview-arm64.yml`）。`ubuntu-24.04` 任务只按锁文件编译 AArch64 guest 并通过同次运行的 artifact ID 传回；`windows-11-arm` 任务要求 Node、Go 和宿主均为 ARM64，执行 `npm ci`、完整安装器构建与解包审计，并记录实际 Node/Go/宿主身份。最终 artifact `native-arm64-beta-preview` 只包含 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 `.sha256` 和 `native-arm64-preview-evidence.json`，保留 7 天；它不创建标签、草稿或 Release，也不改变上述 x64 发行边界。
+没有本地 Docker 时，可通过 GitHub Actions 的 `Native ARM64 Beta Preview`（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）构建。`ubuntu-24.04` 任务只按锁文件编译 AArch64 guest 并通过同次运行的 artifact ID 传回；`windows-11-arm` 任务要求 Node、Go 和宿主均为 ARM64，执行 `npm ci`、完整安装器构建与解包审计，并记录实际 Node/Go/宿主身份。最终 artifact `native-arm64-beta-preview` 只包含 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 `.sha256` 和 `native-arm64-preview-evidence.json`，保留 7 天；它不创建标签、草稿或 Release，也不改变上述 x64 发行边界。
 
 ARM64 guest 构建输入、SyngUp AArch64 运行时、Debian arm64 内核和 BusyBox 均由 `native-runtime/inputs.lock.json` 的 `arm64` 节锁定。Docker 构建阶段仍使用 `linux/amd64` 工具链容器，使用 NDK r23b 的 `aarch64-linux-android22-clang++` 编译 Lite；Windows 阶段复用固定 x64 `qemu-img.exe` 生成架构无关的压缩 QCOW2 系统盘。
 

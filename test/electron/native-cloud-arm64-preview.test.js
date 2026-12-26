@@ -22,7 +22,7 @@ test('ARM64 beta preview builds a native installer and records host identity wit
   assert.doesNotMatch(script, /gh['",\s]+release|release['",\s]+create|ensureTagAvailable|AMDL_CREATE_DRAFT|git['",\s]+tag/);
 });
 
-test('ARM64 beta preview workflow is manual, least privilege and uploads only expiring installer artifacts', () => {
+test('ARM64 beta preview workflow is branch-scoped, least privilege and uploads only expiring installer artifacts', () => {
   const workflow = read('.github/workflows/preview-arm64.yml');
   const pins = {
     checkout: '3d3c42e5aac5ba805825da76410c181273ba90b1',
@@ -31,8 +31,9 @@ test('ARM64 beta preview workflow is manual, least privilege and uploads only ex
     'upload-artifact': 'cf430e030ddbb5b0abf93d22962f4752f3646cd9',
     'download-artifact': '9000827ccba6bdab643e8b6fd33ac0654aef8333',
   };
-  assert.match(workflow, /^on:\r?\n  workflow_dispatch:\r?\n\r?\npermissions:/m);
-  assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|workflow_run:|push:/);
+  assert.match(workflow, /^on:\r?\n  workflow_dispatch:\r?\n  push:\r?\n    branches: \[codex\/windows-arm64-native\]/m);
+  assert.match(workflow, /cancel-in-progress: true/);
+  assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|workflow_run:|branches: \[(?:main|master)\]/);
   assert.match(workflow, /permissions:\r?\n  contents: read/);
   assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'windows-11-arm']);
   for (const job of ['verify', 'verify-arm64', 'guest', 'installer']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
@@ -62,7 +63,7 @@ test('ARM64 beta preview workflow is manual, least privilege and uploads only ex
   assert.doesNotMatch(upload, /cloud-guest|\.tmp-v2-native|win-arm64-unpacked|\.log|native-build-evidence/);
 });
 
-test('ARM64 beta preview is exposed only through its manual artifact workflow', () => {
+test('ARM64 beta preview is exposed only through its branch-scoped artifact workflow', () => {
   const verifyArm64 = read('.github/workflows/verify-arm64.yml');
   assert.match(verifyArm64, /^on:\r?\n  workflow_call:/m);
   for (const file of ['release-native.yml', 'release-cloud.yml']) {

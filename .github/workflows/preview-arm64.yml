@@ -2,13 +2,15 @@ name: Native ARM64 Beta Preview
 
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/windows-arm64-native]
 
 permissions:
   contents: read
 
 concurrency:
   group: native-arm64-beta-preview-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   GOMAXPROCS: '2'
