@@ -41,6 +41,7 @@
 .release-kind {font-size:12px;font-weight:550;opacity:.72;margin-bottom:10px;letter-spacing:.04em}
 .native-shell .release-hero h1 {font-size:clamp(26px,2.4vw,42px);color:inherit;letter-spacing:-.025em;line-height:1.16;overflow-wrap:anywhere;text-wrap:balance}
 .native-shell .release-hero .detail-artist {font-size:clamp(18px,1.65vw,26px);color:inherit;overflow-wrap:anywhere}
+.release-hero .detail-artist .detail-artist-link {color:var(--accent,#ff375d)}
 .native-shell .release-hero .detail-traits {color:inherit;opacity:.7;font-size:13px}
 .release-hero .card-actions {justify-content:flex-start; flex-wrap:wrap; gap:10px; padding-top:clamp(20px,2.6vw,40px)}
 .native-shell .release-hero .card-actions button {font-size:14px;font-weight:550;padding:9px 20px;min-height:38px;border-radius:24px}
