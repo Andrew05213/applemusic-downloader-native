@@ -1,0 +1,213 @@
+/* Visual refinement for native-index.html. Presentation only.
+   No media state, auth, playback, download, routing, or artwork data changes. */
+:root {
+  --accent:#C7DAF8; --glass-on-accent:#18263B; --glass-accent-wash:#c7daf81a;
+  --glass-scroll:#ffffff44; --glass-scroll-active:#ffffff80; --glass-divider:#ffffff15;
+  --glass-selection:linear-gradient(115deg,#ffffff1c,#ffffff09);
+  --glass-selection-edge:inset 0 1px #ffffff24,inset 0 0 0 1px #ffffff15,0 2px 6px #0002;
+}
+:root[data-theme=light] {
+  --accent:#355C91; --glass-on-accent:#fff; --glass-accent-wash:#355c9114;
+  --glass-scroll:#30253538; --glass-scroll-active:#30253570; --glass-divider:#20172416;
+  --glass-selection:linear-gradient(115deg,#ffffffc9,#e4e9f18f);
+  --glass-selection-edge:inset 0 1px #ffffff95,inset 0 0 0 1px #667a9c20;
+}
+@media not (forced-colors:active) {
+  :root .native-shell {font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;font-size:14px;line-height:1.5}
+  :root .native-shell .native-content{padding:28px clamp(24px,3.2vw,48px) 112px}
+  .native-shell .native-toolbar h1{font-size:clamp(26px,2.3vw,34px);line-height:1.24;font-weight:650;letter-spacing:-.022em}
+  .native-shell .native-toolbar{margin-bottom:18px}
+  .native-shell .discover-section-heading h2,.native-shell .settings-group h2{font-size:19px;font-weight:650;line-height:1.4}
+  .native-shell .discover-section{margin-bottom:32px}
+  .native-shell .discover-section+.discover-section{border-color:var(--glass-divider);padding-top:24px}
+  .native-shell .catalog-card .catalog-artwork-action{aspect-ratio:1;min-width:0;overflow:hidden;border-radius:12px}
+  .native-shell .catalog-card .catalog-artwork-action .artwork{width:100%;height:100%;aspect-ratio:1;object-fit:cover}
+  .native-shell .catalog-card h3{font-size:15px;font-weight:600;line-height:1.4}
+  .native-shell .catalog-card p{font-size:13px;line-height:1.5}
+  :root .native-shell #sidebar nav button{min-height:42px;font-size:14px;padding-block:10px}
+  :root .native-shell .sidebar-section{font-size:12px;padding-block:22px 5px}
+  :root .native-shell #sidebar .sidebar-playlist{font-size:13px;min-height:35px}
+  :root .native-shell #sidebar #search-form{height:39px}
+  :root .native-shell #search-form #search-input{font-size:14px}
+  :root .native-shell #download-monitor.idle strong{font-weight:500}
+  :root .native-shell #sidebar-library summary{font-size:12px}
+  :root .native-shell .release-hero{gap:clamp(24px,3vw,48px);padding-top:8px;margin-bottom:32px}
+  :root .native-shell .release-hero h1{font-size:clamp(28px,2.7vw,42px);line-height:1.13;letter-spacing:-.026em}
+  :root .native-shell .release-hero .detail-artist{font-size:clamp(18px,1.6vw,24px)}
+  :root .native-shell .release-hero .detail-traits,.native-shell .release-kind{font-size:13px;opacity:.86}
+  :root .native-shell .track-list .track-row{min-height:48px;padding-block:7px;border-radius:7px}
+  :root .native-shell .track-list .track-row .muted{font-size:13px}
+  :root .native-shell .track-list .track-row::after{opacity:.10}
+  :root .native-shell .detail-metadata{font-size:13px;line-height:1.65}
+  :root .native-shell .settings-group{padding:20px 24px;border-radius:14px;margin-bottom:18px;border-color:var(--glass-divider)}
+  :root .native-shell .setting-row{gap:12px;min-height:42px}
+  :root .native-shell .setting-grid{gap:16px}
+  :root .native-shell .setting-row button{min-height:36px}
+  :root .native-shell :is(button,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  /* Thin idle scroll affordances; native scrolling and hit testing retained. */
+  html:has(body.native-shell),.native-shell .sidebar-scroll{scrollbar-width:thin;scrollbar-color:var(--glass-scroll) transparent}
+  @supports selector(::-webkit-scrollbar) {
+    html:has(body.native-shell),.native-shell .sidebar-scroll{scrollbar-width:auto;scrollbar-color:auto}
+    html:has(body.native-shell)::-webkit-scrollbar,.native-shell .sidebar-scroll::-webkit-scrollbar{width:8px;height:8px}
+    html:has(body.native-shell)::-webkit-scrollbar-track,.native-shell .sidebar-scroll::-webkit-scrollbar-track{background:transparent}
+    html:has(body.native-shell)::-webkit-scrollbar-thumb,.native-shell .sidebar-scroll::-webkit-scrollbar-thumb{
+      border:2px solid transparent;border-radius:8px;background:transparent;background-clip:padding-box;
+    }
+    .native-shell .sidebar-scroll:is(:hover,:focus-within)::-webkit-scrollbar-thumb,
+    html:has(.native-shell :focus-visible)::-webkit-scrollbar-thumb{background-color:var(--glass-scroll);background-clip:padding-box}
+    html:has(body.native-shell)::-webkit-scrollbar-thumb:hover,
+    html:has(body.native-shell)::-webkit-scrollbar-thumb:active,
+    .native-shell .sidebar-scroll::-webkit-scrollbar-thumb:hover,
+    .native-shell .sidebar-scroll::-webkit-scrollbar-thumb:active{background-color:var(--glass-scroll-active);background-clip:padding-box}
+    @media(pointer:coarse),(hover:none),(prefers-reduced-transparency:reduce){
+      html:has(body.native-shell)::-webkit-scrollbar-thumb,.native-shell .sidebar-scroll::-webkit-scrollbar-thumb{background-color:var(--glass-scroll-active);background-clip:padding-box}
+    }
+  }
+  /* Accent roles only: status, error, warning, success and artwork colours remain independent. */
+  :root .native-shell :is(.monitor-icon,.music-mark,.search-song-play,.search-song-download,.track-row button,.artist-release-copy>[data-download],.detail-info .card-actions [data-download],.detail-artist-link,#open-update,.catalog-title-action:hover,#queue-rows [aria-current] small),
+  :root .native-shell #sidebar .sidebar-playlist[aria-current=page]{color:var(--accent)}
+  :root .native-shell .detail-hero:not(.release-hero) .detail-artist{color:var(--accent)}
+  :root .native-shell #download-monitor.idle .monitor-icon{color:inherit}
+  :root .native-shell :is(button.primary,.artist-play,.detail-info .card-actions button:first-child:not([data-download])){background:var(--accent);color:var(--glass-on-accent)}
+  :root .native-shell :is(button.primary,.artist-play,.detail-info .card-actions button:first-child:not([data-download])):hover:enabled{background:color-mix(in srgb,var(--accent) 92%,var(--glass-on-accent));color:var(--glass-on-accent)}
+  :root .native-shell :is(progress,input[type=checkbox],input[type=radio]){accent-color:var(--accent)}
+  :root .native-shell #monitor-progress::-webkit-progress-value{background:var(--accent)}
+  :root .native-shell #auto-motion-cover:checked{background:var(--accent)}
+  :root .native-shell #search-form:focus-within{color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--glass-accent-wash)}
+  :root .native-shell #search-form #search-input{caret-color:var(--accent)}
+  :root .native-shell :is(.discover-shelf,.personal-mixes,.verification-help summary,.job-details summary):focus-visible,
+  :root .native-shell .theme-picker input:focus-visible+span{outline-color:var(--accent)}
+  :root .native-shell #settings-view select:open{border-color:var(--accent)}
+  :root .native-shell :is(#settings-view select,#region,#play-rate):open::picker-icon{border-color:var(--accent)}
+  :root .native-shell :is(#settings-view select,#region,#play-rate) option:checked{color:var(--accent);background:var(--glass-accent-wash)}
+  :root .native-shell :is(#settings-view select,#region,#play-rate) option:focus-visible{outline-color:var(--accent)}
+  :root .native-shell :is(#settings-view select,#region,#play-rate) option::checkmark{color:var(--accent)}
+  :root .native-shell .theme-picker label:hover span,:root .native-shell .theme-picker input:checked+span{color:var(--accent)}
+  :root .native-shell .job[aria-busy=true]::before{background:var(--accent)}
+  /* One presentation indicator follows existing aria-current state, never pointer dragging. */
+  :root .native-shell #sidebar nav button[aria-current=page],
+  :root .native-shell #sidebar nav button[aria-current=page]>span:first-child{color:var(--accent)}
+  :root .native-shell #sidebar nav button[aria-current=page]{background:var(--glass-selection);box-shadow:var(--glass-selection-edge)}
+  :root .native-shell #sidebar nav[data-glass-indicator-ready]{position:relative;isolation:isolate}
+  :root .native-shell #sidebar nav[data-glass-indicator-ready]::before{
+    content:"";position:absolute;z-index:-1;inset:0 0 auto;height:var(--glass-indicator-height,42px);
+    border-radius:999px;pointer-events:none;transform:translateY(var(--glass-indicator-y,0px));
+    background:var(--glass-selection);box-shadow:var(--glass-selection-edge);
+  }
+  :root .native-shell #sidebar nav[data-glass-indicator-ready] button[aria-current=page]{background:transparent;box-shadow:none}
+  @media(prefers-reduced-motion:no-preference){
+    :root .native-shell #sidebar nav[data-glass-indicator-ready]::before{
+      transition:transform 230ms cubic-bezier(.18,.86,.42,1.08),height 180ms ease-out;
+    }
+    :root .native-shell #sidebar nav button,:root .native-shell #sidebar nav button>span:first-child{transition:color 140ms ease-out,background-color 140ms ease-out}
+  }
+  /* Single continuous track; transparent native thumb retains native hit area. */
+  :root .native-shell #player{
+    --glass-range-base:#c2bfc237;--glass-range-fill:#e0dce1a8;--glass-range-highlight:#ffffff28;--glass-range-focus:#fff;
+  }
+  :root[data-theme=light] .native-shell #player:not(.expanded){
+    --glass-range-base:#77707730;--glass-range-fill:#665d68a8;--glass-range-highlight:#ffffff50;--glass-range-focus:#355c91;
+  }
+  :root .native-shell #player :is(#seek,#track-volume):focus:not(:focus-visible){outline:none}
+  :root .native-shell #player :is(#seek,#track-volume):focus-visible{outline:2px solid var(--glass-range-focus);outline-offset:2px;border-radius:7px}
+  :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{
+    height:5px;border-radius:999px;transform-origin:center;transform:none;scale:none;
+    background:linear-gradient(to bottom,var(--glass-range-highlight),transparent 60%),
+      linear-gradient(to right,var(--glass-range-fill) var(--fill,0%),var(--glass-range-base) var(--fill,0%));
+    backdrop-filter:blur(3px);
+  }
+  :root .native-shell #player.expanded #seek::-webkit-slider-runnable-track{height:7px}
+  :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-thumb,
+  :root .native-shell #player :is(#seek,#track-volume):is(:hover,:active,:focus-visible)::-webkit-slider-thumb{
+    width:12px;height:12px;margin-top:-3.5px;opacity:0;background:transparent;border:0;box-shadow:none;transform:none;
+  }
+  :root .native-shell #player.expanded #seek::-webkit-slider-thumb{margin-top:-2.5px}
+  :root .native-shell #player :is(#seek,#track-volume):is(:hover,:focus-visible):not(:active)::-webkit-slider-runnable-track{--glass-range-fill:#e6e1e7c2}
+  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#seek,#track-volume):is(:hover,:focus-visible):not(:active)::-webkit-slider-runnable-track{--glass-range-fill:#4b365cbf}
+  :root .native-shell #player :is(#seek,#track-volume):active::-webkit-slider-runnable-track,
+  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#seek,#track-volume):active::-webkit-slider-runnable-track{--glass-range-fill:#fff;transform:scaleY(1.6)}
+  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#seek,#track-volume):active::-webkit-slider-runnable-track{--glass-range-base:#77707770}
+  :root .native-shell #player .position time{font-variant-numeric:tabular-nums;transform-origin:center;opacity:.78}
+  :root .native-shell #player .position:has(#seek:active) time{transform:scale(1.09);opacity:1;color:#fff}
+  :root[data-theme=light] .native-shell #player:not(.expanded) .position:has(#seek:active) time{color:#27202b}
+  @media(prefers-reduced-motion:no-preference){
+    :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{transition:transform 200ms cubic-bezier(.2,.65,.3,1)}
+    :root .native-shell #player :is(#seek,#track-volume):active::-webkit-slider-runnable-track{transition-duration:120ms;transition-timing-function:ease-out}
+    :root .native-shell #player .position time{transition:transform 200ms cubic-bezier(.2,.65,.3,1),opacity 200ms ease-out,color 200ms ease-out}
+    :root .native-shell #player .position:has(#seek:active) time{transition-duration:120ms;transition-timing-function:ease-out}
+  }
+  @media(prefers-reduced-motion:reduce){
+    :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track,
+    :root .native-shell #player .position:has(#seek:active) time{transform:none;transition:none}
+  }
+  @media(prefers-reduced-transparency:reduce){
+    :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{backdrop-filter:none}
+  }
+  @media(max-width:900px){
+    :root .native-shell .native-content{padding:24px 20px 112px}
+    :root .native-shell .settings-group{padding:18px}
+  }
+  @media(max-width:760px){
+    :root .native-shell.nav-open{--sidebar-width:72px}
+    :root .native-shell.nav-open .window-brand{padding:0 4px;gap:4px}
+    :root .native-shell.nav-open :is(.brand-mark,.app-name,#sidebar .nav-label,#sidebar #search-form,#sidebar-library){display:none}
+    :root .native-shell.nav-open #sidebar-search-toggle{display:grid}
+    :root .native-shell.nav-open #sidebar{padding-inline:10px}
+    :root .native-shell.nav-open #sidebar::before{inset-inline:5px}
+    :root .native-shell.nav-open #sidebar nav button{justify-content:center;gap:0;padding-inline:0}
+    :root .native-shell .native-content{padding:22px 16px 112px}
+    :root .native-shell .setting-grid{grid-template-columns:1fr}
+    :root .native-shell .setting-row{flex-wrap:wrap}
+  }
+}
+@media(forced-colors:active){
+  :root .native-shell #player :is(#seek,#track-volume):focus-visible{outline:2px solid Highlight;outline-offset:2px}
+  :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{background:Highlight;forced-color-adjust:none}
+  :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-thumb{opacity:1;background:Canvas;border:1px solid CanvasText;forced-color-adjust:none}
+}
+/* Compact dock is clear glass over the real surface; no extra artwork overlay. */
+@media(prefers-reduced-transparency:no-preference) and (forced-colors:none){
+  :root .native-shell #player:not(.expanded){
+    --glass-tint:#16161c36;--glass-optics:blur(3px) saturate(1.24) brightness(.73);--glass-edge:#ffffff66;
+    --glass-shadow:0 9px 22px #0003,0 2px 5px #0002;
+  }
+  :root[data-theme=light] .native-shell #player:not(.expanded){
+    --glass-tint:#ffffff40;--glass-optics:blur(3px) saturate(1.15) brightness(1.07);--glass-edge:#ffffff8c;
+    --glass-shadow:0 8px 22px #2222381b,0 2px 5px #2222380d;
+  }
+  :root .native-shell #player:not(.expanded)::before{background:linear-gradient(155deg,#ffffff14,transparent 28%,#ffffff06),var(--glass-tint)}
+  :root .native-shell #player:not(.expanded) :is(#player-title,#player-status,.position time){text-shadow:0 1px 2px #000e,0 0 5px #0008}
+  :root .native-shell #player:not(.expanded) .ui-icon{filter:drop-shadow(0 1px 2px #0009)}
+  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#player-title,#player-status,.position time){text-shadow:0 1px 2px #fffe,0 0 5px #fff9}
+  :root[data-theme=light] .native-shell #player:not(.expanded) .ui-icon{filter:drop-shadow(0 1px 2px #fff9)}
+}
+:root .native-shell #player:not(.expanded) .now-bg{display:none}
+:root .native-shell #player #play-rate{display:none}
+:root .native-shell #player.expanded #stop-playback{display:none}
+/* Reposition the existing widgets without replacing them, their IDs or handlers. */
+@media(min-width:851px){
+  :root .native-shell #player.expanded{--glass-volume-width:160px}
+  :root .native-shell #player.expanded .sound{display:contents}
+  :root .native-shell #player.expanded .sound :is(#mute-track,#show-lyrics,#show-queue,#track-volume){
+    position:absolute;z-index:3;top:17px;margin:0;align-self:center;
+  }
+  :root .native-shell #player.expanded .sound :is(#mute-track,#show-lyrics,#show-queue){display:grid;width:32px;height:34px}
+  :root .native-shell #player.expanded .sound #show-queue{right:28px}
+  :root .native-shell #player.expanded .sound #show-lyrics{right:68px}
+  :root .native-shell #player.expanded .sound #track-volume{right:108px;top:20px;width:var(--glass-volume-width);height:28px;display:block}
+  :root .native-shell #player.expanded .sound #mute-track{right:calc(116px + var(--glass-volume-width))}
+}
+:root .native-shell #player.expanded:has(#lyrics-panel[hidden]){grid-template-columns:minmax(0,1fr);gap:0;justify-items:center}
+:root .native-shell #player.expanded #lyrics-panel[hidden]{display:none}
+/* Idle visual presentation is driven only by UI activity, not media state. */
+:root .native-shell #player.expanded :is(.now-top,.now-meta,.transport,#now-status,.cover-toggle,#follow-line){
+  transition:opacity 220ms ease-out,visibility 0s linear;
+}
+:root .native-shell #player.expanded[data-glass-idle] :is(.now-top,.now-meta,.transport,#now-status,.cover-toggle,#follow-line){
+  opacity:0;visibility:hidden;pointer-events:none;transition:opacity 220ms ease-out,visibility 0s linear 220ms;
+}
+:root .native-shell #player.expanded #now-cover{transform:translateY(0);transition:transform 400ms cubic-bezier(.2,.72,.25,1)}
+:root .native-shell #player.expanded[data-glass-idle] #now-cover{transform:translateY(var(--glass-cover-shift,0px))}
+@media(prefers-reduced-motion:reduce){
+  :root .native-shell #player.expanded :is(.now-top,.now-meta,.transport,#now-status,.cover-toggle,#follow-line,#now-cover){transition:none!important}
+}
