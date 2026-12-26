@@ -113,32 +113,57 @@ function safeDownloadReason(code) {
   if (typeof code === 'string' && /^(metadata|manifest|media)_(timeout_|dns_|connection_)?transient$/.test(code)) return code;
   return 'unknown';
 }
+downloadReasons.add('retry_item_not_observed');
+downloadReasons.add('retry_source_missing');
+for(const code of ['manifest_lookup_rejected','manifest_lookup_failed','manifest_read_failed','manifest_too_large'])downloadReasons.add(code);
 function safeDownloadTasks(input) {
   if (!Array.isArray(input?.jobs)) return {available:false};
-  return {available:true, jobs:input.jobs.slice(0,8).map(job=>{
+  return {available:true, jobs:input.jobs.slice(0,32).map(job=>{
     const counts = {}, reasons = {}, items = [];
     for (const key of ['total','succeeded','failed','skipped','unavailable']) {
       if (Number.isSafeInteger(job?.[key]) && job[key]>=0) counts[key]=job[key];
     }
-    let affected=0, timed=0;
+    let affected=0, timed=Number.isSafeInteger(job?.omittedTimings)&&job.omittedTimings>0?job.omittedTimings:0;
+    for(const [code,n] of Object.entries(job?.omittedReasons||{})){
+      if(!Number.isSafeInteger(n)||n<=0||!Number.isSafeInteger(affected+n))continue;
+      const reason=safeDownloadReason(code);
+      reasons[reason]=(reasons[reason]||0)+n;
+      affected+=n;
+    }
     const trackTimings=[];
     for (const [index,item] of (Array.isArray(job?.items)?job.items:[]).entries()) {
+      const position=Number.isSafeInteger(item?.position)&&item.position>0?item.position:index+1;
       const timing=item?.timing;
       const keys=['fragments','requests','queuedRequests','readMs','queueMs','replyMs','muxWriteMs'];
       if(timing && keys.every(k=>Number.isSafeInteger(timing[k]) && timing[k]>=0) && timing.queuedRequests<=timing.requests) {
         timed++;
         const counts = Number.isSafeInteger(timing.transportRequests) && timing.transportRequests>=0 && timing.transportRequests<=timing.requests
           ? {transportRequests:timing.transportRequests,...(Number.isSafeInteger(timing.batchRequests) && timing.batchRequests>=0 && timing.batchRequests<=timing.transportRequests ? {batchRequests:timing.batchRequests} : {})} : {};
-        if(trackTimings.length<1024) trackTimings.push({position:index+1,...Object.fromEntries(keys.map(k=>[k,timing[k]])),...counts,...safeResumeMetrics(timing)});
+        if(trackTimings.length<1024) trackTimings.push({position,...Object.fromEntries(keys.map(k=>[k,timing[k]])),...counts,...safeResumeMetrics(timing)});
       }
       if (!['failed','unavailable','interrupted'].includes(item?.status) && !(item?.status==='skipped' && item.errorCode)) continue;
       const reason=safeDownloadReason(item.errorCode);
       reasons[reason]=(reasons[reason]||0)+1;
       affected++;
-      if (items.length<64) items.push({position:index+1,status:item.status,reason});
+      if (items.length<64) items.push({position,status:item.status,reason,
+        ...(item.firstErrorCode ? {firstReason:safeDownloadReason(item.firstErrorCode)} : {})});
     }
     return {status:downloadStates.has(job?.status)?job.status:'unknown',...counts,...(job?.errorCode?{reason:safeDownloadReason(job.errorCode)}:{}),reasons,items,omittedItems:affected-items.length,...(timed?{trackTimings,omittedTimings:timed-trackTimings.length}:{})};
   })};
+}
+function safeLookup(attempts) {
+  if (!Array.isArray(attempts)||!attempts.length||attempts.length>2) return;
+  const result=[];
+  for(const [i,a] of attempts.entries()){
+    if(!['playback','download'].includes(a?.path)||a.fallback!==(i===1)||a.path===result[0]?.path||
+      !['success','sdk_no_response','sdk_error','authorization_denied','no_resource','empty_address','sdk_exception'].includes(a.outcome))return;
+    const entry={path:a.path,outcome:a.outcome,fallback:a.fallback};
+    for(const key of ['playbackErrorCode','storeErrorCode','storeFailureType']){
+      if(Number.isInteger(a[key])&&a[key]>=-2147483648&&a[key]<=2147483647)entry[key]=a[key];
+    }
+    result.push(entry);
+  }
+  return result;
 }
 function safeLiteProcessing(input) {
   const valid = n => Number.isSafeInteger(n) && n >= 0;
@@ -156,6 +181,7 @@ function safeLiteProcessing(input) {
     }
     streams.push(item);
   }
-  return {available:true,scope:'current_guest',seen:input.seen,omitted:input.seen-streams.length,streams};
+  const lookups=Array.isArray(input.lookups)?input.lookups.slice(-64).map(safeLookup).filter(Boolean):[];
+  return {available:true,scope:'current_guest',seen:input.seen,omitted:input.seen-streams.length,streams,...(lookups.length?{lookups}:{})};
 }
 module.exports={STAGES,CODES,OUTCOMES,APPLE_CODES,safeEvent,sanitizeDiagnostics,DiagnosticJournal,runtimeCodes,safeRuntime,guestBootEvents,safeDownloadTasks,safeLiteProcessing};

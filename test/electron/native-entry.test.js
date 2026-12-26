@@ -108,7 +108,7 @@ test('actual export includes bounded download reasons, never private job fields'
  const items=Array.from({length:70},()=>({status:'unavailable',errorCode:'catalog_track_missing',errorMessage:'PRIVATE',name:'PRIVATE',sourceId:'i.PRIVATE',relativePath:'PRIVATE'}));
  items[1]={status:'failed',errorCode:'PRIVATE'};items[2]={status:'skipped',errorCode:'duplicate_track'};
  const job={status:'partial',total:70,failed:1,unavailable:68,skipped:1,url:'PRIVATE',id:'PRIVATE',title:'PRIVATE',items};
- const f=ipcFixture(async target=>target==='/api/v1/jobs?limit=8'?{jobs:[job]}:{runtime:{phase:'ready'},session:{state:'authenticated'}},destination);
+ const f=ipcFixture(async target=>target==='/api/native/processing?scope=jobs'?{jobs:[job]}:{runtime:{phase:'ready'},session:{state:'authenticated'}},destination);
  await f.handlers.get('native:export-diagnostics')(f.event);
  const raw=fs.readFileSync(destination,'utf8'), out=JSON.parse(raw);
  assert.equal(out.downloadTasks.available,true);
@@ -119,16 +119,47 @@ test('actual export includes bounded download reasons, never private job fields'
  assert.doesNotMatch(raw,/PRIVATE/);
 });
 
+test('large playlist export preserves sparse positions and counts outside the sampled rows',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-history-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const destination=path.join(dir,'export.txt');
+ const job={status:'partial',total:500,failed:450,omittedReasons:{manifest_failed:385,PRIVATE:1},omittedTimings:404,
+   items:Array.from({length:96},(_,i)=>({position:i+30,...(i<64?{status:'failed',errorCode:'manifest_failed'}:{}),
+     timing:{fragments:1,readMs:1,requests:1,queuedRequests:0,queueMs:0,replyMs:1,muxWriteMs:1}}))};
+ const f=ipcFixture(async target=>target==='/api/native/processing?scope=jobs'?{jobs:Array(32).fill(job)}:{runtime:{phase:'ready'}},destination);
+ await f.handlers.get('native:export-diagnostics')(f.event);
+ const raw=fs.readFileSync(destination,'utf8'),tasks=JSON.parse(raw).downloadTasks;
+ assert.equal(tasks.available,true);assert.equal(tasks.jobs.length,32);assert.doesNotMatch(raw,/PRIVATE/);
+ for(const j of tasks.jobs){
+   assert.deepEqual(j.reasons,{manifest_failed:449,unknown:1});
+   assert.equal(j.omittedItems,386);assert.equal(j.omittedTimings,404);
+   assert.equal(j.items[0].position,30);assert.equal(j.trackTimings[95].position,125);
+ }
+});
+
 test('task read failure does not erase the rest of the export or imply zero failed tracks',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-job-unavailable-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const destination=path.join(dir,'export.txt');
  const f=ipcFixture(async target=>{
-   if(target==='/api/v1/jobs?limit=8')throw new Error('PRIVATE');
+   if(target==='/api/native/processing?scope=jobs')throw new Error('PRIVATE');
    return {runtime:{phase:'ready'},session:{state:'authenticated'}};
  },destination);
  await f.handlers.get('native:export-diagnostics')(f.event);
  const raw=fs.readFileSync(destination,'utf8'),out=JSON.parse(raw);
  assert.deepEqual(out.downloadTasks,{available:false});assert.equal(out.runtime.phase,'ready');assert.doesNotMatch(raw,/PRIVATE/);
+});
+
+test('diagnostics retain both lookup paths and retry history beyond eight jobs without raw fields',()=>{
+ const {safeLiteProcessing,safeDownloadTasks}=require('../../electron/native-diagnostics');
+ const pair=[{path:'playback',fallback:false,outcome:'sdk_error',playbackErrorCode:3076,url:'PRIVATE'},
+   {path:'download',fallback:true,outcome:'sdk_error',storeErrorCode:1,storeFailureType:2,message:'PRIVATE'}];
+ const out=safeLiteProcessing({seen:0,streams:[],lookups:[pair,[{...pair[0],outcome:'PRIVATE'}]]});
+ assert.equal(out.lookups.length,1);
+ assert.equal(out.lookups[0][0].playbackErrorCode,3076);
+ assert.equal(out.lookups[0][1].storeFailureType,2);
+ const tasks=safeDownloadTasks({jobs:Array(12).fill({items:[{status:'failed',errorCode:'retry_item_not_observed',firstErrorCode:'manifest_failed',name:'PRIVATE'}]})});
+ assert.equal(tasks.jobs[11].items[0].firstReason,'manifest_failed');
+ assert.equal(tasks.jobs[11].items[0].reason,'retry_item_not_observed');
+ assert.doesNotMatch(JSON.stringify([out,tasks]),/PRIVATE/);
 });
 
 test('download diagnostics retain only safe resume metrics and fixed failure codes',()=>{

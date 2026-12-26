@@ -26,10 +26,11 @@ type JobSummary struct {
 }
 
 type displayItem struct {
-	ID       string        `json:"id"`
-	SourceID string        `json:"sourceId"`
-	Name     string        `json:"name"`
-	Status   JobItemStatus `json:"status"`
+	FirstErrorCode string        `json:"firstErrorCode,omitempty"`
+	ID             string        `json:"id"`
+	SourceID       string        `json:"sourceId"`
+	Name           string        `json:"name"`
+	Status         JobItemStatus `json:"status"`
 	itemProblem
 }
 
@@ -42,9 +43,67 @@ type JobItemsPage struct {
 // Pick the bounded job page first. Both per-job probes use partial indexes;
 // neither materializes track lists or diagnostic timing blobs.
 func (m *JobManager) ListSummaries(ctx context.Context, active bool, limit int) ([]JobSummary, error) {
-	if limit < 1 || limit > 100 {
-		return nil, newInputError("summary limit must be between 1 and 100")
+	jobs, _, err := m.SummaryPage(ctx, active, limit, 0, "")
+	return jobs, err
+}
+
+type retryTarget struct {
+	ID      string `json:"id"`
+	Attempt int    `json:"attempt"`
+}
+
+// A single SQLite statement fixes membership before the confirmation dialog.
+// Return no partial selection if a pathological queue exceeds the IPC budget.
+func (m *JobManager) RetryTargets(ctx context.Context) ([]retryTarget, error) {
+	const maxTargets = 10000
+	rows, err := m.store.db.QueryContext(ctx, `SELECT id,attempt FROM jobs
+		WHERE deleted_at IS NULL AND status IN ('partial','failed') AND failed>0
+		AND EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='failed')
+		AND NOT EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='interrupted')
+		ORDER BY created_at DESC,id DESC LIMIT ?`, maxTargets+1)
+	if err != nil {
+		return nil, err
 	}
+	defer rows.Close()
+	targets := []retryTarget{}
+	for rows.Next() {
+		if len(targets) == maxTargets {
+			return nil, newInputError("too many retry targets")
+		}
+		var target retryTarget
+		if err := rows.Scan(&target.ID, &target.Attempt); err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	return targets, rows.Err()
+}
+
+func (m *JobManager) SummaryPage(ctx context.Context, active bool, limit, offset int, filter string) ([]JobSummary, bool, error) {
+	if offset < 0 || (active && filter != "") {
+		return nil, false, newInputError("invalid job page")
+	}
+	var condition string
+	switch filter {
+	case "":
+	case "active":
+		condition = " AND status IN ('queued','running','cancelling')"
+	case "partial", "failed", "succeeded", "interrupted", "cancelled":
+		condition = " AND status='" + filter + "'"
+	default:
+		return nil, false, newInputError("invalid job filter")
+	}
+	if limit < 1 || limit > 100 {
+		return nil, false, newInputError("summary limit must be between 1 and 100")
+	}
+	jobs, err := m.readSummaryPage(ctx, active, limit+1, offset, condition)
+	if len(jobs) > limit {
+		return jobs[:limit], true, err
+	}
+	return jobs, false, err
+}
+
+func (m *JobManager) readSummaryPage(ctx context.Context, active bool, limit, offset int, condition string) ([]JobSummary, error) {
 	where, order, pageOrder := " INDEXED BY jobs_visible_by_time WHERE deleted_at IS NULL", "created_at DESC, id DESC", "p.created_at DESC, p.id DESC"
 	if active {
 		where = " INDEXED BY jobs_active_by_time WHERE deleted_at IS NULL AND status IN ('queued','running','cancelling')"
@@ -53,7 +112,7 @@ func (m *JobManager) ListSummaries(ctx context.Context, active bool, limit int) 
 	query := `SELECT p.*,COALESCE(s.item_count,0),COALESCE(s.revision,0),
 		p.status='running' AND EXISTS(SELECT 1 FROM job_items w WHERE w.job_id=p.id AND w.status='interrupted' AND w.error_code='session_verification_pending'),
 		f.error_code,f.error_message
-		FROM (` + jobSelect + where + " ORDER BY " + order + ` LIMIT ?) p
+		FROM (` + jobSelect + where + condition + " ORDER BY " + order + ` LIMIT ? OFFSET ?) p
 		LEFT JOIN job_item_stats s ON s.job_id=p.id
 		LEFT JOIN job_items f ON f.id=(SELECT id FROM job_items e WHERE e.job_id=p.id AND e.status IN ('failed','unavailable') ORDER BY e.created_at,e.id LIMIT 1)
 		ORDER BY ` + pageOrder
@@ -62,7 +121,7 @@ func (m *JobManager) ListSummaries(ctx context.Context, active bool, limit int) 
 		return nil, err
 	}
 	defer rollback(tx)
-	rows, err := tx.QueryContext(ctx, query, limit)
+	rows, err := tx.QueryContext(ctx, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -158,14 +217,14 @@ func (m *JobManager) ItemPage(ctx context.Context, id string, offset, limit int)
 	page.Revision = strconv.FormatInt(revision, 10)
 	page.Items = []displayItem{}
 	if offset < page.Total {
-		rows, err := tx.QueryContext(ctx, `SELECT id, source_id, name, status, error_code, error_message FROM job_items WHERE job_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`, id, limit, offset)
+		rows, err := tx.QueryContext(ctx, `SELECT id, source_id, name, status, error_code, error_message, first_error_code FROM job_items WHERE job_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`, id, limit, offset)
 		if err != nil {
 			return page, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var item displayItem
-			if err := rows.Scan(&item.ID, &item.SourceID, &item.Name, &item.Status, &item.ErrorCode, &item.ErrorMessage); err != nil {
+			if err := rows.Scan(&item.ID, &item.SourceID, &item.Name, &item.Status, &item.ErrorCode, &item.ErrorMessage, &item.FirstErrorCode); err != nil {
 				return page, err
 			}
 			page.Items = append(page.Items, item)

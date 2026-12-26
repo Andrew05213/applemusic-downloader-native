@@ -22,6 +22,37 @@ type Summary struct {
 	Reuse             Totals `json:"reuse"`
 }
 type Snapshot struct {
-	Seen    uint64    `json:"seen"`
-	Streams []Summary `json:"streams"`
+	Lookups [][]LookupAttempt `json:"lookups,omitempty"`
+	Seen    uint64            `json:"seen"`
+	Streams []Summary         `json:"streams"`
+}
+
+// Only anonymous outcome enums and numeric SDK codes cross the guest boundary.
+type LookupAttempt struct {
+	Path              string `json:"path"`
+	Outcome           string `json:"outcome"`
+	Fallback          bool   `json:"fallback"`
+	PlaybackErrorCode *int32 `json:"playbackErrorCode,omitempty"`
+	StoreErrorCode    *int32 `json:"storeErrorCode,omitempty"`
+	StoreFailureType  *int32 `json:"storeFailureType,omitempty"`
+}
+
+func ValidLookup(attempts []LookupAttempt) bool {
+	if len(attempts) < 1 || len(attempts) > 2 {
+		return false
+	}
+	for i, a := range attempts {
+		if a.Fallback != (i == 1) || (i == 1 && a.Path == attempts[0].Path) {
+			return false
+		}
+		if a.Path != "playback" && a.Path != "download" {
+			return false
+		}
+		switch a.Outcome {
+		case "success", "sdk_no_response", "sdk_error", "authorization_denied", "no_resource", "empty_address", "sdk_exception":
+		default:
+			return false
+		}
+	}
+	return true
 }

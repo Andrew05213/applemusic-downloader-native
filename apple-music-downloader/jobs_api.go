@@ -98,6 +98,15 @@ func (a *JobAPI) handleDownloadConcurrencySetting(w http.ResponseWriter, r *http
 func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("retryTargets") == "true" {
+			targets, err := a.jobs.RetryTargets(r.Context())
+			if err != nil {
+				writeManagerError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
+			return
+		}
 		limit := 50
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
@@ -123,12 +132,20 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if summary {
-				jobs, err := a.jobs.ListSummaries(r.Context(), activeOnly, limit)
+				offset := 0
+				if r.URL.Query().Has("offset") {
+					offset, err = strconv.Atoi(r.URL.Query().Get("offset"))
+					if err != nil || offset < 0 {
+						writeAPIError(w, 400, "invalid_request", "invalid summary offset", "use offset >= 0")
+						return
+					}
+				}
+				jobs, more, err := a.jobs.SummaryPage(r.Context(), activeOnly, limit, offset, r.URL.Query().Get("filter"))
 				if err != nil {
-					writeInternalError(w, err)
+					writeManagerError(w, err)
 					return
 				}
-				writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+				writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "hasMore": more})
 				return
 			}
 		}
@@ -220,7 +237,23 @@ func (a *JobAPI) handleCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *JobAPI) handleRetry(w http.ResponseWriter, r *http.Request) {
-	job, err := a.jobs.Retry(r.Context(), mux.Vars(r)["id"])
+	var job Job
+	var err error
+	id := mux.Vars(r)["id"]
+	if r.URL.Query().Has("failedOnlyAttempt") {
+		attempt, parseErr := strconv.Atoi(r.URL.Query().Get("failedOnlyAttempt"))
+		if parseErr != nil || attempt < 0 {
+			writeAPIError(w, 400, "invalid_request", "invalid attempt", "refresh jobs")
+			return
+		}
+		job, err = a.jobs.RetryFailedOnly(r.Context(), id, attempt)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
+			return
+		}
+	} else {
+		job, err = a.jobs.Retry(r.Context(), id)
+	}
 	if err != nil {
 		writeManagerError(w, err)
 		return

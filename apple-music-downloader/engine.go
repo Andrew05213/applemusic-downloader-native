@@ -72,6 +72,9 @@ func (e *Engine) execute(ctx context.Context, job Job, sink JobEventSink) (JobRe
 	var result JobResult
 	var err error
 	originalJob := job
+	// ClaimNext marks selected rows running before the child actually admits them.
+	// Keep this separate from receipts produced during each execution.
+	var observed map[string]bool
 	var allowedSources map[string]bool
 	items := make(map[string]JobItemInput)
 	files := make(map[string]JobFileInput)
@@ -98,6 +101,7 @@ func (e *Engine) execute(ctx context.Context, job Job, sink JobEventSink) (JobRe
 					return
 				}
 				event.Data = merge(input)
+				observed[input.SourceID] = true
 			}
 		}
 		// Per-child counters omit successes from earlier attempts. The engine
@@ -114,11 +118,13 @@ func (e *Engine) execute(ctx context.Context, job Job, sink JobEventSink) (JobRe
 				allowedSources[source] = true
 			}
 		}
+		observed = make(map[string]bool)
 		result, err = e.executor.Execute(ctx, job, wrappedSink)
 		for _, item := range result.Items {
 			if allowedSources != nil && !allowedSources[item.SourceID] {
 				continue
 			}
+			observed[item.SourceID] = true
 			merge(item)
 		}
 		for _, file := range result.Files {
@@ -132,10 +138,15 @@ func (e *Engine) execute(ctx context.Context, job Job, sink JobEventSink) (JobRe
 					item.Status = JobItemStatusFailed
 					item.ErrorCode = "download_result_missing"
 					item.ErrorMessage = "track completion was not confirmed"
+					if len(originalJob.RetryItemIDs) > 0 && !observed[item.SourceID] {
+						item.ErrorCode = "retry_item_not_observed"
+						item.ErrorMessage = "no item receipt was received for this retry"
+					}
 					if isRetryableDownloadError(err) {
 						item.ErrorCode = "media_transient"
 					}
 					items[item.SourceID] = item
+					sink(JobEventInput{Type: EventTypeItem, Data: item})
 				}
 				result.Items = append(result.Items, item)
 				switch item.Status {
@@ -240,6 +251,11 @@ func (e *Engine) execute(ctx context.Context, job Job, sink JobEventSink) (JobRe
 		}
 		for _, sourceID := range job.RetryItemIDs {
 			attempts[sourceID]++
+			// Do not count the previous attempt's transient error as a new receipt.
+			item := items[sourceID]
+			item.Status, item.ErrorCode, item.ErrorMessage = JobItemStatusQueued, "", ""
+			item.Timing = nil
+			merge(item)
 		}
 		attempt++
 	}
