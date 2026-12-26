@@ -79,8 +79,48 @@
     color:var(--accent);box-shadow:inset 0 0 0 1px #d7244a10;
   }
   .native-shell #app-header {background:#242428cf;backdrop-filter:blur(26px) saturate(1.5)}
-  :root[data-theme=light] .native-shell #app-header {background:#fafafbd9}
   .native-shell #app-header :is(#download-monitor.idle,.region-control,#refresh-catalog,#nav-toggle,#browse-back) {border-radius:20px}
+}
+/* The rail keeps its full layout slot, including the air around the glass. */
+@media (prefers-reduced-transparency:no-preference) and (forced-colors:none) {
+  .native-shell {
+    isolation:isolate;
+    --float-surface:#36363d9e;--rail-surface:#32323985;--edge-base:#202020;
+    --float-shadow:0 3px 12px #00000013,0 10px 35px #0000000d;
+  }
+  :root[data-theme=light] .native-shell {
+    --float-surface:#ffffffab;--rail-surface:#ededf39c;--edge-base:white;
+    --float-shadow:0 2px 7px #1515290c,0 8px 28px #1515290e;
+  }
+  :root .native-shell #app-header {
+    border:0;
+    background:linear-gradient(color-mix(in srgb,var(--edge-base) 45%,transparent),transparent);
+    backdrop-filter:blur(14px) saturate(1.2);
+  }
+  :root .native-shell .window-brand {background:none}
+  :root .native-shell #sidebar {
+    bottom:10px;border:0;background:none;backdrop-filter:none;
+    padding-block:12px;
+  }
+  .native-shell #sidebar::before {
+    content:"";position:absolute;inset:0 5px;z-index:-1;pointer-events:none;
+    border-radius:26px;background:var(--rail-surface);
+    backdrop-filter:blur(28px) saturate(1.45);box-shadow:var(--float-shadow);
+  }
+  .native-shell.nav-open #sidebar {padding-inline:20px}
+  .native-shell.nav-open #sidebar::before {inset-inline:9px}
+  .native-shell #app-header :is(#download-monitor,.catalog-tools) {
+    background:var(--float-surface);border-radius:24px;box-shadow:var(--float-shadow);
+  }
+  .native-shell #app-header .catalog-tools {padding:2px 4px;gap:0}
+  .native-shell #app-header .catalog-tools::before {display:none}
+  .native-shell #app-header #download-monitor.idle {height:38px;padding-inline:14px}
+  .native-shell .app-header-right {gap:10px}
+  .native-shell #app-header #download-monitor:hover {background:color-mix(in srgb,var(--float-surface) 88%,currentColor)}
+  @media(max-width:500px) {
+    .native-shell #app-header #download-monitor.idle {padding:0;width:36px;justify-content:center;flex:none}
+    #download-monitor.idle .monitor-copy {display:none}
+  }
 }
 @media (prefers-reduced-transparency:reduce) {
   .native-shell #app-header {background:#29292b;backdrop-filter:none}
