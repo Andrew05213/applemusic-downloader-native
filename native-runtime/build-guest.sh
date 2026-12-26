@@ -7,7 +7,7 @@ kernel_version=6.1.0-51-amd64
 stage=/native-build/guest-root
 system=/native-build/system-root
 source=/native-build/source
-mkdir -p "$stage"/{bin,dev,proc,sys,data,tmp,run,etc,usr/local/android,lib/modules} /out/guest /out/notices /out/evidence
+mkdir -p "$stage"/{bin,dev,proc,sys,data,system,tmp,run,etc,usr/local/android,lib/modules} /out/guest /out/notices /out/evidence
 install -m 0755 "$(command -v busybox)" "$stage/bin/busybox"
 ln -s busybox "$stage/bin/sh"
 mkdir -p "$stage/system"

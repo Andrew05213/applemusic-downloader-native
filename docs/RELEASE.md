@@ -2,6 +2,14 @@
 
 工作流入口为 `.github/workflows/verify.yml` 和 `release-native.yml`。正式安装包位于[本仓库 Releases](https://github.com/Andrew05213/applemusic-downloader-native/releases)，版本来自 `package.json`。
 
+## 发行架构范围（当前）
+
+现有 `release:native`、`release-native.yml` 和 `release-cloud.yml` **仅支持 Windows x64**。发行流程使用默认 x64 runtime，核对 `AppleMusicDownloader-<版本>-Setup.exe` 文件名，并保留原有的发布开关、私有仓库限制、标签防覆盖、草稿默认关闭及第三方权利未完成声明。
+
+Windows 11 ARM64 仅提供测试预览构建：本地 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`；`Native ARM64 Beta Preview`（`preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）则从 `ubuntu-24.04` 的锁定输入构建 AArch64 guest，并在 `windows-11-arm` 上原生组装、检查哈希和解包审计完整安装器。该预览只上传保留 7 天的 Actions artifact `native-arm64-beta-preview`（安装包、SHA-256 和构建证据），不创建标签、草稿、Release 或公开下载入口，也没有改变 `release:native`、Native Release 或 Native Cloud Release 的 x64 发行范围。ARM64 runtime 仍会被 `release:native` 的校验显式拒绝（`native_release_x64_only`）。
+
+`Native ARM64 Offline Verify` 工作流运行合成数据的原生离线验收，并把宿主/工具与测试证据作为 Actions artifact 留存，不发布安装包。Beta Preview 的完整安装器组装与解包审计仍不等同于整机下载器的 WHPX、真实账号、媒体播放/下载或发行验收。
+
 ## 推荐：两阶段云端构建
 
 在 main 手动运行 `.github/workflows/release-cloud.yml`（**Native Cloud Release**），不需要维护者本机 Docker，也不需要先上传 runtime。
@@ -19,7 +27,10 @@ Linux 只需要 Node.js 22、Go 1.25.0 和 Docker；Windows 不运行 Docker。�
 
 - Linux：Go 全量 race/vet、guest 交叉编译、原生/共享 JS、UI 与真实合成 AAC 回归。
 - Windows：backend/service 构建、协议 smoke、JS 与 Go race。旧 Wrapper 会话的 directory-Sync 限制由 Linux 覆盖。
-- 两平台运行依赖边界检查；不启动 WSL、官方网页或真实账号登录，不下载商业媒体。
+- Windows 11 ARM64：`verify-arm64.yml` 原生运行架构单测、PE/安装器审计测试，以及合成 Electron 应用的安装、启动、升级和卸载；证据只作为 Actions artifact 留存，不发布安装包，也不替代整个真实桌面应用/Wrapper/Lite 的 ARM64 硬件验收。
+- 这些检查运行依赖边界校验；不启动 WSL、官方网页或真实账号登录，不下载商业媒体。
+
+`Native ARM64 Beta Preview` 是仅限 `codex/windows-arm64-native` 分支推送或注册后手动触发的 artifact-only 预览，不属于正式发行流程：它复用上述两套验证，并额外在 `windows-11-arm` 上构建和审计完整 ARM64 安装器。结果只保留在 7 天有效的 Actions artifact 中，不创建标签、草稿或 Release。
 
 runner 和 Actions 提交锁定在工作流内，项目工具使用 Node.js 22、Go 1.25.0。测试步骤见[测试指南](testing/README.md)。普通 CI 不上传 runtime 或安装包。
 

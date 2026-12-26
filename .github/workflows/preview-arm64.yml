@@ -1,0 +1,92 @@
+name: Native ARM64 Beta Preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/windows-arm64-native]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-arm64-beta-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOMAXPROCS: '2'
+  GOFLAGS: '-p=2'
+  GOTOOLCHAIN: local
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+  verify-arm64:
+    uses: ./.github/workflows/verify-arm64.yml
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      guest_receipt_sha256: ${{ steps.build.outputs.guest_receipt_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Build the locked ARM64 guest from this commit
+        id: build
+        run: node electron/native-cloud-arm64-preview.js linux
+      - name: Transfer only the pristine ARM64 guest and evidence within this run
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-arm64-beta-guest
+          path: |
+            .artifacts/cloud-guest-arm64/guest
+            .artifacts/cloud-guest-arm64/notices
+            .artifacts/cloud-guest-arm64/evidence
+            .artifacts/cloud-guest-arm64/guest-export.json
+          retention-days: 3
+          if-no-files-found: error
+          include-hidden-files: true
+  installer:
+    needs: [verify, verify-arm64, guest]
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      AMDL_GUEST_RECEIPT_SHA256: ${{ needs.guest.outputs.guest_receipt_sha256 }}
+      AMDL_PUBLIC_RELEASE: '0'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.guest.outputs.artifact_id }}
+          path: .artifacts/cloud-guest-arm64
+          merge-multiple: true
+      - name: Assemble and audit the full ARM64 installer on Windows 11 ARM64
+        run: node electron/native-cloud-arm64-preview.js windows
+      - name: Deliver only the expiring ARM64 beta preview installer and evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-arm64-beta-preview
+          path: |
+            .artifacts/installers/**/AppleMusicDownloader-*-Setup-arm64.exe
+            .artifacts/installers/**/AppleMusicDownloader-*-Setup-arm64.exe.sha256
+            .artifacts/native-arm64-preview-evidence.json
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true

@@ -40,7 +40,10 @@ test('native guest inputs pin sources, package snapshot and QEMU publisher diges
   assert.equal(lock.wrapper.cacheName, 'wrapper-andrew05213-'+lock.wrapper.commit.slice(0,8)+'.tar.gz');
   assert.match(fs.readFileSync(path.join(root,'native-runtime/Dockerfile'),'utf8'),new RegExp(lock.wrapper.sha256+'  wrapper\\.tar\\.gz'));
   const runtimeSource=fs.readFileSync(path.join(root,'apple-music-downloader/internal/nativeruntime/bundle.go'),'utf8');
-  assert.equal(runtimeSource.match(/const WrapperCommit = "([a-f0-9]{40})"/)[1],lock.wrapper.commit);
+  const x64Source=fs.readFileSync(path.join(root,'apple-music-downloader/internal/nativeruntime/runtime_arch_default.go'),'utf8');
+  assert.equal(runtimeSource.match(/wrapperCommitAMD64 = "([a-f0-9]{40})"/)[1],lock.wrapper.commit);
+  assert.match(x64Source,/WrapperCommit = wrapperCommitAMD64/);
+  assert.equal(lock.arm64.wrapper.branch,'windows-arm64');assert.equal(runtimeSource.match(/wrapperCommitARM64 = "([a-f0-9]{40})"/)[1],lock.arm64.wrapper.commit);
   assert.equal(lock.qemu.sha512, '5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543');
   assert.equal(lock.toolchain.definition, 'native-runtime/toolchain/inputs.lock.json');
   assert.match(require('../../electron/native-toolchain').definition().definitionSHA256, /^[a-f0-9]{64}$/);
@@ -79,6 +82,41 @@ test('native guest manifest is deterministic, isolated and contains only immutab
   assert.deepEqual(Object.keys(a.files), Object.keys(a.files).toSorted());
   fs.unlinkSync(path.join(directory, 'guest/system.qcow2'));
   assert.throws(() => makeManifest(directory), /^Error: native_bundle_incomplete$/);
+});
+
+test('native ARM64 manifest binds the windows-arm64 Wrapper pin and AArch64 QEMU', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-native-arm64-manifest-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  for (const name of ['qemu/qemu-system-aarch64.exe', 'qemu/share/keymaps/en-us', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img', 'notices/wrapper-LICENSE']) {
+    fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
+    fs.writeFileSync(path.join(directory, name), name);
+  }
+  const lock = require('../../native-runtime/inputs.lock.json');
+  const manifest = makeManifest(directory, { arch: 'arm64', isolated: false });
+  assert.equal(manifest.architecture, 'arm64');
+  assert.equal(manifest.wrapperCommit, lock.arm64.wrapper.commit);
+  assert.equal(manifest.qemu, 'qemu/qemu-system-aarch64.exe');
+  assert.equal(manifest.isolated, false);
+  assert.equal(manifest.files['qemu/share/keymaps/en-us'].size, 'qemu/share/keymaps/en-us'.length);
+  fs.unlinkSync(path.join(directory, 'qemu/qemu-system-aarch64.exe'));
+  fs.writeFileSync(path.join(directory, 'qemu/qemu-system-x86_64.exe'), 'wrong architecture');
+  assert.throws(() => makeManifest(directory, { arch: 'arm64' }), /^Error: native_bundle_incomplete$/);
+});
+
+test('ARM64 guest recipe compiles the pinned Wrapper branch and uses virt MMIO modules', () => {
+  const dockerfile = fs.readFileSync(path.join(root, 'native-runtime/Dockerfile.arm64'), 'utf8');
+  const init = fs.readFileSync(path.join(root, 'native-runtime/init-arm64'), 'utf8');
+  const assembly = fs.readFileSync(path.join(root, 'native-runtime/build-guest-arm64.sh'), 'utf8');
+  const lock = require('../../native-runtime/inputs.lock.json');
+  assert.ok(dockerfile.includes(lock.arm64.wrapper.sha256 + '  wrapper.tar.gz'));
+  assert.ok(dockerfile.includes(lock.arm64.rootfs.sha256 + '  wrapper-arm64-rootfs.zip'));
+  assert.match(dockerfile, /-DLITE_ANDROID_ARCH=aarch64/);
+  assert.match(dockerfile, /-DLITE_ROOTFS=\/native-build\/arm64-rootfs/);
+  assert.match(init, /test "\$machine" = aarch64 \|\| fail machine_mismatch/);
+  assert.match(init, /virtio_mmio virtio_blk virtio_net crc32c_generic ext4 qemu_fw_cfg/);
+  assert.match(init, /mount -t ext4 -o ro,noload "\$system" \/system \|\| fail/);
+  assert.match(assembly, /test -f "\$kernel_root\/boot\/vmlinuz-\$release"/);
+  assert.match(assembly, /CONFIG_RD_ZSTD=y/);
 });
 
 test('native guest recipe preserves strict TLS, source pins and a fail-closed data mount', () => {

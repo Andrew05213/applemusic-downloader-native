@@ -58,6 +58,37 @@ go -C apple-music-downloader test -race ./internal/motionartwork
 
 CI 还用开发工具生成 4 秒、120 帧的合成 H.264/fMP4 HLS 输入，经原生下载器导出后完整解码；这项测试不使用账号或商业视频。`TestDownloadGeneratedArtworkFixture` 通过 `AMDL_ARTWORK_FIXTURE` 指定输入目录（内含 `index.m3u8`），可通过 `AMDL_ARTWORK_OUTPUT` 指定导出文件。未提供夹具时该项跳过，常规回归不受影响。生成和验证命令见 `.github/workflows/verify.yml`。
 
+## ARM64 guest 冒烟
+
+`npm run package:native:arm64` 生成的 ARM64 runtime 包含 `vmlinuz`、`initramfs.cpio.zst`、`system.qcow2`、`data.img` 和 ARM64 清单。可在 Windows x64 开发机上用 x64 QEMU 的 `qemu-system-aarch64.exe` 以 TCG 启动同一个 ARM64 guest；在 Windows 11 ARM64 上则直接使用 runtime 中的 ARM64 QEMU：
+
+```powershell
+node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> --qemu <qemu-system-aarch64.exe>
+```
+
+该脚本使用隔离数据盘与随机能力密钥，要求串口依次出现 `machine=aarch64`、`modules_ready`、`network_ready`、`state_mounted`、`service_start`，并验证 guest agent 的认证 `/status` 返回 `controlProtocol: 1`。它覆盖 AArch64 内核与 Lite 启动、VirtIO MMIO、只读系统盘和数据盘，不代替物理 Windows ARM64 的 WHPX、账号登录、播放或下载验收。
+
+## Windows ARM64 原生离线 CI
+
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 托管 runner 上原生运行，并把实际 `OSArchitecture`、Node 版本/`process.arch`、Go 版本/`GOOS`/`GOARCH` 写入 `arm64-host.json` 证据 artifact。任何一项不是 ARM64 原生执行时，该步骤直接失败；它不使用交叉编译结果或 Wrapper 的 TCG guest 冒烟冒充桌面应用真机验收。
+
+该工作流运行原生架构单测、通用 PE machine 校验、安装器审计逻辑测试，以及 `test/native/synthetic-electron-installer-lifecycle.cjs`。后者使用随机包名的合成 Electron 45 应用和 `data:` 本地页面（CSP/`webRequest` 禁止外部请求），静默安装 v1.0.0、启动并检查 Electron 进程架构与渲染标记，再覆盖安装 v1.1.0、再次启动并在卸载后确认安装目录被移除；同时用锁定 7-Zip 解开 NSIS 的 `app-arm64.7z` 核对应用 PE 架构。工具下载只发生在准备步骤，离线步骤缺少本地工具会直接失败。
+
+```powershell
+node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64
+node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64
+```
+
+这些测试只使用合成程序、临时用户资料和临时安装目录，不访问 Apple 账号或受保护媒体，也不覆盖当前下载器的 Wrapper/Lite 真实登录、播放、下载或发行验收。
+
+## ARM64 云端 Beta Preview 构建
+
+`.github/workflows/preview-arm64.yml` 只接受 `codex/windows-arm64-native` 分支推送或注册后的手动调度，权限固定为 `contents: read`；同一 ref 上出现新提交时会取消被取代的预览运行。它先复用 `Native Verify` 与 `Native ARM64 Offline Verify`，然后在 `ubuntu-24.04` 从锁文件构建当前提交的 AArch64 guest，并以独立回执哈希和精确 artifact ID 传到同次运行的 `windows-11-arm` 任务。Windows 任务确认 Node `process.arch`、Go 宿主工具链和提交身份均为 ARM64/一致后才调用现有的 `dist-native`，最后检查架构、文件名、SHA-256 并解包审计完整安装器。
+
+构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希。工作流只上传保留 7 天的 artifact `native-arm64-beta-preview`，其中只有安装器、`.sha256` 和该证据；不创建标签、草稿或 Release，也不上传 guest、源码、账号、日志或未打包目录。
+
+Linux 阶段只负责交叉编译 guest；完整桌面安装器由原生 Windows 11 ARM64 runner 组装和审计。该预览不使用真实账号或受保护媒体，仍不覆盖 WHPX、真实账号登录、媒体播放/下载，也不替代发行验收。
+
 ## 打包应用验收
 
 构建后使用以下工具和参数：

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -38,6 +39,9 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(service), "audio-tools")); os.IsNotExist(err) {
 		t.Skip("run node electron/native-audio-tools.js first")
+	}
+	if !bundledAudioToolMatchesHost(filepath.Join(filepath.Dir(service), "audio-tools", "ffmpeg.exe")) {
+		t.Skip("bundled audio tools target another architecture")
 	}
 	tool, err := audioExportBeside(service, QualityFLAC)
 	if err != nil {
@@ -133,5 +137,25 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func bundledAudioToolMatchesHost(file string) bool {
+	raw, err := os.ReadFile(file)
+	if err != nil || len(raw) < 64 || raw[0] != 'M' || raw[1] != 'Z' {
+		return false
+	}
+	offset := int(binary.LittleEndian.Uint32(raw[0x3c:]))
+	if offset < 0 || offset+6 > len(raw) || string(raw[offset:offset+4]) != "PE\x00\x00" {
+		return false
+	}
+	machine := binary.LittleEndian.Uint16(raw[offset+4 : offset+6])
+	switch runtime.GOARCH {
+	case "amd64":
+		return machine == 0x8664
+	case "arm64":
+		return machine == 0xaa64
+	default:
+		return false
 	}
 }

@@ -28,7 +28,18 @@ func commandAccel(t *testing.T, command Command) qemuAccelerator {
 			t.Fatal("TCG CPU model changed")
 		}
 		return acceleratorTCG
+	case "whpx":
+		if expectedArchitecture != "arm64" {
+			t.Fatal("ARM64 WHPX arguments used by x64 runtime")
+		}
+		if arg("-cpu") != "host" {
+			t.Fatal("ARM64 WHPX requires the host CPU model")
+		}
+		return acceleratorWHPX
 	case "whpx,kernel-irqchip=off":
+		if expectedArchitecture != "amd64" {
+			t.Fatal("x64 WHPX arguments used by ARM64 runtime")
+		}
 		if arg("-cpu") != "host" {
 			t.Fatal("WHPX requires the tested host CPU model")
 		}
@@ -186,12 +197,16 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 			var firstCapability string
 			c.start = func(command Command) (Process, error) {
 				mode := commandAccel(t, command)
-				nic := slices.Index(command.Args, "-nic")
-				if nic < 0 || nic+1 >= len(command.Args) {
+				networkFlag := "-nic"
+				if expectedArchitecture == "arm64" {
+					networkFlag = "-netdev"
+				}
+				network := slices.Index(command.Args, networkFlag)
+				if network < 0 || network+1 >= len(command.Args) {
 					t.Fatal("missing isolated test network")
 				}
-				if !strings.Contains(command.Args[nic+1], ",restrict=on") {
-					command.Args[nic+1] += ",restrict=on"
+				if !strings.Contains(command.Args[network+1], ",restrict=on") {
+					command.Args[network+1] += ",restrict=on"
 				}
 				rawCapability, err := os.ReadFile(filepath.Join(stateDir, "control.secret"))
 				if err != nil {

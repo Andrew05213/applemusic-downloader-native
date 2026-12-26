@@ -2,6 +2,9 @@
 const path=require('node:path');
 const root=__dirname;
 const version=require('./package.json').version;
+const {normalizeNativeArch,toNodeArch,artifactSuffix}=require('./electron/native-arch');
+const nativeArch=normalizeNativeArch(process.env.AMDL_NATIVE_ARCH||process.arch);
+const electronArch=toNodeArch(nativeArch);
 const stage=process.env.AMDL_NATIVE_STAGE||path.join(root,'electron/generated/native-test');
 const output=process.env.AMDL_NATIVE_OUTPUT||path.join(root,'.artifacts','installers',version);
 module.exports={
@@ -14,6 +17,6 @@ module.exports={
  extraResources:[{from:path.join(stage,'bin'),to:'bin'},{from:path.join(stage,'native-runtime'),to:'native-runtime'},{from:path.join(stage,'native-package.json'),to:'native-package.json'},{from:'LICENSE',to:'LICENSE'},{from:'NOTICE',to:'NOTICE'},{from:'NATIVE-LOCAL-NOTICE.md',to:'NATIVE-LOCAL-NOTICE.md'},{from:'appliance/release-policy.json',to:'release-policy.json'},{from:'native-runtime/release-policy.json',to:'native-release-policy.json'},{from:'apple-music-downloader/utils/runv2/LICENSE',to:'third-party-licenses/runv2-LICENSE'},{from:'third-party-licenses/cJSON-LICENSE',to:'third-party-licenses/cJSON-LICENSE'},{from:'third-party-licenses/Dobby-LICENSE',to:'third-party-licenses/Dobby-LICENSE'}],
  beforePack:async()=>{if(process.env.AMDL_PUBLIC_RELEASE==='1'&&require('./native-runtime/release-policy.json').publicReleaseAllowed!==true)throw new Error('native_public_release_blocked');require('./electron/native-package').verifyStage(stage);},
  afterPack:async context=>{require('./electron/verify-native-package').verifyPackage(context.appOutDir);},
- win:{icon:'src/assets/app-icon.ico',target:[{target:'nsis',arch:['x64']}],signAndEditExecutable:true},
- nsis:{installerIcon:'src/assets/app-icon.ico',uninstallerIcon:'src/assets/app-icon.ico',guid:'762d2d31-e8dd-4aca-a7e5-89dbd09cb138',oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:true,deleteAppDataOnUninstall:false,runAfterFinish:false,createDesktopShortcut:true,shortcutName:'Apple Music Downloader Native',include:'electron/installer-native.nsh',license:'NATIVE-LOCAL-NOTICE.md',artifactName:'AppleMusicDownloader-${version}-Setup.${ext}'},
+ win:{icon:'src/assets/app-icon.ico',target:[{target:'nsis',arch:[electronArch]}],signAndEditExecutable:true},
+ nsis:{installerIcon:'src/assets/app-icon.ico',uninstallerIcon:'src/assets/app-icon.ico',guid:'762d2d31-e8dd-4aca-a7e5-89dbd09cb138',oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:true,deleteAppDataOnUninstall:false,runAfterFinish:false,createDesktopShortcut:true,shortcutName:'Apple Music Downloader Native',include:'electron/installer-native.nsh',license:'NATIVE-LOCAL-NOTICE.md',artifactName:'AppleMusicDownloader-${version}-Setup'+artifactSuffix(nativeArch)+'.${ext}'},
 };
