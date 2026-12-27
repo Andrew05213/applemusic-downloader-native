@@ -216,7 +216,10 @@
   lines.addEventListener('keydown',e => {
     if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manualScroll();
   });
-  new ResizeObserver(() => centerLine('instant')).observe(lines);
+  const lyricResize = new ResizeObserver(() => centerLine('instant'));
+  lyricResize.observe(lines);
+  // Portrait lyrics use viewport-relative type even when the sheet width is capped.
+  lyricResize.observe(root,{box:'border-box'});
 
   function paintWords(line, ms) {
     if (!line?.words.length) return;
