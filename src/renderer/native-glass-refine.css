@@ -108,32 +108,36 @@
     }
     :root .native-shell #sidebar nav button,:root .native-shell #sidebar nav button>span:first-child{transition:color 140ms ease-out,background-color 140ms ease-out}
   }
-  /* Single continuous track; transparent native thumb retains native hit area. */
+  /* Flat translucent rails with a uniform fill. */
   :root .native-shell #player{
-    --glass-range-base:#c2bfc237;--glass-range-fill:#e0dce1a8;--glass-range-highlight:#ffffff28;--glass-range-focus:#fff;
+    --glass-range-base:#ffffff38;--glass-range-fill:#ffffffab;
+    --glass-range-hover:#ffffffcf;--glass-range-active:#fff;--glass-range-focus:#fff;
   }
   :root[data-theme=light] .native-shell #player:not(.expanded){
-    --glass-range-base:#77707730;--glass-range-fill:#665d68a8;--glass-range-highlight:#ffffff50;--glass-range-focus:#355c91;
+    --glass-range-base:#25243326;--glass-range-fill:#292637a6;
+    --glass-range-hover:#292637c7;--glass-range-active:#201e2e;--glass-range-focus:#355c91;
   }
+  :root .native-shell #player :is(#seek,#track-volume){--rail-height:4px}
+  :root .native-shell #player.expanded :is(#seek,#track-volume){--rail-height:6px}
   :root .native-shell #player :is(#seek,#track-volume):focus:not(:focus-visible){outline:none}
   :root .native-shell #player :is(#seek,#track-volume):focus-visible{outline:2px solid var(--glass-range-focus);outline-offset:2px;border-radius:7px}
   :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{
-    height:5px;border-radius:999px;transform-origin:center;transform:none;scale:none;
-    background:linear-gradient(to bottom,var(--glass-range-highlight),transparent 60%),
+    height:var(--rail-height);border-radius:999px;transform-origin:center;scale:none;
+    background:
+      linear-gradient(100deg,#ffffff42,transparent 24%,transparent 76%,#ffffff2b) top / 100% 1px no-repeat,
       linear-gradient(to right,var(--glass-range-fill) var(--fill,0%),var(--glass-range-base) var(--fill,0%));
-    backdrop-filter:blur(3px);
+    backdrop-filter:saturate(1.55) contrast(1.08);
   }
-  :root .native-shell #player.expanded #seek::-webkit-slider-runnable-track{height:7px}
   :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-thumb,
   :root .native-shell #player :is(#seek,#track-volume):is(:hover,:active,:focus-visible)::-webkit-slider-thumb{
-    width:12px;height:12px;margin-top:-3.5px;opacity:0;background:transparent;border:0;box-shadow:none;transform:none;
+    width:12px;height:12px;margin-top:calc((var(--rail-height) - 12px)/2);opacity:0;background:transparent;border:0;box-shadow:none;transform:none;
   }
-  :root .native-shell #player.expanded #seek::-webkit-slider-thumb{margin-top:-2.5px}
-  :root .native-shell #player :is(#seek,#track-volume):is(:hover,:focus-visible):not(:active)::-webkit-slider-runnable-track{--glass-range-fill:#e6e1e7c2}
-  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#seek,#track-volume):is(:hover,:focus-visible):not(:active)::-webkit-slider-runnable-track{--glass-range-fill:#4b365cbf}
-  :root .native-shell #player :is(#seek,#track-volume):active::-webkit-slider-runnable-track,
-  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#seek,#track-volume):active::-webkit-slider-runnable-track{--glass-range-fill:#fff;transform:scaleY(1.6)}
-  :root[data-theme=light] .native-shell #player:not(.expanded) :is(#seek,#track-volume):active::-webkit-slider-runnable-track{--glass-range-base:#77707770}
+  :root .native-shell #player :is(#seek,#track-volume):is(:hover,:focus-visible)::-webkit-slider-runnable-track{
+    --glass-range-fill:var(--glass-range-hover);transform:scaleY(1.15)
+  }
+  :root .native-shell #player :is(#seek,#track-volume):active::-webkit-slider-runnable-track{
+    --glass-range-fill:var(--glass-range-active);transform:scaleY(1.35)
+  }
   :root .native-shell #player .position time{font-variant-numeric:tabular-nums;transform-origin:center;opacity:.78}
   :root .native-shell #player .position:has(#seek:active) time{transform:scale(1.09);opacity:1;color:#fff}
   :root[data-theme=light] .native-shell #player:not(.expanded) .position:has(#seek:active) time{color:#27202b}
@@ -144,11 +148,13 @@
     :root .native-shell #player .position:has(#seek:active) time{transition-duration:120ms;transition-timing-function:ease-out}
   }
   @media(prefers-reduced-motion:reduce){
-    :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track,
+    :root .native-shell #player :is(#seek,#track-volume):is(:hover,:active,:focus-visible)::-webkit-slider-runnable-track,
     :root .native-shell #player .position:has(#seek:active) time{transform:none;transition:none}
   }
   @media(prefers-reduced-transparency:reduce){
-    :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{backdrop-filter:none}
+    :root .native-shell #player :is(#seek,#track-volume)::-webkit-slider-runnable-track{
+      backdrop-filter:none;background:linear-gradient(to right,var(--glass-range-active) var(--fill,0%),#888 var(--fill,0%))
+    }
   }
   @media(max-width:900px){
     :root .native-shell .native-content{padding:24px 20px 112px}
@@ -190,16 +196,6 @@
 }
 :root .native-shell #player:not(.expanded) .now-bg{display:none}
 :root .native-shell #player.expanded #stop-playback{display:none}
-/* Reposition the existing widgets without replacing them, their IDs or handlers. */
-@media(min-width:851px){
-  /* Reserve the same caption area as the main toolbar, even before WCO is ready. */
-  :root .native-shell #player.expanded .sound{
-    position:absolute;z-index:3;top:0;right:max(150px,calc(100vw - env(titlebar-area-width,100vw) + 12px));
-    width:auto;height:60px;gap:8px;-webkit-app-region:no-drag;
-  }
-  :root .native-shell #player.expanded .sound :is(#mute-track,#show-lyrics,#show-queue){display:grid;width:32px;height:34px}
-  :root .native-shell #player.expanded .sound #track-volume{flex:none;width:160px;height:28px;display:block}
-}
 :root .native-shell #player.expanded:has(#lyrics-panel[hidden]){grid-template-columns:minmax(0,1fr);gap:0;justify-items:center}
 :root .native-shell #player.expanded #lyrics-panel[hidden]{display:none}
 /* Idle visual presentation is driven only by UI activity, not media state. */

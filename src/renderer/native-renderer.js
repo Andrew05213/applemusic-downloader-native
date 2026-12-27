@@ -213,7 +213,7 @@
         catch {/* A discovery entry has no preview until catalog detail is resolved. */}
         if(generation!==state.playbackGeneration)return;
       }
-      if(!url){$('audio').pause();$('audio').removeAttribute('src');$('audio').load();$('player-status').textContent='完整播放与试听均不可用';return;}
+      if(!url){$('audio').pause();$('audio').removeAttribute('src');$('audio').load();$('player-status').textContent='当前歌曲无法播放或试听';return;}
       $('audio').dataset.mode='试听';$('audio').src=url;
       try{await $('audio').play();if(generation===state.playbackGeneration)$('player-status').textContent='试听 · 非完整歌曲';}
       catch{if(generation===state.playbackGeneration)$('player-status').textContent='试听暂不可用';}
@@ -236,7 +236,7 @@
     if (posterURL) thumbnail.src = posterURL;
     else thumbnail.removeAttribute('src');
     if ($('player').hidden) { $('player').hidden = false; motion?.enter($('player'),'panel'); }
-    $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备完整播放…';
+    $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备播放…';
     let full = false;
     if (state.session === 'authenticated') {
       try {
@@ -251,7 +251,7 @@
     }
     if (generation !== state.playbackGeneration) return;
     if (!full||state.previewGeneration===generation) {await preview(item,generation);return;}
-    $('player-status').textContent = '完整播放';
+    $('player-status').textContent = '';
   }
   function personalMixGroup(group, path) {
     const route = new URL(path, 'http://fixture').pathname;
@@ -1171,7 +1171,14 @@
   $('search-input').addEventListener('keydown',event=>{if(event.key==='Escape'&&compactSearchOpen&&compactSidebar.matches){event.preventDefault();compactSearchOpen=false;setSidebar(false);$('sidebar-search-toggle').focus();}});
   $('search-form').onsubmit = event => { event.preventDefault(); view('browse'); searching=true;discardDetail();updateNavigation();if(compactSidebar.matches){compactSearchOpen=false;setSidebar(false);$('sidebar-search-toggle').focus();} void browse('/api/v1/catalog/search?' + new URLSearchParams({ region: $('region').value, term: $('search-input').value.trim(), type: '', offset: '0' })); };
   $('manual-form').onsubmit = event => { event.preventDefault(); void queue($('manual-url').value.trim()); };
-  $('stop-playback').onclick = () => stopPlayback(); for (const event of ['playing','pause','ended']) $('audio').addEventListener(event, () => { $('player-status').textContent = (statusNames[event] || { playing: '正在播放', pause: '已暂停', ended: '播放结束' }[event]) + ' · ' + ($('audio').dataset.mode || ''); }); $('audio').onerror = () => { if(state.playbackItem&&$('audio').dataset.mode==='完整播放'){void preview(state.playbackItem,state.playbackGeneration);}else if(state.playbackItem)$('player-status').textContent = '音频暂不可用，请重试'; };
+  $('stop-playback').onclick = () => stopPlayback();
+  for (const [event, label] of Object.entries({ playing: '', pause: '已暂停', ended: '播放结束' })) {
+    $('audio').addEventListener(event, () => {
+      const previewLabel = $('audio').dataset.mode === '试听' ? '试听' : '';
+      $('player-status').textContent = [label, previewLabel].filter(Boolean).join(' · ');
+    });
+  }
+  $('audio').onerror = () => { if(state.playbackItem&&$('audio').dataset.mode==='完整播放'){void preview(state.playbackItem,state.playbackGeneration);}else if(state.playbackItem)$('player-status').textContent = '音频暂不可用，请重试'; };
   try { const saved = JSON.parse(localStorage.getItem('native-v2-download-defaults') || '{}'); if (['aac-lc','alac','atmos','flac','mp3'].includes(saved.quality)) $('quality').value = saved.quality; if (['skip','overwrite','fail'].includes(saved.existing)) $('existing').value = saved.existing; } catch {}
   $('save-settings').onclick = async () => { if (!state.preferences) return;
     const folder = $('folder-format');
@@ -1188,10 +1195,12 @@
   function icon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');svg.classList.add('ui-icon');for(const d of icons[name]||[]){const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}return svg;}
   icons.back = ['M15 5l-7 7 7 7'];
   icons.down = ['m5 9 7 7 7-7'];
-  icons.start = ['M6 4v16l13-8z'];
-  icons.pause = ['M6 4h4v16H6zM14 4h4v16h-4z'];
-  icons.next = ['M4 5v14l12-7zM17 5h2v14h-2z'];
-  icons.previous = ['M20 5v14L8 12zM5 5h2v14H5z'];
+  icons.start = ['M5.4 5.4c0-1.48 1.18-2.14 2.46-1.4l11.48 6.62c1.3.75 1.3 2.01 0 2.76L7.86 20c-1.28.74-2.46.08-2.46-1.4Z'];
+  const pauseBar = 'h2.9q1.3 0 1.3 1.3v15.8q0 1.3-1.3 1.3h-2.9q-1.3 0-1.3-1.3V4.1q0-1.3 1.3-1.3Z';
+  icons.pause = ['M6.5 2.8'+pauseBar,'M14.6 2.8'+pauseBar];
+  const skipTriangle = 'c0-.98.75-1.43 1.62-.93l8.84 5.1c.86.5.86 1.36 0 1.86l-8.84 5.1c-.87.5-1.62.05-1.62-.93Z';
+  icons.next = ['M1 6.9'+skipTriangle,'M12 6.9'+skipTriangle];
+  icons.previous = icons.next;
   icons.volume = ['M3 9h4l5-4v14l-5-4H3z','M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14'];
   icons.mute = ['M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5'];
   icons.lyrics = ['M6 4h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z','M7 9h10M7 14h6'];

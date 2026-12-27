@@ -254,6 +254,45 @@ test('glass rim follows the pointer without moving seek or button hit targets', 
   await expect(dock).not.toHaveClass(/tracking/);
 });
 
+test('seek and volume keep their hit areas and follow dragging in both layouts',async({page},info)=>{
+  await page.setViewportSize({width:1280,height:800});
+  await openPlayerFixture(page);
+  const audio=page.locator('#audio');
+  for(const layout of ['dock','expanded']){
+    if(layout==='expanded') await page.locator('#open-player').click();
+    for(const [id,property,max] of [['seek','currentTime',192],['track-volume','volume',1]]){
+      const range=page.locator('#'+id);
+      await range.hover();
+      const box=await range.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(28);
+      await page.mouse.down();
+      await page.mouse.move(box.x+box.width*.7,box.y+box.height/2,{steps:5});
+      expect(await range.boundingBox()).toEqual(box);
+      await page.mouse.up();
+      await expect.poll(()=>audio.evaluate((a,[key,limit])=>a[key]/limit,[property,max])).toBeCloseTo(.7,1);
+      const fill=()=>range.evaluate(el=>parseFloat(el.style.getPropertyValue('--fill'))/100);
+      await expect.poll(fill).toBeCloseTo(.7,1);
+      await range.press('Home');
+      await expect.poll(fill).toBe(0);
+      await range.press('End');
+      await expect.poll(fill).toBe(1);
+      await range.blur();
+      await range.click({position:{x:box.width*.6,y:box.height/2}});
+      await expect.poll(fill).toBeCloseTo(.6,1);
+    }
+    await page.mouse.move(0,0);
+    if(layout==='dock'){
+      await page.locator('#player').screenshot({path:info.outputPath('rails-dock.png'),animations:'disabled'});
+      await page.evaluate(()=>document.documentElement.dataset.theme='light');
+      await page.locator('#player').screenshot({path:info.outputPath('rails-light.png'),animations:'disabled'});
+    }else{
+      for(const name of ['position','sound']){
+        await page.locator('#player .'+name).screenshot({path:info.outputPath('rails-'+name+'.png'),animations:'disabled'});
+      }
+    }
+  }
+});
+
 test('late lyrics cannot replace the next track or make plain text seekable', async ({page}) => {
   await openPlayerFixture(page);
   await page.evaluate(()=>{
@@ -420,7 +459,20 @@ test('expanded player reuses the audio, syncs lyrics, seeks and collapses', asyn
   await openPlayerFixture(page);
   expect(await page.evaluate(()=>window.captionMode)).toBe('light');
   await expect(page.locator('#player select')).toHaveCount(0);
+  await expect(page.locator('#player-status')).toBeEmpty();
   await page.locator('#open-player').click();
+  await expect(page.locator('#now-status')).toBeEmpty();
+  await page.locator('#toggle-track').click();
+  await expect(page.locator('#now-status')).toHaveText('已暂停');
+  const controls=page.locator('#player .controls');
+  await page.mouse.move(0,0);
+  await expect(controls.locator('[data-icon=start] svg')).toBeVisible();
+  await controls.screenshot({path:info.outputPath('play.png'),animations:'disabled'});
+  await page.locator('#toggle-track').click();
+  await expect(page.locator('#now-status')).toBeEmpty();
+  await page.mouse.move(0,0);
+  await expect(controls.locator('[data-icon=pause] svg')).toBeVisible();
+  await controls.screenshot({path:info.outputPath('pause.png'),animations:'disabled'});
   const active=page.locator('#lyric-lines [aria-current]');
   await expect(active).toHaveText('光落在你的窗台');
   expect(await page.evaluate(()=>window.captionMode)).toBe('player');
@@ -431,7 +483,7 @@ test('expanded player reuses the audio, syncs lyrics, seeks and collapses', asyn
   await expect(page.locator('#ambient-art')).toBeVisible();
   await expect(page.locator('#now-title')).toBeVisible();
   await expect(active).toHaveText('风穿过长长的街');
-  for(const [width,height] of [[1440,900],[760,560],[390,810]]){
+  for(const [width,height] of [[1440,900],[980,760],[760,560],[390,810]]){
     await page.setViewportSize({width,height});
     await expect(page.locator('#toggle-track')).toBeInViewport();
     await expect(page.locator('#show-lyrics')).toBeInViewport();
@@ -459,17 +511,29 @@ test('expanded player reuses the audio, syncs lyrics, seeks and collapses', asyn
   expect(errors).toEqual([]);
 });
 
-test('expanded controls clear the Windows caption and toggle synced lyrics',async({page})=>{
+test('expanded sound controls stay bottom right without covering lyrics or transport',async({page})=>{
   await openPlayerFixture(page);
   await page.locator('#open-player').click();
+  await page.locator('#now-cover').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
   const toggle=page.locator('#show-lyrics');
-  for(const width of [1440,851,760]){
-    await page.setViewportSize({width,height:760});
-    for(const id of ['mute-track','show-lyrics','show-queue']){
+  for(const [width,height] of [[1440,900],[981,760],[980,760],[851,720],[760,560],[691,560]]){
+    await page.setViewportSize({width,height});
+    const lyrics=await page.locator('#lyrics-panel').boundingBox();
+    const seek=await page.locator('#seek').boundingBox();
+    const cover=await page.locator('#now-cover').boundingBox();
+    const play=await page.locator('#toggle-track').boundingBox();
+    expect(Math.abs(play.x+play.width/2-cover.x-cover.width/2)).toBeLessThan(2);
+    expect(play.y).toBeGreaterThan(seek.y+seek.height);
+    expect(lyrics.x).toBeGreaterThan(cover.x+cover.width);
+    for(const id of ['mute-track','track-volume','show-lyrics','show-queue']){
       const target=page.locator('#'+id);
       await target.click({trial:true});
       const rect=await target.boundingBox();
-      expect(rect.y>=60 || rect.x+rect.width<=width-150).toBe(true);
+      expect(rect.y).toBeGreaterThan(height-72);
+      expect(rect.y).toBeGreaterThanOrEqual(lyrics.y+lyrics.height);
+      expect(rect.x).toBeGreaterThan(width/2);
+      expect(rect.x).toBeGreaterThan(seek.x+seek.width);
+      expect(rect.x+rect.width).toBeLessThanOrEqual(width-20);
     }
     await toggle.click();
     await expect(page.locator('#lyrics-panel')).toBeHidden();
@@ -487,6 +551,44 @@ test('expanded controls clear the Windows caption and toggle synced lyrics',asyn
   await expect(page.locator('#play-queue')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#collapse-player')).toBeVisible();
+});
+
+test('portrait keeps cover and transport above the lyrics even when idle',async({page},info)=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await openPlayerFixture(page);
+  await page.locator('#open-player').click();
+  const box=id=>page.locator('#'+id).boundingBox();
+  for(const [width,height] of [[390,810],[760,810],[760,1000]]){
+    await page.setViewportSize({width,height});
+    await expectCentered(page);
+    const cover=await box('now-cover');
+    const title=await box('now-title');
+    const seek=await box('seek');
+    const play=await box('toggle-track');
+    const lyrics=await box('lyrics-panel');
+    expect(cover.width).toBeGreaterThan(height*.35);
+    for(const rect of [cover,seek,play,lyrics]){
+      expect(Math.abs(rect.x+rect.width/2-width/2)).toBeLessThan(2);
+    }
+    expect(title.y).toBeGreaterThan(cover.y+cover.height);
+    expect(seek.y).toBeGreaterThan(title.y+title.height);
+    expect(play.y).toBeGreaterThan(seek.y+seek.height);
+    expect(lyrics.y).toBeGreaterThan(play.y+play.height);
+    expect(lyrics.height).toBeGreaterThan(160);
+    expect((await box('mute-track')).y).toBeGreaterThan(lyrics.y+lyrics.height);
+    await page.screenshot({path:info.outputPath(`portrait-${width}x${height}.png`)});
+    await page.locator('#show-lyrics').click();
+    await expect(page.locator('#lyrics-panel')).toBeHidden();
+    const hiddenPlay=await box('toggle-track');
+    expect(hiddenPlay.y+hiddenPlay.height).toBeLessThan((await box('mute-track')).y);
+    await page.locator('#show-lyrics').click();
+  }
+  await expect(page.locator('#player')).toHaveAttribute('data-glass-idle','',{timeout:6000});
+  const idle=await box('now-cover');
+  expect(idle.y+idle.height).toBeLessThan((await box('lyrics-panel')).y);
+  await page.mouse.move(40,120);
+  await page.locator('#lyric-lines button').nth(3).click();
+  await expect(page.locator('#audio')).toHaveJSProperty('currentTime',12);
 });
 
 test('idle allows pointer focus, but waits for keyboard navigation and a held seek',async({page})=>{

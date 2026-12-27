@@ -106,7 +106,8 @@
 #player :is(.transport,.position,.controls,.sound){display:flex;align-items:center;gap:8px;min-width:0}
 #player .transport {flex:1;gap:clamp(8px,1.4vw,24px)}
 #player .controls {order:-1;gap:2px;flex:none}
-#player .controls .ui-icon {fill:currentColor;stroke-width:1.1}
+#player .controls .ui-icon {fill:currentColor;stroke:none}
+#player #previous-track .ui-icon {scale:-1 1}
 #player #toggle-track {width:40px;height:40px;border-radius:50%;background:#ffffff10}
 #player #toggle-track:hover {background:#ffffff24}
 #player #toggle-track .ui-icon {width:23px;height:23px}
@@ -134,7 +135,7 @@
   backdrop-filter:blur(34px) saturate(1.5);box-shadow:0 14px 46px #0003;
 }
 #play-queue:popover-open {display:flex;flex-direction:column}
-body:has(#player.expanded) #play-queue {bottom:16px}
+body:has(#player.expanded) #play-queue {bottom:80px}
 :root[data-theme=light] #play-queue {color:#202027;background:#ffffffe0}
 #play-queue header {border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);margin-bottom:6px}
 #play-queue header,#queue-rows>div {display:flex;align-items:center;gap:4px;padding:4px;border-radius:12px}
@@ -161,12 +162,11 @@ body:has(#player.expanded) #play-queue {bottom:16px}
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){
   #play-queue,:root[data-theme=light] #play-queue {background:Canvas;color:CanvasText;backdrop-filter:none}
 }
-@media(max-width:850px){#player.expanded #track-volume {display:none}}
-@media(max-width:470px){#player.expanded .sound{justify-content:center}}
 
 body:has(#player.expanded) {overflow:hidden}
 .native-shell #player.expanded {
   position:fixed;inset:0;z-index:20;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  --player-edge:clamp(24px,3vw,52px);
   align-items:center;gap:clamp(50px,8vw,180px);padding:60px 8vw 24px;
   border:none;isolation:isolate;overflow:hidden;backdrop-filter:none;background:#262331;
 }
@@ -204,10 +204,13 @@ body:has(#player.expanded) {overflow:hidden}
 #player.expanded .controls {gap:clamp(16px,3vw,44px)}
 #player.expanded .controls :is(button,#toggle-track) {width:46px;height:46px;background:transparent}
 #player .controls [data-icon]{color:#fff}
-#player.expanded .controls .ui-icon {width:30px;height:30px}
+#player.expanded .controls .ui-icon {width:34px;height:34px}
 #player.expanded #toggle-track .ui-icon {width:42px;height:42px}
-#player.expanded .sound {width:100%;gap:8px}
-#player.expanded #track-volume {flex:1}
+#player.expanded .sound {
+  position:absolute;right:var(--player-edge);bottom:18px;z-index:3;
+  width:auto;gap:6px;-webkit-app-region:no-drag;
+}
+#player.expanded #track-volume {flex:none;width:clamp(88px,11vw,160px);margin-right:10px}
 #player.expanded .controls button:enabled:hover {border-radius:50%;background:#ffffff14}
 #player.expanded #seek::-webkit-slider-runnable-track {
   height:6px;border-radius:8px;background:linear-gradient(90deg,#ffffffbf,#fff var(--fill,0%),#ffffff42 var(--fill,0%));
@@ -219,9 +222,10 @@ body:has(#player.expanded) {overflow:hidden}
   #player.expanded #seek::-webkit-slider-runnable-track {transition:scale 180ms var(--motion-ease)}
   #player.expanded #seek:is(:hover,:focus-visible)::-webkit-slider-runnable-track {scale:1 1.35}
 }
-#player.expanded #now-status {display:block;text-align:center;font-size:11px;color:#ffffffa6;min-height:16px;margin-top:3px}
+#player.expanded #now-status {display:block;text-align:center;font-size:11px;color:#ffffffa6;height:0;line-height:18px}
+#player :is(#player-status,#now-status):empty {display:none}
 
-#player.expanded #lyrics-panel {display:block;position:relative;height:100%;min-height:0;width:100%;max-width:none}
+#player.expanded #lyrics-panel {display:block;position:relative;height:calc(100% - 42px);align-self:start;min-height:0;width:100%;max-width:none}
 #lyric-lines {position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;
   mask-image:linear-gradient(transparent,#0009 13%,#000 30%,#000 66%,#0009 83%,transparent);
   font:650 clamp(23px,min(2.55vw,4.6vh),52px)/1.36 "Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif;
@@ -267,20 +271,35 @@ body:has(#player.expanded) {overflow:hidden}
   #player:not(.expanded) .position{grid-area:2/1;gap:5px}
   #player:not(.expanded) .sound{grid-area:2/2;justify-content:end}
   #player:not(.expanded) #mute-track{display:none}
-  .native-shell #player.expanded {display:flex;flex-direction:column;flex-wrap:nowrap;gap:8px;padding:54px 24px 8px}
-  #player.expanded .now-left{width:100%;display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 16px}
-  #player.expanded .now-meta{align-content:center;margin:0}
-  #player.expanded .transport,#player.expanded #now-status{grid-column:1/-1}
-  #player.expanded .transport{display:grid;grid-template-columns:auto 1fr;gap:0}
-  @media(max-width:470px){#player.expanded .transport{grid-template-columns:1fr}}
-  #player.expanded .position{grid-column:1/-1}
-  #player.expanded .controls{gap:0}
-  #player.expanded #lyrics-panel{flex:1}
 }
-@media(max-height:700px) and (min-width:691px){
-  #player.expanded .now-left{width:min(100%,calc(100vh - 282px),49vh)}
-  #player.expanded .transport{gap:0}
-  #player.expanded .now-meta{margin:10px 0 0}
+/* Keep transport centered under the artwork, even at the desktop minimum. */
+@media (max-width:980px), (max-height:700px) {
+  .native-shell #player.expanded {gap:6vw;padding:60px 6vw 32px}
+  #player.expanded .now-left {width:min(100%,calc(100vh - 278px),52vh,460px)}
+  #player.expanded .now-meta {margin:16px 0 0;gap:2px}
+  #player.expanded #now-title {font-size:clamp(18px,2.2vw,23px);line-height:1.3}
+  #player.expanded #now-artist {font-size:14px;line-height:1.45}
+  #player.expanded #lyric-lines {font-size:clamp(21px,2.85vw,30px)}
+  #player.expanded .controls {gap:clamp(20px,4vw,36px)}
+  #player.expanded .controls :is(button,#toggle-track) {width:40px;height:42px}
+  #player.expanded .controls .ui-icon {width:28px;height:28px}
+  #player.expanded #toggle-track .ui-icon {width:34px;height:34px}
+  .native-shell #player.expanded:has(#lyrics-panel[hidden]) {padding-bottom:72px}
+}
+/* Portrait: artwork, transport, then a separately scrolling lyric sheet. */
+@media (max-width:980px) and (aspect-ratio < 1/1), (max-width:560px) {
+  .native-shell #player.expanded:has(#lyrics-panel:not([hidden])) {
+    --sheet-width:min(100%,clamp(144px,calc(100vh - 450px),40vh),500px);
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+    justify-items:center;gap:18px;padding:60px 24px 64px;
+    & .now-left {width:var(--sheet-width)}
+    & .now-meta {text-align:center}
+    & #lyrics-panel {width:min(100%,max(320px,var(--sheet-width)));height:100%}
+    & #lyric-lines {font-size:clamp(21px,3.6vw,32px)}
+    & #lyric-lines>* {padding-block:clamp(6px,1vh,15px)}
+    /* Center idle art in the upper section, not over the lyrics. */
+    & #now-cover {--glass-cover-shift:72px}
+  }
 }
 @media(prefers-reduced-motion:no-preference){
   #player #follow-line:not([hidden]) {animation:follow-in 210ms var(--motion-ease)}
