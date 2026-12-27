@@ -260,6 +260,9 @@ test('seek and volume keep their hit areas and follow dragging in both layouts',
   const audio=page.locator('#audio');
   for(const layout of ['dock','expanded']){
     if(layout==='expanded') await page.locator('#open-player').click();
+    // Both the dock entrance and the expanded seek row scale their hit areas.
+    const entering=page.locator(layout==='dock'?'#player':'#player.expanded .position');
+    await expect(entering).toHaveCSS('transform','none');
     for(const [id,property,max] of [['seek','currentTime',192],['track-volume','volume',1]]){
       const range=page.locator('#'+id);
       await range.hover();
