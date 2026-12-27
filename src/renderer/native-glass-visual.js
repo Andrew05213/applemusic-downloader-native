@@ -43,8 +43,13 @@
   let timer = 0;
   let geometryFrame = 0;
   let wasExpanded = false;
+  let keyboard = false;
   const expanded = () => !player.hidden && player.classList.contains("expanded");
-  const busy = () => held.size > 0 || player.matches(":focus-within") || !!player.querySelector(":active");
+  const queue = document.getElementById("play-queue");
+  // Opening the player focuses Collapse even after a mouse click. Preserve
+  // keyboard focus, active drags and the queue without pinning pointer focus.
+  const busy = () => held.size > 0 || queue?.matches(":popover-open") ||
+    (keyboard && player.matches(":focus-within")) || !!player.querySelector(":active");
   const updateShift = () => {
     geometryFrame = 0;
     if (!expanded()) return;
@@ -63,7 +68,8 @@
   };
   const arm = () => {
     clearTimeout(timer);
-    if (!expanded() || busy()) return;
+    // :active can persist until after pointerup. Check it at expiry only.
+    if (!expanded()) return;
     timer = setTimeout(() => {
       if (!expanded() || busy()) return;
       updateShift();
@@ -89,7 +95,10 @@
     if (changed) wake();
   };
   window.addEventListener("pointermove", wake, {passive:true});
+  window.addEventListener("wheel", wake, {passive:true});
+  queue?.addEventListener("toggle", wake);
   window.addEventListener("pointerdown", event => {
+    keyboard = false;
     if (!expanded()) return;
     held.add(event.pointerId);
     wake();
@@ -100,7 +109,8 @@
       wake();
     }, {passive:true});
   }
-  window.addEventListener("keydown", wake);
+  window.addEventListener("keydown", () => { keyboard = true; wake(); }, true);
+  window.addEventListener("keyup", arm);
   window.addEventListener("blur", () => { held.clear(); arm(); });
   player.addEventListener("focusin", wake);
   player.addEventListener("focusout", () => setTimeout(arm, 0));

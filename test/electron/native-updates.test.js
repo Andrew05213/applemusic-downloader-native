@@ -12,7 +12,11 @@ const repo = 'Andrew05213/applemusic-downloader-native';
 test('updater and appearance assets are included in the installed app and audit',()=>{
   const {UI_FILES}=require('../../electron/native-package');
   const {files}=require('../../electron-builder.native.cjs');
-  for (const name of ['electron/native-updates.js','src/renderer/native-appearance.js','src/renderer/native-appearance.css']) {
+  const html = require('node:fs').readFileSync(require.resolve('../../src/renderer/native-index.html'),'utf8');
+  const assets = Array.from(html.matchAll(/(?:src|href)="(native-[\w-]+\.(?:js|css))"/g), m => 'src/renderer/'+m[1]);
+  assert.ok(assets.includes('src/renderer/native-glass-visual.js'));
+  assert.ok(assets.includes('src/renderer/native-glass-refine.css'));
+  for (const name of ['electron/native-updates.js', ...assets]) {
     assert.ok(UI_FILES.includes(name) && files.includes(name),name);
   }
 });

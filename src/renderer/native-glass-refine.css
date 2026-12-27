@@ -1,28 +1,34 @@
 /* Visual refinement for native-index.html. Presentation only.
    No media state, auth, playback, download, routing, or artwork data changes. */
 :root {
-  --accent:#C7DAF8; --glass-on-accent:#18263B; --glass-accent-wash:#c7daf81a;
+  --accent:#ff375d; --glass-on-accent:#fff; --glass-accent-wash:#ff375d1a;
   --glass-scroll:#ffffff44; --glass-scroll-active:#ffffff80; --glass-divider:#ffffff15;
   --glass-selection:linear-gradient(115deg,#ffffff1c,#ffffff09);
   --glass-selection-edge:inset 0 1px #ffffff24,inset 0 0 0 1px #ffffff15,0 2px 6px #0002;
 }
 :root[data-theme=light] {
-  --accent:#355C91; --glass-on-accent:#fff; --glass-accent-wash:#355c9114;
+  --accent:#c82044; --glass-accent-wash:#c8204414;
   --glass-scroll:#30253538; --glass-scroll-active:#30253570; --glass-divider:#20172416;
   --glass-selection:linear-gradient(115deg,#ffffffc9,#e4e9f18f);
   --glass-selection-edge:inset 0 1px #ffffff95,inset 0 0 0 1px #667a9c20;
+}
+:root[data-accent=ice] {
+  --accent:#C7DAF8; --glass-on-accent:#18263B; --glass-accent-wash:#c7daf81a;
+}
+:root[data-accent=ice][data-theme=light] {
+  --accent:#355C91; --glass-on-accent:#fff; --glass-accent-wash:#355c9114;
 }
 @media not (forced-colors:active) {
   :root .native-shell {font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;font-size:14px;line-height:1.5}
   :root .native-shell .native-content{padding:28px clamp(24px,3.2vw,48px) 112px}
   .native-shell .native-toolbar h1{font-size:clamp(26px,2.3vw,34px);line-height:1.24;font-weight:650;letter-spacing:-.022em}
   .native-shell .native-toolbar{margin-bottom:18px}
-  .native-shell .discover-section-heading h2,.native-shell .settings-group h2{font-size:19px;font-weight:650;line-height:1.4}
+  .native-shell .discover-section-heading h2,.native-shell .settings-group h2{font-size:20px;font-weight:650;line-height:1.4}
   .native-shell .discover-section{margin-bottom:32px}
   .native-shell .discover-section+.discover-section{border-color:var(--glass-divider);padding-top:24px}
   .native-shell .catalog-card .catalog-artwork-action{aspect-ratio:1;min-width:0;overflow:hidden;border-radius:12px}
   .native-shell .catalog-card .catalog-artwork-action .artwork{width:100%;height:100%;aspect-ratio:1;object-fit:cover}
-  .native-shell .catalog-card h3{font-size:15px;font-weight:600;line-height:1.4}
+  .native-shell .catalog-card h3{font-size:14px;font-weight:600;line-height:1.4}
   .native-shell .catalog-card p{font-size:13px;line-height:1.5}
   :root .native-shell #sidebar nav button{min-height:42px;font-size:14px;padding-block:10px}
   :root .native-shell .sidebar-section{font-size:12px;padding-block:22px 5px}
@@ -42,6 +48,7 @@
   :root .native-shell .settings-group{padding:20px 24px;border-radius:14px;margin-bottom:18px;border-color:var(--glass-divider)}
   :root .native-shell .setting-row{gap:12px;min-height:42px}
   :root .native-shell .setting-grid{gap:16px}
+  :root .native-shell #settings-view select{height:40px}
   :root .native-shell .setting-row button{min-height:36px}
   :root .native-shell :is(button,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   /* Thin idle scroll affordances; native scrolling and hit testing retained. */
@@ -78,10 +85,10 @@
   :root .native-shell :is(.discover-shelf,.personal-mixes,.verification-help summary,.job-details summary):focus-visible,
   :root .native-shell .theme-picker input:focus-visible+span{outline-color:var(--accent)}
   :root .native-shell #settings-view select:open{border-color:var(--accent)}
-  :root .native-shell :is(#settings-view select,#region,#play-rate):open::picker-icon{border-color:var(--accent)}
-  :root .native-shell :is(#settings-view select,#region,#play-rate) option:checked{color:var(--accent);background:var(--glass-accent-wash)}
-  :root .native-shell :is(#settings-view select,#region,#play-rate) option:focus-visible{outline-color:var(--accent)}
-  :root .native-shell :is(#settings-view select,#region,#play-rate) option::checkmark{color:var(--accent)}
+  :root .native-shell :is(#settings-view select,#region):open::picker-icon{border-color:var(--accent)}
+  :root .native-shell :is(#settings-view select,#region) option:checked{color:var(--accent);background:var(--glass-accent-wash)}
+  :root .native-shell :is(#settings-view select,#region) option:focus-visible{outline-color:var(--accent)}
+  :root .native-shell :is(#settings-view select,#region) option::checkmark{color:var(--accent)}
   :root .native-shell .theme-picker label:hover span,:root .native-shell .theme-picker input:checked+span{color:var(--accent)}
   :root .native-shell .job[aria-busy=true]::before{background:var(--accent)}
   /* One presentation indicator follows existing aria-current state, never pointer dragging. */
@@ -182,20 +189,16 @@
   :root[data-theme=light] .native-shell #player:not(.expanded) .ui-icon{filter:drop-shadow(0 1px 2px #fff9)}
 }
 :root .native-shell #player:not(.expanded) .now-bg{display:none}
-:root .native-shell #player #play-rate{display:none}
 :root .native-shell #player.expanded #stop-playback{display:none}
 /* Reposition the existing widgets without replacing them, their IDs or handlers. */
 @media(min-width:851px){
-  :root .native-shell #player.expanded{--glass-volume-width:160px}
-  :root .native-shell #player.expanded .sound{display:contents}
-  :root .native-shell #player.expanded .sound :is(#mute-track,#show-lyrics,#show-queue,#track-volume){
-    position:absolute;z-index:3;top:17px;margin:0;align-self:center;
+  /* Reserve the same caption area as the main toolbar, even before WCO is ready. */
+  :root .native-shell #player.expanded .sound{
+    position:absolute;z-index:3;top:0;right:max(150px,calc(100vw - env(titlebar-area-width,100vw) + 12px));
+    width:auto;height:60px;gap:8px;-webkit-app-region:no-drag;
   }
   :root .native-shell #player.expanded .sound :is(#mute-track,#show-lyrics,#show-queue){display:grid;width:32px;height:34px}
-  :root .native-shell #player.expanded .sound #show-queue{right:28px}
-  :root .native-shell #player.expanded .sound #show-lyrics{right:68px}
-  :root .native-shell #player.expanded .sound #track-volume{right:108px;top:20px;width:var(--glass-volume-width);height:28px;display:block}
-  :root .native-shell #player.expanded .sound #mute-track{right:calc(116px + var(--glass-volume-width))}
+  :root .native-shell #player.expanded .sound #track-volume{flex:none;width:160px;height:28px;display:block}
 }
 :root .native-shell #player.expanded:has(#lyrics-panel[hidden]){grid-template-columns:minmax(0,1fr);gap:0;justify-items:center}
 :root .native-shell #player.expanded #lyrics-panel[hidden]{display:none}
@@ -206,7 +209,7 @@
 :root .native-shell #player.expanded[data-glass-idle] :is(.now-top,.now-meta,.transport,#now-status,.cover-toggle,#follow-line){
   opacity:0;visibility:hidden;pointer-events:none;transition:opacity 220ms ease-out,visibility 0s linear 220ms;
 }
-:root .native-shell #player.expanded #now-cover{transform:translateY(0);transition:transform 400ms cubic-bezier(.2,.72,.25,1)}
+:root .native-shell #player.expanded #now-cover{transform:translateY(0);transition:transform 400ms cubic-bezier(.4,0,.2,1),scale 460ms var(--motion-ease),box-shadow 460ms ease}
 :root .native-shell #player.expanded[data-glass-idle] #now-cover{transform:translateY(var(--glass-cover-shift,0px))}
 @media(prefers-reduced-motion:reduce){
   :root .native-shell #player.expanded :is(.now-top,.now-meta,.transport,#now-status,.cover-toggle,#follow-line,#now-cover){transition:none!important}

@@ -194,7 +194,7 @@ async function expectCentered(page) {
 
 test('floating player clears the rail and distant lyrics sharpen for manual reading', async ({page},info) => {
   await openPlayerFixture(page);
-  await expect(page.locator('#ambient-art')).toBeVisible();
+  await expect(page.locator('#ambient-art')).toBeHidden();
   await expect(page.locator('#ambient-art')).toHaveAttribute('src',await page.locator('#player-cover').getAttribute('src'));
   for (const width of [1440, 1024, 760, 390]) {
     await page.setViewportSize({width,height:810});
@@ -413,14 +413,13 @@ test('a fast phrase carries the previous lyric glide forward instead of snapping
   await expectCentered(page);
 });
 
-test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and collapses', async ({page},info) => {
+test('expanded player reuses the audio, syncs lyrics, seeks and collapses', async ({page},info) => {
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>localStorage.setItem('native-v2-theme','light'));
   await openPlayerFixture(page);
   expect(await page.evaluate(()=>window.captionMode)).toBe('light');
-  await page.locator('#play-rate').selectOption('1.25');
-  await expect(page.locator('#audio')).toHaveJSProperty('playbackRate',1.25);
+  await expect(page.locator('#player select')).toHaveCount(0);
   await page.locator('#open-player').click();
   const active=page.locator('#lyric-lines [aria-current]');
   await expect(active).toHaveText('光落在你的窗台');
@@ -435,7 +434,7 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
   for(const [width,height] of [[1440,900],[760,560],[390,810]]){
     await page.setViewportSize({width,height});
     await expect(page.locator('#toggle-track')).toBeInViewport();
-    await expect(page.locator('#play-rate')).toBeInViewport();
+    await expect(page.locator('#show-lyrics')).toBeInViewport();
     await expect(active).toBeInViewport();
     await expectCentered(page);
     await page.screenshot({path:info.outputPath('playing-'+width+'.png'),animations:'disabled'});
@@ -450,6 +449,7 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
   await page.locator('#show-lyrics').click();
   await page.locator('#next-track').click();
   await expect(page.locator('#now-title')).toHaveText('逆光航线');
+  await page.locator('#collapse-player').click();
   await page.locator('#stop-playback').click();
   await expect(page.locator('#player')).toBeHidden();
   await expect(page.locator('#now-title')).toBeEmpty();
@@ -457,6 +457,58 @@ test('expanded player reuses the audio, syncs lyrics, seeks, changes speed and c
   await expect(page.locator('#ambient-art')).not.toHaveAttribute('src');
   await expect(page.locator('main')).not.toHaveAttribute('inert');
   expect(errors).toEqual([]);
+});
+
+test('expanded controls clear the Windows caption and toggle synced lyrics',async({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#open-player').click();
+  const toggle=page.locator('#show-lyrics');
+  for(const width of [1440,851,760]){
+    await page.setViewportSize({width,height:760});
+    for(const id of ['mute-track','show-lyrics','show-queue']){
+      const target=page.locator('#'+id);
+      await target.click({trial:true});
+      const rect=await target.boundingBox();
+      expect(rect.y>=60 || rect.x+rect.width<=width-150).toBe(true);
+    }
+    await toggle.click();
+    await expect(page.locator('#lyrics-panel')).toBeHidden();
+    await expect(toggle).toHaveAttribute('aria-pressed','false');
+    await expect.poll(async()=>{
+      const cover=await page.locator('#now-cover').boundingBox();
+      return Math.abs(cover.x+cover.width/2-width/2);
+    }).toBeLessThan(2);
+    await page.locator('#audio').evaluate(a=>a.currentTime=16);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed','true');
+    await expectCentered(page);
+  }
+  await page.locator('#show-queue').click();
+  await expect(page.locator('#play-queue')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#collapse-player')).toBeVisible();
+});
+
+test('idle allows pointer focus, but waits for keyboard navigation and a held seek',async({page})=>{
+  await openPlayerFixture(page);
+  await page.locator('#open-player').click();
+  const root=page.locator('#player');
+  await expect(page.locator('#collapse-player')).toBeFocused();
+  await expect(root).toHaveAttribute('data-glass-idle','',{timeout:6000});
+  await expect(page.locator('#toggle-track')).toBeHidden();
+  await page.mouse.move(30,200);
+  await expect(page.locator('#toggle-track')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(3200);
+  await expect(root).not.toHaveAttribute('data-glass-idle','');
+  await page.locator('#seek').hover();
+  await page.mouse.down();
+  await page.waitForTimeout(3200);
+  await expect(root).not.toHaveAttribute('data-glass-idle','');
+  await page.mouse.up();
+  await expect(root).toHaveAttribute('data-glass-idle','',{timeout:6000});
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#open-player')).toBeVisible();
 });
 
 test('only an associated public playlist ID can request library motion artwork',async({page})=>{

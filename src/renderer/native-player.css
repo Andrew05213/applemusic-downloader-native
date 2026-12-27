@@ -58,8 +58,7 @@
 }
 #player:not(.expanded) #open-player {border-radius:19px}
 #player:not(.expanded) #player-cover {border-radius:15px;box-shadow:0 2px 6px #0002}
-#player:not(.expanded) :is(#play-rate,#show-lyrics,#stop-playback,#mute-track){border-radius:18px}
-#player:not(.expanded) #play-rate {border:1px solid #80808826}
+#player:not(.expanded) :is(#show-lyrics,#stop-playback,#mute-track){border-radius:18px}
 #player:not(.expanded) #toggle-track {box-shadow:inset 0 1px #ffffff20}
 @media(min-width:1051px) and (prefers-reduced-motion:no-preference) {
   /* Use document scroll, never the lyrics or playlist scroll position. */
@@ -128,13 +127,6 @@
   appearance:none; width:12px;height:12px;margin-top:-4px;border-radius:50%;background:white;opacity:0;
 }
 #player input[type=range]:is(:hover,:focus-visible)::-webkit-slider-thumb {opacity:1}
-#player #play-rate {
-  height:32px;width:54px;justify-content:center;align-items:center;padding:0;
-  border:none;background:#ffffff0d;color:#f3f3f5;font-size:13px;font-weight:600;cursor:pointer;border-radius:9px;
-}
-#player #play-rate:is(:hover,:open) {background:#ffffff1f}
-#player #play-rate::picker-icon {display:none}
-#player #play-rate::picker(select) {min-width:118px}
 #player #stop-playback {color:#c4c4cc}
 #play-queue {
   position:fixed;inset:68px 16px 100px auto;margin:0;width:min(364px,calc(100vw - 32px));height:auto;
@@ -203,7 +195,8 @@ body:has(#player.expanded) {overflow:hidden}
 #player .now-meta>* {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #now-title {font-size:clamp(20px,1.8vw,30px);letter-spacing:-.02em}
 #player #now-artist {font-size:clamp(15px,1.25vw,22px);color:#ffffffb5}
-#player.expanded :is(#open-player,#show-lyrics){display:none}
+#player.expanded #open-player{display:none}
+#player.expanded #show-lyrics[aria-pressed=true]{background:#ffffff26;border-radius:9px}
 #player.expanded .transport {flex-direction:column;gap:8px;flex:none}
 #player.expanded .position {width:100%;order:-2;display:grid;grid-template-columns:1fr 1fr;gap:0}
 #player.expanded #seek {grid-column:1/-1;grid-row:1;width:100%}
@@ -215,7 +208,6 @@ body:has(#player.expanded) {overflow:hidden}
 #player.expanded #toggle-track .ui-icon {width:42px;height:42px}
 #player.expanded .sound {width:100%;gap:8px}
 #player.expanded #track-volume {flex:1}
-#player.expanded #play-rate {border-radius:18px;background:#ffffff18;box-shadow:inset 0 1px #ffffff24}
 #player.expanded .controls button:enabled:hover {border-radius:50%;background:#ffffff14}
 #player.expanded #seek::-webkit-slider-runnable-track {
   height:6px;border-radius:8px;background:linear-gradient(90deg,#ffffffbf,#fff var(--fill,0%),#ffffff42 var(--fill,0%));
@@ -297,8 +289,8 @@ body:has(#player.expanded) {overflow:hidden}
   @keyframes control-in {from{opacity:.45;scale:.82}}
   #player #lyric-lines .interlude {transition:opacity 250ms ease}
   #player #lyric-lines button:active {scale:.975;transition-duration:90ms}
-  #player.expanded :is(.now-meta,.transport,#lyrics-panel) {animation:now-enter 440ms var(--motion-ease) backwards}
-  #player.expanded .transport {animation-delay:45ms}
+  #player.expanded :is(.now-meta,.controls,.position,#lyrics-panel) {animation:now-enter 440ms var(--motion-ease) backwards}
+  #player.expanded :is(.controls,.position) {animation-delay:45ms}
   #player.expanded #lyrics-panel {animation-delay:85ms}
   @keyframes now-enter {from{transform:translateY(20px) scale(.98);opacity:0}}
   #player.expanded #now-cover {transition:scale 460ms var(--motion-ease),box-shadow 460ms ease}
