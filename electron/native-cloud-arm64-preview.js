@@ -84,6 +84,11 @@ function windows() {
   const manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'bundle.json'), 'utf8'));
   if (manifest.architecture !== 'arm64' || manifest.isolated !== false) throw new Error('native_arm64_preview_bundle_invalid');
 
+  // Boot a disposable copy with restricted networking before packaging.
+  const smoke = JSON.parse(run(process.execPath, ['test/native/native-arm64-guest-smoke.cjs',
+    bundle, '--qemu', path.join(bundle, manifest.qemu)], {capture: true}));
+  if (smoke.passed !== true || !smoke.markers?.includes('lite_offline_ready')) throw new Error('native_arm64_preview_smoke_failed');
+
   const logDirectory = path.join(ROOT, '.artifacts/cloud-arm64-preview-' + crypto.randomUUID());
   fs.mkdirSync(logDirectory, {recursive: true});
   const logFile = path.join(logDirectory, 'installer.log');
@@ -116,7 +121,7 @@ function windows() {
 
   const evidence = {
     passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: 'arm64', commit,
-    host,
+    host, offlineSmoke: {accelerator: 'tcg', seconds: smoke.seconds, markers: smoke.markers},
     guestReceiptSHA256: receipt, runtimeBundle: path.relative(ROOT, bundle).split(path.sep).join('/'),
     runtimeManifestSHA256: hash(path.join(bundle, 'bundle.json')), installer: filename,
     installerSHA256: built.installerSHA256, installerBytes: fs.statSync(installer).size,

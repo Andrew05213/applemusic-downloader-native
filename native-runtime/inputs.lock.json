@@ -28,9 +28,8 @@
       "caBundleSHA256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285"
     },
     "rootfs": {
-      "release": "wrapper.arm64.latest",
-      "url": "https://github.com/SyngUp/wrapper/releases/download/wrapper.arm64.latest/Wrapper.arm64.latest.zip",
-      "cacheName": "Wrapper.arm64.latest.zip",
+      "url": "https://api.github.com/repos/SyngUp/wrapper/releases/assets/503057142",
+      "cacheName": "wrapper-arm64-503057142.zip",
       "sha256": "8de5da67e375038ff5a08761c71ccaf90ac5ec711a6d0924ba7328b5e116e0a6",
       "upstreamCommit": "c0a456f578212ef77d53aa2b5ad8cfdfe25a63c2"
     },
@@ -39,7 +38,7 @@
       "package": "linux-image-6.12.118+deb13-arm64",
       "version": "6.12.118-1",
       "architecture": "arm64",
-      "url": "https://deb.debian.org/debian-security/pool/updates/main/l/linux-signed-arm64/linux-image-6.12.118+deb13-arm64_6.12.118-1_arm64.deb",
+      "url": "https://snapshot.debian.org/file/e23b216341bbf349bec7245caec86527e4724b00",
       "cacheName": "linux-image-6.12.118+deb13-arm64_6.12.118-1_arm64.deb",
       "sha256": "e4326441e404a21af104a07bf207090737c1a276a30c67413c3548b764e4c050"
     },
@@ -47,7 +46,7 @@
       "package": "busybox-static",
       "version": "1:1.37.0-6+b9",
       "architecture": "arm64",
-      "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb",
+      "url": "https://snapshot.debian.org/file/6d31276d7d9ae8fd1fd27b9b368bef89e7677d62",
       "cacheName": "busybox-static_1.37.0-6+b9_arm64.deb",
       "sha256": "c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c"
     },

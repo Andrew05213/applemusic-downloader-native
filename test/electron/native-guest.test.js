@@ -8,8 +8,31 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { copyQemu, verifyFile, makeManifest } = require('../../electron/build-native-runtime');
 const { compareBundles } = require('../native/native-guest-repro.cjs');
+const { ready } = require('../native/native-arm64-guest-smoke.cjs');
 
 const root = path.resolve(__dirname, '../..');
+
+test('ARM64 smoke requires ordered Lite and agent readiness before the TCG deadline', () => {
+  const markers = ['init_start', 'machine=aarch64', 'modules_ready', 'network_ready', 'state_mounted', 'lite_offline_ready', 'service_start'];
+  const serial = markers.map(m => '[amdl-guest] ' + m + '\r\n').join('');
+  const agent = {code: 200, json: {code: 0, data: {controlProtocol: 1, sessionState: 'needs_login'}}};
+  assert.equal(ready(serial, agent, 59999), true);
+  assert.equal(ready(serial, agent, 60000), false);
+  assert.equal(ready(serial, null, 10), false);
+  assert.equal(ready(serial.replace('lite_offline_ready', 'lite_smoke_failed'), agent, 10), false);
+  assert.equal(ready(serial.replace('lite_offline_ready', 'lite_offline_ready_extra'), agent, 10), false);
+  assert.equal(ready(serial.replace('[amdl-guest] lite_offline_ready\r\n', ''), agent, 10), false);
+  assert.equal(ready(serial.split('\r\n').reverse().join('\n'), agent, 10), false);
+  assert.equal(ready(serial + '[amdl-guest] service_exited\n', agent, 10), false);
+});
+
+test('ARM64 inputs use an exact release asset, content-addressed snapshots and the builder platform', () => {
+  const {arm64} = require('../../native-runtime/inputs.lock.json');
+  assert.equal(arm64.rootfs.url, 'https://api.github.com/repos/SyngUp/wrapper/releases/assets/503057142');
+  for (const input of [arm64.busybox, arm64.kernel]) assert.match(input.url, /^https:\/\/snapshot\.debian\.org\/file\/[0-9a-f]{40}$/);
+  const builder = fs.readFileSync(path.join(root, 'electron/build-native-runtime.js'), 'utf8');
+  for (const verb of ['build', 'create']) assert.ok(builder.includes("['" + verb + "', '--platform=' + toolchain.platform"));
+});
 
 test('native BIOS bundle omits UEFI flash images but keeps boot ROMs and notices', t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-firmware-'));

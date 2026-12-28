@@ -79,9 +79,14 @@ function cachedInput(cache, input, algorithm) {
   const file = path.join(cache, input.cacheName);
   if (!fs.existsSync(file)) {
     const temporary = file + '.' + crypto.randomUUID() + '.partial';
-    run(process.platform === 'win32' ? 'curl.exe' : 'curl', ['--fail', '--location', '--retry', '2', '--connect-timeout', '20', '--max-time', '1800', '--output', temporary, input.url]);
-    verifyFile(temporary, algorithm, input[algorithm]);
-    fs.renameSync(temporary, file);
+    const headers = input.url.startsWith('https://api.github.com/') ? ['--header', 'Accept: application/octet-stream'] : [];
+    try {
+      run(process.platform === 'win32' ? 'curl.exe' : 'curl', ['--fail', '--location', '--retry', '2', '--connect-timeout', '20', '--max-time', '1800', ...headers, '--output', temporary, input.url]);
+      verifyFile(temporary, algorithm, input[algorithm]);
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, {force: true});
+    }
   }
   verifyFile(file, algorithm, input[algorithm]);
   return file;
@@ -206,7 +211,7 @@ function buildGuest(options = {}) {
   const agentSources = guestSourceInventory(root);
   fs.writeFileSync(path.join(context, 'guest-agent-source.json'), JSON.stringify({goarch: arch, goVersion, binarySHA256: digest(agentBinary), sources: agentSources}, null, 2) + '\n');
   const image = 'amdl-v2-guest-' + arch + ':' + id;
-  const dockerArgs = ['build', '--pull=false', '--network=none', '--progress=plain', '--target', 'runtime-export', '--build-arg', 'TOOLCHAIN_IMAGE=' + toolchainReference,
+  const dockerArgs = ['build', '--platform=' + toolchain.platform, '--pull=false', '--network=none', '--progress=plain', '--target', 'runtime-export', '--build-arg', 'TOOLCHAIN_IMAGE=' + toolchainReference,
     '--build-arg', 'GUEST_REPRO_RUN=' + id, '--tag', image];
   if (arch === 'arm64') dockerArgs.push('--file', path.join(context, 'Dockerfile.arm64'));
   dockerArgs.push(context);
@@ -214,7 +219,7 @@ function buildGuest(options = {}) {
   if (toolchainID() !== toolchain.imageID) throw new Error('native_toolchain_identity_mismatch');
   fs.mkdirSync(output, {recursive: true});
   const container = 'amdl-v2-export-' + id;
-  run('docker', ['create', '--name', container, image, '/never-executed']);
+  run('docker', ['create', '--platform=' + toolchain.platform, '--name', container, image, '/never-executed']);
   try {
     for (const directory of ['guest', 'notices', 'evidence']) run('docker', ['cp', container + ':/' + directory, path.join(output, directory)]);
   } finally { run('docker', ['rm', container]); }

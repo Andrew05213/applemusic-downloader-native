@@ -10,6 +10,10 @@ test('ARM64 beta preview builds a native installer and records host identity wit
   const script = read('electron/native-cloud-arm64-preview.js');
   assert.match(script, /buildGuest\(\{output: GUEST_DIR, arch: 'arm64'\}\)/);
   assert.match(script, /arch: 'arm64', isolated: false/);
+  const smoke = script.indexOf('test/native/native-arm64-guest-smoke.cjs');
+  assert.ok(smoke > 0 && smoke < script.indexOf('electron/dist-native.js'));
+  assert.ok(script.includes("path.join(bundle, manifest.qemu)"));
+  assert.ok(script.includes("!smoke.markers?.includes('lite_offline_ready')"));
   assert.match(script, /AMDL_PUBLIC_RELEASE: '0'/);
   assert.match(script, /process\.arch !== 'arm64'/);
   assert.match(script, /windows\\\/arm64/);

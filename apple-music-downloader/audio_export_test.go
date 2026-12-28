@@ -3,9 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
+	"debug/pe"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +32,7 @@ func TestAudioExportDoesNotDiscoverSystemTools(t *testing.T) {
 
 func TestBundledAudioExportRoundTrip(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("Windows x64 distribution")
+		t.Skip("Windows distribution")
 	}
 	service, err := filepath.Abs("../electron/bin/amdl-service.exe")
 	if err != nil {
@@ -40,12 +41,16 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(service), "audio-tools")); os.IsNotExist(err) {
 		t.Skip("run node electron/native-audio-tools.js first")
 	}
-	if !bundledAudioToolMatchesHost(filepath.Join(filepath.Dir(service), "audio-tools", "ffmpeg.exe")) {
-		t.Skip("bundled audio tools target another architecture")
-	}
 	tool, err := audioExportBeside(service, QualityFLAC)
 	if err != nil {
 		t.Fatal(err)
+	}
+	arch, err := bundledAudioArch(tool.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch != runtime.GOARCH {
+		t.Skipf("bundled audio tools target %s, host is %s", arch, runtime.GOARCH)
 	}
 	t.Setenv("PATH", "")
 	ctx := context.Background()
@@ -140,22 +145,35 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 	}
 }
 
-func bundledAudioToolMatchesHost(file string) bool {
-	raw, err := os.ReadFile(file)
-	if err != nil || len(raw) < 64 || raw[0] != 'M' || raw[1] != 'Z' {
-		return false
+func bundledAudioArch(dir string) (string, error) {
+	var arch string
+	for _, name := range []string{"ffmpeg.exe", "ffprobe.exe"} {
+		file, err := pe.Open(filepath.Join(dir, name))
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		file.Close()
+		target := map[uint16]string{pe.IMAGE_FILE_MACHINE_AMD64: "amd64", pe.IMAGE_FILE_MACHINE_ARM64: "arm64"}[file.Machine]
+		if _, ok := file.OptionalHeader.(*pe.OptionalHeader64); !ok || target == "" || len(file.Sections) == 0 {
+			return "", fmt.Errorf("%s: invalid or unsupported Windows executable", name)
+		}
+		if arch != "" && target != arch {
+			return "", errors.New("mixed ffmpeg and ffprobe architectures")
+		}
+		arch = target
 	}
-	offset := int(binary.LittleEndian.Uint32(raw[0x3c:]))
-	if offset < 0 || offset+6 > len(raw) || string(raw[offset:offset+4]) != "PE\x00\x00" {
-		return false
+	return arch, nil
+}
+
+func TestBundledAudioArchRejectsMissingOrCorruptTools(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := bundledAudioArch(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing tool error, got %v", err)
 	}
-	machine := binary.LittleEndian.Uint16(raw[offset+4 : offset+6])
-	switch runtime.GOARCH {
-	case "amd64":
-		return machine == 0x8664
-	case "arm64":
-		return machine == 0xaa64
-	default:
-		return false
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg.exe"), []byte("MZ truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundledAudioArch(dir); err == nil {
+		t.Fatal("corrupt executable accepted as a different architecture")
 	}
 }

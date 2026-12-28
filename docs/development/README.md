@@ -82,7 +82,9 @@ Windows 11 ARM64 上默认优先尝试 WHPX，失败时自动回退到 TCG；可
 node test/native/native-arm64-guest-smoke.cjs <runtime目录> --qemu <qemu-system-aarch64.exe>
 ```
 
-该冒烟验证 AArch64 内核、`virtio-mmio` 设备、只读系统盘、数据盘、guest agent 与 `/status`。物理 Windows ARM64 的 WHPX、真实账号登录、播放和下载仍需在 ARM64 实机验收。
+该冒烟在 60 秒内依次验证 AArch64 内核、`virtio-mmio`、只读系统盘、数据盘、Lite 离线服务和 guest agent。物理 Windows ARM64 的 WHPX、真实账号登录、播放和下载仍需在 ARM64 实机验收。
+
+ARM64 内核和 BusyBox 按 Debian 快照文件标识获取；运行材料使用固定 GitHub 附件 ID，不跟随上游的 latest 标签。所有输入仍校验锁定的 SHA-256。若上游删除该附件，可将已保存且哈希一致的文件放入 `.tmp-v2-native/cache/`，文件名采用锁文件的 `arm64.rootfs.cacheName`。
 
 ## 工具链如何取得
 

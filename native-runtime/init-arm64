@@ -60,6 +60,22 @@ test -r "$bootstrap" || fail control_capability_missing
 if test -r /sys/firmware/qemu_fw_cfg/by_name/opt/amdl/lite-batch/raw; then
   export AMDL_EXPERIMENTAL_LITE_BATCH=1
 fi
+# Only the isolated smoke harness supplies this flag. A fresh account disk
+# normally lets the agent report needs_login without ever launching Lite.
+if test -r /sys/firmware/qemu_fw_cfg/by_name/opt/amdl/smoke-lite/raw; then
+  /bin/busybox mkdir /run/smoke-lite
+  /system/bin/lite --offline-status --host 127.0.0.1 --port 12342 --base-dir /run/smoke-lite >/dev/null 2>&1 &
+  lite_pid=$!
+  until /bin/busybox wget -q -T 2 -O /run/lite-status http://127.0.0.1:12342/status; do
+    kill -0 "$lite_pid" 2>/dev/null || fail lite_smoke_failed
+    /bin/busybox sleep 1
+  done
+  /bin/busybox grep -Eq '"code"[[:space:]]*:[[:space:]]*0[[:space:]]*[,}]' /run/lite-status || fail lite_smoke_failed
+  /bin/busybox grep -Eq '"regions"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]' /run/lite-status || fail lite_smoke_failed
+  kill "$lite_pid" || fail lite_smoke_failed
+  wait "$lite_pid" || fail lite_smoke_failed
+  echo '[amdl-guest] lite_offline_ready'
+fi
 echo '[amdl-guest] service_start'
 set +e
 /bin/amdl-guest --base-dir /data --capability-file /run/control.secret

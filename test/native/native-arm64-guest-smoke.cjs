@@ -7,6 +7,20 @@ const net = require('node:net');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const {spawn} = require('node:child_process');
+const {performance} = require('node:perf_hooks');
+const bootBudgetMs = 60000;
+const markers = ['init_start', 'machine=aarch64', 'modules_ready', 'network_ready', 'state_mounted', 'lite_offline_ready', 'service_start'];
+
+function ready(serial, response, elapsedMs) {
+  if (elapsedMs >= bootBudgetMs || response?.code !== 200 || response.json?.code !== 0 ||
+      response.json?.data?.controlProtocol !== 1 || response.json.data.sessionState !== 'needs_login') return false;
+  let next = 0;
+  for (const line of serial.split(/\r?\n/)) {
+    if (line === '[amdl-guest] lite_smoke_failed' || line === '[amdl-guest] service_exited') return false;
+    if (line === '[amdl-guest] ' + markers[next]) next++;
+  }
+  return next === markers.length;
+}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -16,10 +30,11 @@ function freePort() {
   });
 }
 
-function status(port, token) {
+function status(port, token, remainingMs) {
   return new Promise((resolve) => {
-    const request = http.get({host: '127.0.0.1', port, path: '/status', headers: {Authorization: 'Bearer ' + token}, timeout: 1500}, (response) => {
+    const request = http.get({host: '127.0.0.1', port, path: '/status', headers: {Authorization: 'Bearer ' + token}, signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(1500, remainingMs))))}, (response) => {
       const parts = [];
+      response.on('error', () => resolve(null));
       response.on('data', chunk => parts.push(chunk));
       response.on('end', () => {
         let json;
@@ -27,7 +42,6 @@ function status(port, token) {
         resolve({code: response.statusCode, json});
       });
     });
-    request.on('timeout', () => request.destroy());
     request.on('error', () => resolve(null));
   });
 }
@@ -72,6 +86,7 @@ async function main() {
     '-drive', 'file=system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on',
     '-device', 'virtio-blk-device,drive=systemdisk,serial=amdl-system',
     '-fw_cfg', 'name=opt/amdl/control,file=control.secret',
+    '-fw_cfg', 'name=opt/amdl/smoke-lite,string=1',
   ];
   const child = spawn(qemu, args, {cwd: state, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']});
   let serial = '';
@@ -79,20 +94,19 @@ async function main() {
   child.stderr.on('data', chunk => { serial += chunk.toString('utf8'); });
   let exited;
   child.once('exit', (code, signal) => { exited = {code, signal}; });
-  const started = Date.now();
+  const started = performance.now();
   let passed = false;
   try {
-    while (Date.now() - started < 240000) {
+    while (performance.now() - started < bootBudgetMs) {
       if (exited) throw new Error('QEMU exited early: ' + JSON.stringify(exited) + '\n' + serial.replaceAll(token, '[redacted]').slice(-8000));
-      const response = await status(port, token);
-      if (response && response.code === 200 && response.json?.code === 0 && response.json?.data?.controlProtocol === 1) {
-        const markers = ['init_start', 'machine=aarch64', 'modules_ready', 'network_ready', 'state_mounted', 'service_start'];
-        for (const marker of markers) if (!serial.includes('[amdl-guest] ' + marker)) throw new Error('missing serial marker: ' + marker + '\n' + serial.replaceAll(token, '[redacted]').slice(-8000));
-        console.log(JSON.stringify({passed: true, seconds: Math.round((Date.now() - started) / 100) / 10, markers, response: response.json, qemu}, null, 2));
+      const response = await status(port, token, bootBudgetMs - (performance.now() - started));
+      const elapsed = performance.now() - started;
+      if (!exited && ready(serial, response, elapsed)) {
+        console.log(JSON.stringify({passed: true, seconds: Math.round(elapsed / 100) / 10, markers, response: response.json, qemu}, null, 2));
         passed = true;
         return;
       }
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await new Promise(resolve => setTimeout(resolve, Math.min(500, bootBudgetMs - elapsed)));
     }
     throw new Error('guest readiness timed out\n' + serial.replaceAll(token, '[redacted]').slice(-8000));
   } finally {
@@ -108,4 +122,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.stack || error.message); process.exitCode = 1; });
-module.exports = {argumentsFor};
+module.exports = {argumentsFor, ready};

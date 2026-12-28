@@ -66,7 +66,7 @@ CI 还用开发工具生成 4 秒、120 帧的合成 H.264/fMP4 HLS 输入，经
 node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> --qemu <qemu-system-aarch64.exe>
 ```
 
-该脚本使用隔离数据盘与随机能力密钥，要求串口依次出现 `machine=aarch64`、`modules_ready`、`network_ready`、`state_mounted`、`service_start`，并验证 guest agent 的认证 `/status` 返回 `controlProtocol: 1`。它覆盖 AArch64 内核与 Lite 启动、VirtIO MMIO、只读系统盘和数据盘，不代替物理 Windows ARM64 的 WHPX、账号登录、播放或下载验收。
+脚本限制外网访问，使用数据盘副本与随机能力密钥。仅冒烟测试通过 fw_cfg 要求 guest 在临时目录启动 Lite 的 `--offline-status` 模式。检查本地 `/status` 成功且地区为空、Lite 正常退出后，串口才报告 `lite_offline_ready`。随后还需验证 guest agent 的认证 `/status` 返回 `controlProtocol: 1` 和 `needs_login`。两个检查必须在 TCG 的 60 秒启动预算内完成，单独收到 agent 响应不能通过。ARM64 云端预览打包前也运行该检查，结果记录在 `offlineSmoke`。这不代替物理 Windows ARM64 的 WHPX、账号登录、播放或下载验收。
 
 ## Windows ARM64 原生离线 CI
 
