@@ -279,18 +279,6 @@ func checkUrlArtist(url string) (string, string) {
 		return matches[0][1], matches[0][2]
 	}
 }
-func getUrlSong(songUrl string, token string) (string, error) {
-	storefront, songId := checkUrlSong(songUrl)
-	manifest, err := ampapi.GetSongResp(storefront, songId, Config.Language, token)
-	if err != nil {
-		fmt.Println("\u26A0 Failed to get manifest:", err)
-		counter.NotSong++
-		return "", err
-	}
-	albumId := manifest.Data[0].Relationships.Albums.Data[0].ID
-	songAlbumUrl := fmt.Sprintf("https://music.apple.com/%s/album/1/%s?i=%s", storefront, albumId, songId)
-	return songAlbumUrl, nil
-}
 
 // doArtistCatalogRequest prevents bearer credentials from being replayed to
 // another origin while leaving the caller's HTTP client unmodified.
@@ -1575,32 +1563,43 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		return err
 	}
 	album := task.NewAlbum(storefront, albumId)
-	err := album.GetRespContext(ctx, token, Config.Language)
+	var err error
+	if urlArg_i != "" {
+		err = album.GetSingleContext(ctx, ampapi.NewClient(nil), urlArg_i, token, Config.Language)
+		albumId = album.ID
+	} else {
+		err = album.GetRespContext(ctx, token, Config.Language)
+	}
 	if err != nil {
 		fmt.Println("Failed to get album response.")
 		return err
 	}
 	meta := album.Resp
-	if len(meta.Data) > 0 {
-		title := meta.Data[0].Attributes.Name
-		if urlArg_i != "" {
-			title = ""
-			for _, track := range meta.Data[0].Relationships.Tracks.Data {
-				if track.ID == urlArg_i {
-					title = track.Attributes.Name
-					break
-				}
+	title := album.Name
+	var single *task.Track
+	if urlArg_i != "" {
+		for i := range album.Tracks {
+			if album.Tracks[i].ID == urlArg_i && album.Tracks[i].Type == "songs" {
+				single = &album.Tracks[i]
+				break
 			}
 		}
-		if title != "" {
-			emitLegacyJobMetadata(jobMetadata{Title: title})
+		if single == nil {
+			return ampapi.ErrEmptyResponse
 		}
+		title = single.Name
+	}
+	if title != "" {
+		emitLegacyJobMetadata(jobMetadata{Title: title})
 	}
 	if debug_mode {
 		fmt.Println(meta.Data[0].Attributes.ArtistName)
 		fmt.Println(meta.Data[0].Attributes.Name)
 
 		for trackNum, track := range meta.Data[0].Relationships.Tracks.Data {
+			if single != nil && trackNum+1 != single.TaskNum {
+				continue
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -1692,7 +1691,11 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		} else if dl_aac && Config.AacType == "aac-lc" {
 			Quality = "256Kbps"
 		} else {
-			manifest1, err := ampapi.GetSongRespContext(ctx, storefront, meta.Data[0].Relationships.Tracks.Data[0].ID, album.Language, token)
+			qualityTrack := meta.Data[0].Relationships.Tracks.Data[0]
+			if single != nil {
+				qualityTrack = single.Resp
+			}
+			manifest1, err := ampapi.GetSongRespContext(ctx, storefront, qualityTrack.ID, album.Language, token)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -1707,12 +1710,12 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 
 					if Config.GetM3u8Mode == "all" {
 						needCheck = true
-					} else if Config.GetM3u8Mode == "hires" && contains(meta.Data[0].Relationships.Tracks.Data[0].Attributes.AudioTraits, "hi-res-lossless") {
+					} else if Config.GetM3u8Mode == "hires" && contains(qualityTrack.Attributes.AudioTraits, "hi-res-lossless") {
 						needCheck = true
 					}
 					var EnhancedHls_m3u8 string
 					if needCheck {
-						EnhancedHls_m3u8, _ = checkM3u8Context(ctx, meta.Data[0].Relationships.Tracks.Data[0].ID, "album")
+						EnhancedHls_m3u8, _ = checkM3u8Context(ctx, qualityTrack.ID, "album")
 						if err := ctx.Err(); err != nil {
 							return err
 						}
@@ -1806,30 +1809,22 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		album.Tracks[i].SaveDir = albumFolderPath
 		album.Tracks[i].Codec = Codec
 	}
+	if single != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		planTrackTransfers(ctx, []*task.Track{single})
+		return ripTrackContext(ctx, single, token, mediaUserToken)
+	}
+	if dl_song {
+		return nil
+	}
 	trackTotal := len(meta.Data[0].Relationships.Tracks.Data)
 	arr := make([]int, trackTotal)
 	for i := 0; i < trackTotal; i++ {
 		arr[i] = i + 1
 	}
 
-	if dl_song {
-		if urlArg_i == "" {
-		} else {
-			for i := range album.Tracks {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if urlArg_i == album.Tracks[i].ID {
-					planTrackTransfers(ctx, []*task.Track{&album.Tracks[i]})
-					if err := ripTrackContext(ctx, &album.Tracks[i], token, mediaUserToken); err != nil {
-						return err
-					}
-					return nil
-				}
-			}
-		}
-		return nil
-	}
 	var selected []int
 	if !dl_select {
 		selected = arr
@@ -3143,30 +3138,8 @@ func ripSong(songId string, token string, storefront string, mediaUserToken stri
 }
 
 func ripSongContext(ctx context.Context, songId string, token string, storefront string, mediaUserToken string) error {
-	ctx = networkContext(ctx)
-	if err := ctx.Err(); err != nil {
-		return err
+	if songId == "" {
+		return ampapi.ErrEmptyResponse
 	}
-	// Get song info to find album ID
-	manifest, err := ampapi.GetSongRespContext(ctx, storefront, songId, Config.Language, token)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		fmt.Println("Failed to get song response.")
-		return err
-	}
-
-	songData := manifest.Data[0]
-	albumId := songData.Relationships.Albums.Data[0].ID
-
-	// Use album approach but only download the specific song
-	dl_song = true
-	err = ripAlbumContext(ctx, albumId, token, storefront, mediaUserToken, songId)
-	if err != nil {
-		fmt.Println("Failed to rip song:", err)
-		return err
-	}
-
-	return nil
+	return ripAlbumContext(ctx, "", token, storefront, mediaUserToken, songId)
 }
