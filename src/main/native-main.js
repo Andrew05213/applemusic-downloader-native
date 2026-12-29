@@ -5,6 +5,17 @@ const fs = require('node:fs');
 const net = require('node:net');
 const { pathToFileURL } = require('node:url');
 const { NativeStartupCoordinator, startupTrace } = require('../../electron/native-startup');
+const useCrossOver = process.platform === 'darwin' && !app.isPackaged &&
+  process.env?.AMDL_CROSSOVER === '1' && process.argv?.includes('--native-manifest') &&
+  !process.argv.includes('--native-fixture-profile');
+if (useCrossOver) {
+  // Set both paths before ready so sandboxed Chromium processes use the same profile.
+  const profile = path.join(app.getPath('appData'), 'AppleMusicDownloader-v2-test');
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+}
+let crossOver;
+const localPath = value => crossOver ? crossOver.toMac(value) : value;
 let bootTrace;
 // Fixture processes must never write to the real user's profile, even on error.
 if (process.argv && !process.argv.includes('--native-fixture-profile') && app.getPath) {
@@ -141,7 +152,10 @@ async function start() {
     const output = path.join(music, 'Apple Music Downloads 2.0 Test');
     const guestPort = await unusedPort().catch(() => { throw Error('native_api_unavailable'); });
     if (closing) return;
-    service = started = new NativeService({ executable, manifest, dataDirectory: data, outputDirectory: output, guestPort, toolDirectory });
+    if (useCrossOver) crossOver = require('../../electron/native-crossover').createCrossOver(manifest, VERSION);
+    service = started = new NativeService(crossOver ? crossOver.serviceOptions(guestPort) : {
+      executable, manifest, dataDirectory: data, outputDirectory: output, guestPort, toolDirectory,
+    });
     started.on('closed', processExitCode => {
       if (!closing && service === started && started !== retiringService && started.origin) runtimeFailed({stage:'desktop_service',code:'native_service_closed',processExitCode});
     });
@@ -256,21 +270,28 @@ function bindIPC() {
     const request = { method: options.method, body: options.body };
     if (options.catalogScope === 'sidebar') request.catalogScope = 'sidebar';
     if((request.method||'GET')==='GET'&&catalogTarget(target)&&cache)return cache.json(target,()=>service.api(target,request));
+    if (crossOver && target === '/api/native/state') {
+      return service.api(target, request).then(value => ({ ...value, downloadDirectory: localPath(value.downloadDirectory) }));
+    }
     return service.api(target, request);
   });
   handle('native:choose-download-directory',async event=>{
     if(!owns(event,owner,nativeURL))throw new Error('native_sender_rejected');
     if(directoryPickerPending)throw new Error('native_directory_busy');directoryPickerPending=true;
-    try{const current=await service.api('/api/native/state');const result=await dialog.showOpenDialog(owner,{title:'选择下载目录',defaultPath:current.downloadDirectory,properties:['openDirectory','createDirectory','dontAddToRecent']});
+    try{const current=await service.api('/api/native/state');const result=await dialog.showOpenDialog(owner,{title:'选择下载目录',defaultPath:localPath(current.downloadDirectory),properties:['openDirectory','createDirectory','dontAddToRecent']});
       if(result.canceled||!result.filePaths?.length)return {canceled:true};
-      const saved=await service.api('/api/native/download-directory',{method:'PUT',body:{directory:result.filePaths[0]}});return {canceled:false,directory:saved.directory};
+      const directory = crossOver ? crossOver.toWindows(result.filePaths[0]) : result.filePaths[0];
+      const saved = await service.api('/api/native/download-directory', { method: 'PUT', body: { directory } });
+      return { canceled: false, directory: localPath(saved.directory) };
     }finally{directoryPickerPending=false;}
   });
   handle('native:reveal-job-folder',async(event,id)=>{
     if(!owns(event,owner,nativeURL))throw new Error('native_sender_rejected');
     if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))throw new Error('native_job_invalid');
     if(revealingJobs.has(id))return false;revealingJobs.add(id);
-    try{const result=await service.api('/api/native/jobs/'+id+'/location');
+    try {
+      const location = await service.api('/api/native/jobs/'+id+'/location');
+      const result = { directory: localPath(location.directory), file: localPath(location.file) };
       if(!path.isAbsolute(result.directory||'')||!fs.statSync(result.directory).isDirectory())throw new Error('native_directory_missing');
       const root=await fs.promises.realpath(result.directory);
       if(result.file){if(!path.isAbsolute(result.file))throw new Error('native_location_invalid');const target=await fs.promises.realpath(result.file),relative=path.relative(root,target);if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)||!(await fs.promises.stat(target)).isFile())throw new Error('native_location_invalid');shell.showItemInFolder(target);return {revealed:true};}
@@ -392,7 +413,7 @@ app.whenReady().then(async () => {
   bindURLMenu(owner);
   const ownerID = owner.webContents.id;
   login = new NativeLoginCoordinator({ createWindow: () => {
-    const win = new BrowserWindow({ icon:appIcon, parent: owner, width: 460, height: 560, resizable: false, title: '登录 Apple Music', backgroundColor: '#202024', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const win = new BrowserWindow({ icon:appIcon, parent: owner, width: 460, height: useCrossOver ? 680 : 560, resizable: false, title: '登录 Apple Music', backgroundColor: '#202024', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     win.setMenuBarVisibility(false); isolated(win, loginURL); win.webContents.once('did-finish-load', () => login.deliver()); void win.loadURL(loginURL); return win;
   }, onDismiss: () => service?.api('/api/native/cancel-login', { method: 'POST' }).then(observe).catch(() => {}) });
   uiSession.webRequest.onBeforeSendHeaders((details, callback) => callback({ requestHeaders: service?.mediaHeaders(details, ownerID) || details.requestHeaders }));

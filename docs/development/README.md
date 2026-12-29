@@ -1,6 +1,6 @@
 # 从 clone 到运行与打包
 
-本指南面向 Windows x64。只需要标准开发工具，不需要旧仓库、维护者的 Docker 镜像、账号目录或已有 runtime。
+本指南主要面向 Windows x64。macOS 用户可参阅下方的 [CrossOver 实验性开发入口](#macos-实验性开发入口crossover)。只需要标准开发工具，不需要旧仓库、维护者的 Docker 镜像、账号目录或已有 runtime。
 
 ## 1. 安装前置工具
 
@@ -105,6 +105,28 @@ npm run dist:native
 ```
 
 单元、UI、Go 与跨平台验证见[测试指南](../testing/README.md)。架构见[仓库结构](../REPOSITORY.md)和[依赖边界](dependency-boundaries.md)；安装/数据兼容名称见[兼容说明](compatibility.md)。
+
+## macOS 实验性开发入口（CrossOver）
+
+如果 Windows 版 Electron 在 CrossOver 里只显示白屏或标题栏，可以让 macOS Electron 绘制窗口，继续通过 CrossOver 运行同一容器里的 Windows 服务。此入口仅供源码调试，保留原有的渲染器沙盒、服务握手和退出流程。
+
+需要 Node.js 22.12 以上的 22.x、安装在 `/Applications` 的 CrossOver，以及默认容器目录中已经部署好的 Windows x64 版本。请使用自己信任并核验过的安装包，确保 `resources/native-package.json` 中的版本与当前源码 `package.json` 一致。退出容器里的 Windows 前端，避免两个服务同时占用任务库。
+
+在仓库根目录执行以下命令。把示例中的容器名和 C 盘下的安装目录替换为实际值。
+
+```sh
+npm ci
+bottle="Music"
+install_dir="Program Files/Apple Music Downloader Native"
+drive="$HOME/Library/Application Support/CrossOver/Bottles/$bottle/drive_c"
+manifest="$drive/$install_dir/resources/native-runtime/bundle.json"
+AMDL_CROSSOVER=1 npm run start:native -- --native-manifest "$manifest"
+```
+
+- 界面缓存保存在 Mac 上。服务使用容器的 `users/crossover` 配置、任务库和运行时，沿用原有下载位置。此模式需要默认的 C 盘和指向系统根目录的 Z 盘映射，也能读取已有的 Y 盘映射。不支持自定义盘符或网络共享。
+- 验证时可选择“暂不登录”，检查主页和“设置与状态”，打开文件夹选择器后取消，再退出并重启。无需输入账号或开始下载。
+- 如果提示版本不一致，请对齐源码与已部署版本。如果诊断显示 `native_queue_in_use`，请先正常退出旧实例，等待服务停止后再试。不要删除任务库或容器数据。
+- 此选项仅在 macOS 的未打包开发入口生效。Windows 发布包与隔离测试入口不启用它。
 
 ## 常见故障
 
