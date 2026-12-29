@@ -72,22 +72,28 @@ node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> -
 
 `.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 托管 runner 上原生运行，并把实际 `OSArchitecture`、Node 版本/`process.arch`、Go 版本/`GOOS`/`GOARCH` 写入 `arm64-host.json` 证据 artifact。任何一项不是 ARM64 原生执行时，该步骤直接失败；它不使用交叉编译结果或 Wrapper 的 TCG guest 冒烟冒充桌面应用真机验收。
 
-该工作流运行原生架构单测、通用 PE machine 校验、安装器审计逻辑测试，以及 `test/native/synthetic-electron-installer-lifecycle.cjs`。后者使用随机包名的合成 Electron 45 应用和 `data:` 本地页面（CSP/`webRequest` 禁止外部请求），静默安装 v1.0.0、启动并检查 Electron 进程架构与渲染标记，再覆盖安装 v1.1.0、再次启动并在卸载后确认安装目录被移除；同时用锁定 7-Zip 解开 NSIS 的 `app-arm64.7z` 核对应用 PE 架构。工具下载只发生在准备步骤，离线步骤缺少本地工具会直接失败。
+工作流先构建原生后端和服务，准备锁定的 ARM64 FFmpeg、FFprobe 及 Go 测试依赖。随后 `npm run test:native-backend` 在空 `PATH` 下检查后端 PE 架构、同架构资源、异架构拒绝和篡改检测。使用合成清单，不启动 guest。
+
+`TestBundledAudioExportRoundTrip` 关闭 Go 模块下载，用随包工具生成 44.1 kHz/16 位和 96 kHz/24 位 ALAC 音频，实际转为 FLAC 和 MP3。测试会核对 FLAC 解码后的 PCM、MP3 码率、元数据及损坏文件检测。工作流要求 Go JSON 输出中主测试和两组子测试均通过，缺失或跳过任一项都会失败。通过记录写入 `arm64-audio.json`。
+
+工作流还运行原生架构单测、通用 PE machine 校验、安装器审计逻辑测试，以及 `test/native/synthetic-electron-installer-lifecycle.cjs`。后者使用随机包名的合成 Electron 45 应用和 `data:` 本地页面（CSP/`webRequest` 禁止外部请求），静默安装 v1.0.0、启动并检查 Electron 进程架构与渲染标记，再覆盖安装 v1.1.0、再次启动并在卸载后确认安装目录被移除；同时用锁定 7-Zip 解开 NSIS 的 `app-arm64.7z` 核对应用 PE 架构。工具下载只发生在准备步骤，离线步骤缺少本地工具会直接失败。
 
 ```powershell
 node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64
 node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64
 ```
 
-这些测试只使用合成程序、临时用户资料和临时安装目录，不访问 Apple 账号或受保护媒体，也不覆盖当前下载器的 Wrapper/Lite 真实登录、播放、下载或发行验收。
+安装、升级和卸载使用合成应用、临时用户资料和临时安装目录。完整下载器的离线启动检查在下方的 Beta Preview 中执行。
 
 ## ARM64 云端 Beta Preview 构建
 
 `.github/workflows/preview-arm64.yml` 只接受 `codex/windows-arm64-native` 分支推送或注册后的手动调度，权限固定为 `contents: read`；同一 ref 上出现新提交时会取消被取代的预览运行。它先复用 `Native Verify` 与 `Native ARM64 Offline Verify`，然后在 `ubuntu-24.04` 从锁文件构建当前提交的 AArch64 guest，并以独立回执哈希和精确 artifact ID 传到同次运行的 `windows-11-arm` 任务。Windows 任务确认 Node `process.arch`、Go 宿主工具链和提交身份均为 ARM64/一致后才调用现有的 `dist-native`，最后检查架构、文件名、SHA-256 并解包审计完整安装器。
 
-构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希。工作流只上传保留 7 天的 artifact `native-arm64-beta-preview`，其中只有安装器、`.sha256` 和该证据；不创建标签、草稿或 Release，也不上传 guest、源码、账号、日志或未打包目录。
+审计通过后，`test/native/native-electron-live.cjs --packaged --startup-only` 从安装器解包目录启动实际应用。测试使用临时用户资料和经过哈希复核的运行时副本，仅将副本清单的 `isolated` 改为 `true`。它核对 ARM64 Electron、应用版本、ASAR、主窗口、启动日志和本地服务，确认 AArch64 guest 已就绪、会话为 `needs_login` 且登录窗口可见后退出。测试不填写账号，不请求媒体。失败会阻止预览安装器上传。
 
-Linux 阶段只负责交叉编译 guest；完整桌面安装器由原生 Windows 11 ARM64 runner 组装和审计。该预览不使用真实账号或受保护媒体，仍不覆盖 WHPX、真实账号登录、媒体播放/下载，也不替代发行验收。
+构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希，以及只含验收结果的 `packagedSmoke`。工作流只上传保留 7 天的 artifact `native-arm64-beta-preview`，其中只有安装器、`.sha256` 和该证据；不创建标签、草稿或 Release，也不上传 guest、源码、账号、日志或未打包目录。
+
+Linux 阶段只负责交叉编译 guest。Windows 11 ARM64 runner 负责组装、审计和离线启动。预览会记录实际使用的加速器，仍需在 ARM64 实机单独验证 WHPX 和完整应用的安装、升级及卸载。离线检查不覆盖真实登录、播放、下载或发行验收。
 
 ## 打包应用验收
 

@@ -84,6 +84,19 @@ test('Windows 11 ARM64 native offline CI records real host/toolchains and exerci
   for (const evidence of ['osArchitecture', 'nodeVersion', 'nodeArchitecture', 'goVersion', 'goOs', 'goArchitecture', 'arm64-host.json']) assert.ok(text.includes(evidence), evidence);
   for (const test of ['native-dev.test.js', 'native-arch.test.js', 'native-build.test.js', 'native-packaging.test.js']) assert.ok(text.includes(test), test);
   assert.match(text, /go test -count=1 \.\/internal\/nativeruntime \.\/cmd\/amdl-desktop/);
+  const steps = ['npm run build:native-backend', 'npm run build:native-service', 'go list -deps -test .',
+    'npm run test:native-backend', 'npm test', "go test -count=1 -json -run '^TestBundledAudioExportRoundTrip$' ."];
+  let previous = -1;
+  for (const step of steps) {
+    const index = text.indexOf(step);
+    assert.ok(index > previous, step);
+    previous = index;
+  }
+  assert.match(text, /GOPROXY: 'off'/);
+  assert.match(text, /TestBundledAudioExportRoundTrip\/44100/);
+  assert.match(text, /TestBundledAudioExportRoundTrip\/96000/);
+  assert.match(text, /if \(\$case -notin \$passes\).*throw/);
+  assert.match(text, /path: \|[\s\S]*\.artifacts\/ci\/arm64-audio\.json/);
   assert.match(text, /synthetic-electron-installer-lifecycle\.cjs --prepare --arch arm64 --require-host arm64/);
   assert.match(text, /synthetic-electron-installer-lifecycle\.cjs --run --offline --arch arm64 --require-host arm64/);
   assert.doesNotMatch(text, /release:native|gh release|create_draft|Setup-arm64\.exe/);

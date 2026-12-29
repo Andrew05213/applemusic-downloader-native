@@ -77,7 +77,7 @@ jobs:
           artifact-ids: ${{ needs.guest.outputs.artifact_id }}
           path: .artifacts/cloud-guest-arm64
           merge-multiple: true
-      - name: Assemble and audit the full ARM64 installer on Windows 11 ARM64
+      - name: Assemble and audit the ARM64 installer, then launch its packaged app offline
         run: node electron/native-cloud-arm64-preview.js windows
       - name: Deliver only the expiring ARM64 beta preview installer and evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -14,11 +14,31 @@ function assertStartupTrace(events){
  assert.ok(tail.indexOf('service_ready')<tail.indexOf('runtime_ready'));
  assert.ok(events.every((event,i)=>event.outcome===(i===0?'begin':'reached')));
 }
+function offlineStartupState(state,architecture){
+ assert.equal(state.native,true);
+ assert.equal(state.runtime.phase,'ready');
+ assert.equal(state.runtime.sessionVerified,false);
+ assert.equal(state.session.state,'needs_login');
+ assert.equal(state.runtime.guestMachine,architecture==='arm64'?'aarch64':'x86_64');
+ assert.ok(['whpx','tcg'].includes(state.runtime.accelerator));
+ return {guestMachine:state.runtime.guestMachine,accelerator:state.runtime.accelerator,
+  runtimePhase:state.runtime.phase,sessionState:state.session.state};
+}
 async function main(){
  const { _electron:electron }=require('playwright');
  const {expect}=require('@playwright/test');
- const [executable,manifest,mode]=process.argv.slice(2);assert.equal(JSON.parse(fs.readFileSync(manifest)).isolated,true);
- const profile=path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'.native-fixture'),'synthetic-only\n');
+ const [executable,manifest,mode,option]=process.argv.slice(2);
+ const bundle=JSON.parse(fs.readFileSync(manifest,'utf8'));
+ assert.equal(bundle.isolated,true);
+ const startupOnly=option==='--startup-only';
+ if(startupOnly){
+  assert.equal(mode,'--packaged');
+  assert.ok(['x64','arm64'].includes(process.arch));
+  assert.equal(bundle.controlProtocol,1);
+  assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
+ }
+ const profile=startupOnly ? fs.mkdtempSync(path.join(require('node:os').tmpdir(),'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
+ fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'.native-fixture'),'synthetic-only\n');
  // Synthetic prior failure only; no Apple provisioning/authentication attempt.
  const {DiagnosticJournal}=require('../../electron/native-diagnostics');
  const synthetic=[
@@ -30,37 +50,64 @@ async function main(){
   {traceId:'c'.repeat(32),seq:6,attempt:5,at:Date.now()-200,stage:'device_login',outcome:'waiting',loginEvent:'dialog_unhandled'},
   {traceId:'c'.repeat(32),seq:7,attempt:5,at:Date.now(),stage:'device_login',outcome:'failed',code:'native_login_failed'}
  ];
- new DiagnosticJournal(path.join(profile,'auth-diagnostics.json')).observe({diagnostics:{events:synthetic}});
+ if(!startupOnly)new DiagnosticJournal(path.join(profile,'auth-diagnostics.json')).observe({diagnostics:{events:synthetic}});
  const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,TEMP:process.env.TEMP,TMP:process.env.TMP,PATH:'',LOCALAPPDATA:process.env.LOCALAPPDATA,APPDATA:process.env.APPDATA};
+ if(startupOnly)Object.assign(env,{APPDATA:profile,LOCALAPPDATA:profile});
  const startedAt=Date.now();
  const app=await electron.launch({executablePath:executable,args:[...(mode==='--packaged'?[]:[path.join(root,'src/main/native-main.js')]),'--native-manifest',path.resolve(manifest),'--native-fixture-profile',profile],env,timeout:30000});
  let exited=false;app.on('close',()=>{exited=true;});
  const evidence={scope:'real-electron-native-entry-isolated',realAccountsUsed:0,mediaRequestsAttempted:0};
  try{
-  if(mode==='--packaged'){const identity=await app.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion(),name:app.getName(),profile:app.getPath('userData'),electron:process.versions.electron,path:app.getAppPath()}));assert.equal(identity.packaged,true);assert.equal(identity.version,require('../../package.json').version);assert.equal(identity.name,require('../../electron-builder.native.cjs').productName);assert.equal(path.resolve(identity.profile),path.resolve(profile));assert.equal(identity.electron,'45.0.0');assert.ok(identity.path.endsWith('app.asar'));evidence.packagedIdentityVerified=true;evidence.localVersion=identity.version;evidence.productName=identity.name;evidence.isolatedProfileVerified=true;}
-  const startupDeadline=Date.now()+10000;let splash;
-  while(Date.now()<startupDeadline){splash=app.windows().find(win=>win.url().endsWith('/native-startup.html'));if(splash)break;await new Promise(resolve=>setTimeout(resolve,100));}
-  assert.ok(splash,'missing startup screen');
-  const initial=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().map(win=>({url:win.webContents.getURL(),visible:win.isVisible(),fullscreen:win.isFullScreen(),maximized:win.isMaximized(),resizable:win.isResizable(),bounds:win.getBounds()})));
-  assert.equal(initial.find(win=>win.url.endsWith('/native-index.html')).visible,false);
-  const startupWindow=initial.find(win=>win.url.endsWith('/native-startup.html'));
-  evidence.startupBounds=startupWindow.bounds;
-  assert.equal(startupWindow.fullscreen,false);assert.equal(startupWindow.maximized,false);assert.equal(startupWindow.resizable,true);
-  // Windows non-client/DPI rounding can add two DIP to the requested bounds.
-  // Fullscreen/maximized checks above remain strict.
-  assert.ok(startupWindow.bounds.width>=760&&startupWindow.bounds.width<=1102,JSON.stringify(startupWindow));
-  assert.ok(startupWindow.bounds.height>=560&&startupWindow.bounds.height<=722,JSON.stringify(startupWindow));
-  assert.equal(initial.some(win=>win.url.endsWith('/native-login.html')),false);
-  await app.evaluate(({app})=>app.emit('second-instance'));
-  assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith('/native-index.html')).isVisible()),false);
-  await splash.locator('#startup-logo').waitFor({state:'visible'});
-  assert.equal(await splash.locator('button:visible,input').count(),0);
-  await splash.screenshot({path:path.join(profile,'startup.png')});
-  evidence.windowedLogoStartupVerified=true;evidence.startupBounds=startupWindow.bounds;evidence.mainHiddenUntilStartupReady=true;
-  if(mode==='--close-startup'){
-    const closed=app.waitForEvent('close',{timeout:20000});
-    await splash.close();await closed;
-    evidence.startupCloseExits=true;evidence.passed=true;return;
+  if(startupOnly){
+   // Playwright may attach after the short splash. Check it in the main process trace below.
+   await expect.poll(()=>app.windows().some(win=>win.url().endsWith('/native-index.html')),{timeout:30000}).toBe(true);
+  }
+  if(mode==='--packaged'){
+   const identity=await app.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion(),name:app.getName(),
+    profile:app.getPath('userData'),electron:process.versions.electron,path:app.getAppPath(),arch:process.arch}));
+   assert.equal(identity.packaged,true);
+   assert.equal(identity.version,require('../../package.json').version);
+   // Both packaging jobs launch the configured product EXE. The x64 smoke
+   // runs in a minimal fixture without the builder's transitive dependencies.
+   assert.equal(identity.name,path.basename(executable,'.exe'));
+   assert.equal(path.resolve(identity.profile),path.resolve(profile));
+   assert.equal(identity.electron,'45.0.0');
+   assert.ok(identity.path.endsWith('app.asar'));
+   if(startupOnly){
+    assert.equal(identity.arch,process.arch);
+    assert.equal(path.relative(path.dirname(executable),identity.path),path.join('resources','app.asar'));
+   }
+   evidence.packagedIdentityVerified=true;
+   evidence.localVersion=identity.version;
+   evidence.productName=identity.name;
+   evidence.isolatedProfileVerified=true;
+   evidence.electronArchitecture=identity.arch;
+  }
+  if(!startupOnly){
+   const startupDeadline=Date.now()+10000;let splash;
+   while(Date.now()<startupDeadline){splash=app.windows().find(win=>win.url().endsWith('/native-startup.html'));if(splash)break;await new Promise(resolve=>setTimeout(resolve,100));}
+   assert.ok(splash,'missing startup screen');
+   const initial=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().map(win=>({url:win.webContents.getURL(),visible:win.isVisible(),fullscreen:win.isFullScreen(),maximized:win.isMaximized(),resizable:win.isResizable(),bounds:win.getBounds()})));
+   assert.equal(initial.find(win=>win.url.endsWith('/native-index.html')).visible,false);
+   const startupWindow=initial.find(win=>win.url.endsWith('/native-startup.html'));
+   evidence.startupBounds=startupWindow.bounds;
+   assert.equal(startupWindow.fullscreen,false);assert.equal(startupWindow.maximized,false);assert.equal(startupWindow.resizable,true);
+   // Windows non-client/DPI rounding can add two DIP to the requested bounds.
+   // Fullscreen/maximized checks above remain strict.
+   assert.ok(startupWindow.bounds.width>=760&&startupWindow.bounds.width<=1102,JSON.stringify(startupWindow));
+   assert.ok(startupWindow.bounds.height>=560&&startupWindow.bounds.height<=722,JSON.stringify(startupWindow));
+   assert.equal(initial.some(win=>win.url.endsWith('/native-login.html')),false);
+   await app.evaluate(({app})=>app.emit('second-instance'));
+   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith('/native-index.html')).isVisible()),false);
+   await splash.locator('#startup-logo').waitFor({state:'visible'});
+   assert.equal(await splash.locator('button:visible,input').count(),0);
+   await splash.screenshot({path:path.join(profile,'startup.png')});
+   evidence.windowedLogoStartupVerified=true;evidence.startupBounds=startupWindow.bounds;evidence.mainHiddenUntilStartupReady=true;
+   if(mode==='--close-startup'){
+     const closed=app.waitForEvent('close',{timeout:20000});
+     await splash.close();await closed;
+     evidence.startupCloseExits=true;evidence.passed=true;return;
+   }
   }
   const preparingOwner=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   await preparingOwner.waitForFunction(()=>typeof window.nativeDesktop?.api==='function');
@@ -80,6 +127,16 @@ async function main(){
   const own=milestones.filter(event=>event.pid===mainPid);
   assertStartupTrace(own);
   evidence.visibleMainAndStartupTraceVerified=true;
+  if(startupOnly){
+   // Observe the real preload, service and guest before any simulated UI interaction.
+   const state=await owner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
+   Object.assign(evidence,offlineStartupState(state,bundle.architecture));
+   await login.locator('#login-email').waitFor({state:'visible'});
+   evidence.startupOnly=true;
+   evidence.automaticUnifiedLogin=true;
+   evidence.passed=true;
+   return;
+  }
   await owner.getByRole('button',{name:'设置与状态',exact:true}).click();await owner.getByRole('button',{name:'登录',exact:true}).click();
   assert.equal(app.windows().filter(win=>win.url().endsWith('/native-login.html')).length,1);
   assert.equal(await owner.locator('iframe,webview').count(),0);assert.equal(await owner.locator('#concurrency').inputValue(),'3');
@@ -249,4 +306,4 @@ async function main(){
  }finally{if(!exited)await app.close();fs.writeFileSync(path.join(profile,'evidence.json'),JSON.stringify(evidence,null,2)+'\n');process.stdout.write(JSON.stringify({...evidence,evidence:path.join(profile,'evidence.json')})+'\n');}
 }
 if(require.main===module)main().catch(error=>{process.stderr.write('native_electron_fixture_failed: '+error.message+'\n');process.exitCode=1;});
-module.exports={assertStartupTrace};
+module.exports={assertStartupTrace,offlineStartupState};

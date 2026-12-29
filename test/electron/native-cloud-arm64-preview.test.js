@@ -5,6 +5,93 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const {makeManifest} = require('../../electron/build-native-runtime');
+const {hash} = require('../../electron/native-package');
+const {smokePackagedApp, packagedEvidence} = require('../../electron/native-cloud-arm64-preview');
+
+const {offlineStartupState} = require('../native/native-electron-live.cjs');
+
+test('offline startup checks the real service state and keeps only non-personal runtime fields', () => {
+  const runtime = {phase: 'ready', guestMachine: 'aarch64', accelerator: 'tcg', sessionVerified: false};
+  const state = {native: true, runtime, session: {state: 'needs_login'}, downloadDirectory: 'private'};
+  assert.deepEqual(offlineStartupState(state, 'arm64'), {
+    guestMachine: 'aarch64', accelerator: 'tcg', runtimePhase: 'ready', sessionState: 'needs_login',
+  });
+  for (const change of [{phase: 'starting'}, {sessionVerified: true}, {guestMachine: 'x86_64'}, {accelerator: ''}]) {
+    assert.throws(() => offlineStartupState({...state, runtime: {...runtime, ...change}}, 'arm64'), assert.AssertionError);
+  }
+  assert.throws(() => offlineStartupState({...state, native: false}, 'arm64'), assert.AssertionError);
+  assert.throws(() => offlineStartupState({...state, session: {state: 'authenticated'}}, 'arm64'), assert.AssertionError);
+});
+
+const startup = {
+  scope: 'real-electron-native-entry-isolated', startupOnly: true,
+  passed: true, localVersion: require('../../package.json').version, electronArchitecture: 'arm64',
+  packagedIdentityVerified: true, isolatedProfileVerified: true, visibleMainAndStartupTraceVerified: true,
+  automaticUnifiedLogin: true, runtimePhase: 'ready', guestMachine: 'aarch64', accelerator: 'tcg',
+  sessionState: 'needs_login', realAccountsUsed: 0, mediaRequestsAttempted: 0,
+};
+
+test('packaged startup accepts only a native, account-free, ready desktop and exports bounded evidence', () => {
+  for (const accelerator of ['whpx', 'tcg']) {
+    const evidence = packagedEvidence({...startup, accelerator, evidence: 'private-path', diagnostics: ['private-data']});
+    assert.equal(evidence.accelerator, accelerator);
+    assert.doesNotMatch(JSON.stringify(evidence), /private-/);
+  }
+  for (const change of [
+    {scope: 'other'}, {startupOnly: false},
+    {passed: false}, {localVersion: '0.0.1'}, {electronArchitecture: 'x64'}, {packagedIdentityVerified: false},
+    {isolatedProfileVerified: false}, {visibleMainAndStartupTraceVerified: false}, {automaticUnifiedLogin: false},
+    {runtimePhase: 'starting'}, {guestMachine: 'x86_64'}, {accelerator: 'unknown'}, {sessionState: 'authenticated'},
+    {realAccountsUsed: 1}, {mediaRequestsAttempted: 1},
+  ]) assert.throws(() => packagedEvidence({...startup, ...change}), /packaged_smoke_failed/);
+});
+
+test('preview launches the audited EXE with an independently verified, disposable offline runtime', t => {
+  const payload = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'woa-payload-'));
+  t.after(() => fs.rmSync(payload, {recursive: true, force: true}));
+  const runtime = path.join(payload, 'resources/native-runtime');
+  for (const name of ['guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img',
+    'qemu/qemu-system-aarch64.exe', 'qemu/support.dll', 'qemu/share/keymaps/en-us', 'notices/wrapper-LICENSE']) {
+    const file = path.join(runtime, name);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, name);
+  }
+  const manifest = makeManifest(runtime, {isolated: false, arch: 'arm64'});
+  const original = path.join(runtime, 'bundle.json');
+  fs.writeFileSync(original, JSON.stringify(manifest));
+  const audit = {payload, runtimeManifestSHA256: hash(original)};
+  let work;
+  const result = smokePackagedApp(audit, (node, args, options) => {
+    assert.equal(node, process.execPath);
+    work = options.env.TEMP;
+    const isolated = path.join(work, 'runtime/bundle.json');
+    assert.deepEqual(args, ['test/native/native-electron-live.cjs', path.join(payload, 'Apple Music Downloader Native.exe'),
+      isolated, '--packaged', '--startup-only']);
+    assert.equal(options.env.AMDL_STREAM_OUTPUT, undefined);
+    assert.ok(options.timeout > 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(isolated)), {...manifest, isolated: true});
+    fs.writeFileSync(path.join(work, 'runtime/guest/data.img'), 'private changes');
+    return JSON.stringify(startup);
+  });
+  assert.equal(result.passed, true);
+  assert.equal(fs.existsSync(work), false);
+  assert.equal(hash(original), audit.runtimeManifestSHA256);
+  assert.equal(fs.readFileSync(path.join(runtime, 'guest/data.img'), 'utf8'), 'guest/data.img');
+  assert.throws(() => smokePackagedApp(audit, (_node, _args, options) => {
+    work = options.env.TEMP;
+    throw Error('launch failed');
+  }), /launch failed/);
+  assert.equal(fs.existsSync(work), false);
+  const never = () => assert.fail('must reject the payload before launch');
+  assert.throws(() => smokePackagedApp({...audit, runtimeManifestSHA256: '0'.repeat(64)}, never), /manifest_changed/);
+  fs.appendFileSync(path.join(runtime, 'qemu/support.dll'), 'changed');
+  assert.throws(() => smokePackagedApp(audit, never), /payload_changed/);
+  for (const change of [{architecture: 'amd64'}, {isolated: true}, {controlProtocol: 0}]) {
+    fs.writeFileSync(original, JSON.stringify({...manifest, ...change}));
+    assert.throws(() => smokePackagedApp({payload, runtimeManifestSHA256: hash(original)}, never), /bundle_invalid/);
+  }
+});
 
 test('ARM64 beta preview builds a native installer and records host identity without creating a release', () => {
   const script = read('electron/native-cloud-arm64-preview.js');
@@ -21,6 +108,8 @@ test('ARM64 beta preview builds a native installer and records host identity wit
     assert.ok(script.includes(evidence), evidence);
   }
   assert.match(script, /require\('\.\/audit-native-installer'\)\.audit\(installer\)/);
+  const packaged = script.indexOf('const packagedSmoke = smokePackagedApp(audited)');
+  assert.ok(packaged > script.indexOf('.audit(installer)') && packaged < script.indexOf('writeEvidence(evidence)'));
   assert.match(script, /passed: true, preview: true, releaseCreated: false/);
   assert.match(script, /installerSHA256: built\.installerSHA256/);
   assert.doesNotMatch(script, /gh['",\s]+release|release['",\s]+create|ensureTagAvailable|AMDL_CREATE_DRAFT|git['",\s]+tag/);

@@ -68,8 +68,36 @@ jobs:
         run: npm run verify:native
       - name: Architecture, PE machine and installer audit tests
         run: node electron/native-build-environment.js --test test/electron/native-dev.test.js test/electron/native-arch.test.js test/electron/native-build.test.js test/electron/native-packaging.test.js
-      - name: Full native JavaScript suite
+      - name: Build the native backend
+        run: npm run build:native-backend
+      - name: Build the service and prepare pinned ARM64 FFmpeg and FFprobe (network bootstrap)
+        run: npm run build:native-service
+      - name: Prepare audio test dependencies
+        working-directory: apple-music-downloader
+        run: go list -deps -test . > $null
+      - name: Check native backend and reject the other architecture (offline)
+        run: npm run test:native-backend
+      - name: Full native JavaScript suite with bundled audio tools
         run: npm test
+      - name: Round-trip generated ALAC through bundled ARM64 FLAC and MP3 encoders (offline)
+        shell: pwsh
+        working-directory: apple-music-downloader
+        env:
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lines = go test -count=1 -json -run '^TestBundledAudioExportRoundTrip$' .
+          if ($LASTEXITCODE -ne 0) { $lines; throw 'Bundled audio round-trip failed' }
+          $events = $lines | ForEach-Object { $_ | ConvertFrom-Json }
+          # go test also exits zero if the requested test is absent or skipped.
+          $passes = @($events | Where-Object { $_.Test -and $_.Action -eq 'pass' } | Select-Object -ExpandProperty Test)
+          foreach ($case in 'TestBundledAudioExportRoundTrip', 'TestBundledAudioExportRoundTrip/44100', 'TestBundledAudioExportRoundTrip/96000') {
+            if ($case -notin $passes) { $lines; throw "Missing audio test pass: $case" }
+          }
+          $record = [ordered]@{ commit = $env:GITHUB_SHA; architecture = $env:RUNNER_ARCH; passedTests = $passes }
+          $record | ConvertTo-Json | Set-Content -Encoding utf8 ../.artifacts/ci/arm64-audio.json
+          Get-Content ../.artifacts/ci/arm64-audio.json
       - name: Go ARM64 runtime architecture tests
         working-directory: apple-music-downloader
         run: go test -count=1 ./internal/nativeruntime ./cmd/amdl-desktop
@@ -84,6 +112,7 @@ jobs:
           name: native-arm64-offline-evidence
           path: |
             .artifacts/ci/arm64-host.json
+            .artifacts/ci/arm64-audio.json
             .artifacts/ci/synthetic-installer-tools.json
             .artifacts/ci/synthetic-installer-evidence.json
           if-no-files-found: warn

@@ -7,8 +7,8 @@ const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
 const {VERSION} = require('./native-version');
-const {hash, verifyGuestSources} = require('./native-package');
-const {buildGuest, buildNativeRuntime} = require('./build-native-runtime');
+const {hash, copyTree, verifyGuestSources} = require('./native-package');
+const {buildGuest, buildNativeRuntime, makeManifest} = require('./build-native-runtime');
 const {sealGuestExport, verifyGuestExport} = require('./native-cloud-guest');
 
 const GUEST_DIR = path.join(ROOT, '.artifacts/cloud-guest-arm64');
@@ -19,7 +19,7 @@ function run(executable, args, options = {}) {
     cwd: ROOT, env: options.env || process.env, shell: false, windowsHide: true,
     encoding: options.encoding === undefined ? 'utf8' : options.encoding,
     stdio: options.stdio || (options.capture ? ['ignore', 'pipe', 'inherit'] : 'inherit'),
-    maxBuffer: 16 * 1024 * 1024,
+    maxBuffer: 16 * 1024 * 1024, timeout: options.timeout,
   });
   if (result.error || result.status !== 0) throw new Error('native_arm64_preview_command_failed');
   return result.stdout || '';
@@ -67,6 +67,60 @@ function linux() {
   appendOutput({guest_receipt_sha256: receipt});
   const result = {passed: true, phase: 'guest', architecture: 'arm64', commit, guestReceiptSHA256: receipt};
   process.stdout.write(JSON.stringify(result) + '\n');
+}
+
+// Only the network mode may change. Rehash the copy against the installer
+// manifest to verify every guest file, blank disk and QEMU DLL.
+function isolatedRuntime(runtime, destination, expectedHash) {
+  const file = path.join(runtime, 'bundle.json');
+  if (hash(file) !== expectedHash) throw new Error('native_arm64_preview_manifest_changed');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (manifest.architecture !== 'arm64' || manifest.controlProtocol !== 1 || manifest.isolated !== false) {
+    throw new Error('native_arm64_preview_bundle_invalid');
+  }
+  fs.mkdirSync(destination);
+  for (const name of ['guest', 'qemu', 'notices']) copyTree(path.join(runtime, name), path.join(destination, name));
+  const offline = makeManifest(destination, {arch: 'arm64', isolated: true});
+  if (JSON.stringify(offline) !== JSON.stringify({...manifest, isolated: true})) throw new Error('native_arm64_preview_payload_changed');
+  const target = path.join(destination, 'bundle.json');
+  fs.writeFileSync(target, JSON.stringify(offline, null, 2) + '\n', {flag: 'wx'});
+  return target;
+}
+
+function packagedEvidence(result) {
+  if (result?.passed !== true || result.startupOnly !== true || result.scope !== 'real-electron-native-entry-isolated' ||
+      result.localVersion !== VERSION || result.electronArchitecture !== 'arm64' ||
+      result.packagedIdentityVerified !== true || result.isolatedProfileVerified !== true ||
+      result.visibleMainAndStartupTraceVerified !== true || result.automaticUnifiedLogin !== true ||
+      result.runtimePhase !== 'ready' || result.guestMachine !== 'aarch64' || !['tcg', 'whpx'].includes(result.accelerator) ||
+      result.sessionState !== 'needs_login' || result.realAccountsUsed !== 0 || result.mediaRequestsAttempted !== 0) {
+    throw new Error('native_arm64_preview_packaged_smoke_failed');
+  }
+  // Do not export fixture paths, screenshots, diagnostics or raw IPC responses.
+  return {
+    passed: true, startupOnly: true, packagedIdentityVerified: true, isolatedProfileVerified: true,
+    visibleMainAndStartupTraceVerified: true, automaticUnifiedLogin: true,
+    electronArchitecture: result.electronArchitecture, guestMachine: result.guestMachine, accelerator: result.accelerator,
+    runtimePhase: result.runtimePhase, sessionState: result.sessionState, realAccountsUsed: 0, mediaRequestsAttempted: 0,
+  };
+}
+
+function smokePackagedApp(audited, runner = run) {
+  const base = path.join(ROOT, '.tmp-v2-native');
+  fs.mkdirSync(base, {recursive: true});
+  const work = fs.mkdtempSync(path.join(base, 'woa-'));
+  try {
+    const executable = path.join(audited.payload, require('../electron-builder.native.cjs').productName + '.exe');
+    const manifest = isolatedRuntime(path.join(audited.payload, 'resources/native-runtime'),
+      path.join(work, 'runtime'), audited.runtimeManifestSHA256);
+    const env = {...process.env, TEMP: work, TMP: work, TMPDIR: work};
+    delete env.AMDL_STREAM_OUTPUT;
+    const output = runner(process.execPath, ['test/native/native-electron-live.cjs', executable, manifest,
+      '--packaged', '--startup-only'], {env, capture: true, timeout: 240000});
+    return packagedEvidence(JSON.parse(output.trim().split(/\r?\n/).at(-1)));
+  } finally {
+    fs.rmSync(work, {recursive: true, force: true, maxRetries: 5, retryDelay: 250});
+  }
 }
 
 function windows() {
@@ -119,8 +173,9 @@ function windows() {
   const audited = require('./audit-native-installer').audit(installer);
   if (audited.architecture !== 'arm64' || audited.installerSHA256 !== built.installerSHA256) throw new Error('native_arm64_preview_audit_invalid');
 
+  const packagedSmoke = smokePackagedApp(audited);
   const evidence = {
-    passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: 'arm64', commit,
+    passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: 'arm64', commit, packagedSmoke,
     host, offlineSmoke: {accelerator: 'tcg', seconds: smoke.seconds, markers: smoke.markers},
     guestReceiptSHA256: receipt, runtimeBundle: path.relative(ROOT, bundle).split(path.sep).join('/'),
     runtimeManifestSHA256: hash(path.join(bundle, 'bundle.json')), installer: filename,
@@ -142,4 +197,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = {sourceIdentity};
+module.exports = {sourceIdentity, smokePackagedApp, packagedEvidence};
