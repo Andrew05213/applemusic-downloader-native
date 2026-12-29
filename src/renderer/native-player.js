@@ -76,9 +76,6 @@
   for (const event of ['timeupdate','durationchange','seeked','playing','pause','ended','volumechange','emptied','loadedmetadata']) {
     audio.addEventListener(event,update);
   }
-  $('play-rate').onchange = event => {
-    audio.defaultPlaybackRate = audio.playbackRate = Number(event.target.value);
-  };
   $('toggle-track').onclick = () => {
     if (!audio.paused) audio.pause();
     else if (audio.src) audio.play().catch(() => { $('player-status').textContent = '暂时无法播放'; });
@@ -219,7 +216,10 @@
   lines.addEventListener('keydown',e => {
     if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manualScroll();
   });
-  new ResizeObserver(() => centerLine('instant')).observe(lines);
+  const lyricResize = new ResizeObserver(() => centerLine('instant'));
+  lyricResize.observe(lines);
+  // Portrait lyrics use viewport-relative type even when the sheet width is capped.
+  lyricResize.observe(root,{box:'border-box'});
 
   function paintWords(line, ms) {
     if (!line?.words.length) return;
@@ -265,7 +265,7 @@
     cancelAnimationFrame(frameID);
     const active = expanded && !document.hidden && !audio.paused && !audio.ended;
     root.classList.toggle('flowing',active);
-    if (!active || reduced.matches || !items.length) return;
+    if (!active || reduced.matches || !items.length || lyricsPanel.hidden) return;
     const tick = () => {
       syncLyrics();
       frameID = requestAnimationFrame(tick);
@@ -470,11 +470,20 @@
     void loadLyrics(current);
     startMeter();
   }
+  const lyricsPanel = $('lyrics-panel'), lyricsButton = $('show-lyrics');
+  function setLyricsVisible(visible) {
+    lyricsPanel.hidden = !visible;
+    if (expanded) lyricsButton.setAttribute('aria-pressed',String(visible));
+    else lyricsButton.removeAttribute('aria-pressed');
+    lyricsButton.title = expanded && visible ? '隐藏歌词' : '查看歌词';
+    lyricsButton.setAttribute('aria-label',lyricsButton.title);
+  }
   function expand(open) {
     if (expanded === open || (open && !current)) return;
     const from = $(open?'player-cover':'now-cover').getBoundingClientRect();
     clearArtMotion();
     expanded = open;
+    setLyricsVisible(true);
     runClock();
     if (open) focusReturn = document.activeElement;
     for (const element of document.querySelectorAll('body > main,#sidebar,#app-header')) element.inert = open;
@@ -491,7 +500,14 @@
     }
     moveCover(from,$(open?'now-cover':'player-cover'),open);
   }
-  $('open-player').onclick = $('show-lyrics').onclick = () => expand(true);
+  $('open-player').onclick = () => expand(true);
+  lyricsButton.onclick = () => {
+    if (!expanded) return expand(true);
+    setLyricsVisible(lyricsPanel.hidden);
+    if (lyricsPanel.hidden) settle();
+    else follow('instant');
+    runClock();
+  };
   $('collapse-player').onclick = () => expand(false);
   const panel = $('play-queue'), rows = $('queue-rows');
   // Each occurrence has its own song object, even when IDs repeat. Measure
@@ -601,7 +617,7 @@
       return;
     }
     if (!expanded || e.defaultPrevented) return;
-    if (e.key === 'Escape' && !$('play-rate').matches(':open')) {
+    if (e.key === 'Escape') {
       e.preventDefault();
       expand(false);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') expand(false);

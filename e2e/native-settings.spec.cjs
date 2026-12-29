@@ -34,12 +34,16 @@ test('appearance persists without saving download preferences and updates are op
  await expect(page.locator('#app-version')).toHaveText('1.1.0-beta.1');
  await expect(page.locator('#notice')).toBeEmpty();
  expect(await page.evaluate(()=>!!settingsFixture.finishCheck)).toBe(false);
+ await expect(page.getByRole('radio',{name:'苹果红'})).toBeChecked();
+ await page.getByRole('radio',{name:'冰蓝'}).check();
  await page.getByRole('radio',{name:'浅色'}).check();
  await expect(page.locator('body')).toHaveCSS('background-color','rgb(255, 255, 255)');
  expect(await page.evaluate(()=>settingsFixture.calls.some(c=>c.method==='PUT'))).toBe(false);
  await page.reload();
  await page.getByRole('button',{name:'设置与状态',exact:true}).click();
  await expect(page.getByRole('radio',{name:'浅色'})).toBeChecked();
+ await expect(page.getByRole('radio',{name:'冰蓝'})).toBeChecked();
+ await page.getByRole('radio',{name:'苹果红'}).check();
  expect(await page.evaluate(()=>settingsFixture.caption)).toBe('light');
  await page.mouse.move(0,0);
  await page.screenshot({path:info.outputPath('settings.png'),animations:'disabled'});

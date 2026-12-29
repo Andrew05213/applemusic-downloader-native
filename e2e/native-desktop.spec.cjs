@@ -136,6 +136,8 @@ for(const full of [true,false])test(`one play action uses ${full?'native full re
   await install(page,{full});await page.getByRole('button',{name:'播放 Fixture Song',exact:true}).click();
   await expect.poll(()=>page.locator('#audio').evaluate(audio=>audio.readyState)).toBeGreaterThan(0);
   await expect(page.locator('#audio')).toHaveAttribute('data-mode',full?'完整播放':'试听');
+  if(full) await expect(page.locator('#player-status')).not.toContainText('完整播放');
+  else await expect(page.locator('#player-status')).toContainText('试听');
   await page.getByRole('button',{name:'停止播放',exact:true}).click();await expect(page.locator('#player')).toBeHidden();
 });
 

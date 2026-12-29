@@ -42,13 +42,13 @@
     }
     & :is(#settings-view select,.settings-group input):hover:enabled {border-color:#1b1b293b}
     & #settings-view select:open {border-color:var(--accent)}
-    & :is(#settings-view select,#region,#play-rate)::picker(select) {
+    & :is(#settings-view select,#region)::picker(select) {
       background:#fffffff7;color:var(--ink);border-color:var(--line);box-shadow:0 10px 34px #16162221
     }
-    & :is(#settings-view select,#region,#play-rate) option {background:white;color:var(--ink)}
-    & :is(#settings-view select,#region,#play-rate) option:checked {color:var(--accent);background:#fff0f3}
-    & :is(#settings-view select,#region,#play-rate) option:is(:hover,:focus-visible) {color:var(--ink);background:var(--button)}
-    & :is(#settings-view select,#region,#play-rate) option::checkmark {color:var(--accent)}
+    & :is(#settings-view select,#region) option {background:white;color:var(--ink)}
+    & :is(#settings-view select,#region) option:checked {color:var(--accent);background:#fff0f3}
+    & :is(#settings-view select,#region) option:is(:hover,:focus-visible) {color:var(--ink);background:var(--button)}
+    & :is(#settings-view select,#region) option::checkmark {color:var(--accent)}
     & .theme-picker {background:var(--button)}
     & .theme-picker input:checked+span {background:white}
     & .theme-picker label:hover span, & #open-update {color:var(--accent)}
@@ -91,9 +91,9 @@
       --glass-optics:blur(11px) saturate(1.55) brightness(1.15);
       --glass-shadow:0 10px 32px #22223820,0 2px 6px #2222380d;
       color:var(--ink);
-      & :is(#player-title,.controls [data-icon],#play-rate,#toggle-track) {color:var(--ink)}
+      & :is(#player-title,.controls [data-icon],#toggle-track) {color:var(--ink)}
       & :is(#player-status,#stop-playback,span,time) {color:var(--muted)}
-      & :is(#toggle-track,#play-rate,button:enabled:hover) {background:var(--hover)}
+      & :is(#toggle-track,button:enabled:hover) {background:var(--hover)}
       & input[type=range]::-webkit-slider-runnable-track {
         background:linear-gradient(to right,#414147 var(--fill,0%),#dcdce0 var(--fill,0%))
       }

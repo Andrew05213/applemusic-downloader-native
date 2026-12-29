@@ -256,17 +256,17 @@
 #settings-view select:disabled{opacity:.45;cursor:default}
 #settings-view select option{background:#2b2b2f;color:#eeeef2}
 @supports(appearance:base-select){
- :is(#settings-view select,#region,#play-rate),:is(#settings-view select,#region,#play-rate)::picker(select){appearance:base-select}
+ :is(#settings-view select,#region),:is(#settings-view select,#region)::picker(select){appearance:base-select}
  #settings-view select{padding-inline-end:12px;background-image:none;gap:12px}
  #region{gap:10px;align-items:center}
  .region-control #region::picker(select){min-inline-size:148px}
  #settings-view select:open{border-color:#ed6c8699;background-color:#ffffff0b}
- :is(#settings-view select,#region,#play-rate)::picker-icon{
+ :is(#settings-view select,#region)::picker-icon{
   content:"";flex:none;inline-size:7px;block-size:7px;margin:0 3px 3px auto;
   border:solid #a6a6b0;border-width:0 1.5px 1.5px 0;rotate:45deg;
  }
- :is(#settings-view select,#region,#play-rate):open::picker-icon{border-color:#f18aa0;rotate:225deg;margin-block:3px 0}
- :is(#settings-view select,#region,#play-rate)::picker(select){
+ :is(#settings-view select,#region):open::picker-icon{border-color:#f18aa0;rotate:225deg;margin-block:3px 0}
+ :is(#settings-view select,#region)::picker(select){
   min-inline-size:anchor-size(self-inline);max-inline-size:calc(100dvw - 24px);
   max-block-size:min(320px,calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;
   margin-block:6px;padding:5px;border:1px solid #ffffff21;border-radius:10px;
@@ -274,28 +274,28 @@
   box-shadow:0 14px 38px #0006,inset 0 1px #ffffff08;
   backdrop-filter:blur(18px) saturate(1.15);scrollbar-width:thin;scrollbar-color:#66666d transparent;
  }
- :is(#settings-view select,#region,#play-rate) option{
+ :is(#settings-view select,#region) option{
   display:flex;align-items:center;gap:12px;min-block-size:36px;padding:8px 10px;
   border-radius:6px;background:transparent;color:#c9c9d1;font-size:13px;line-height:20px;
   white-space:normal;overflow-wrap:anywhere;cursor:pointer;
  }
- :is(#settings-view select,#region,#play-rate) option:checked{background:#e944651b;color:#fff}
- :is(#settings-view select,#region,#play-rate) option:hover{background:#ffffff0d;color:#fff}
- :is(#settings-view select,#region,#play-rate) option:focus-visible{outline:2px solid #f17791;outline-offset:-2px;background:#ffffff0d;color:#fff}
- :is(#settings-view select,#region,#play-rate) option:disabled{opacity:.45;cursor:default}
- :is(#settings-view select,#region,#play-rate) option::checkmark{order:1;margin-inline-start:auto;color:#ff7593}
+ :is(#settings-view select,#region) option:checked{background:#e944651b;color:#fff}
+ :is(#settings-view select,#region) option:hover{background:#ffffff0d;color:#fff}
+ :is(#settings-view select,#region) option:focus-visible{outline:2px solid #f17791;outline-offset:-2px;background:#ffffff0d;color:#fff}
+ :is(#settings-view select,#region) option:disabled{opacity:.45;cursor:default}
+ :is(#settings-view select,#region) option::checkmark{order:1;margin-inline-start:auto;color:#ff7593}
 }
 @media(prefers-reduced-transparency:reduce){
- :is(#settings-view select,#region,#play-rate)::picker(select){background:#29292d;backdrop-filter:none}
+ :is(#settings-view select,#region)::picker(select){background:#29292d;backdrop-filter:none}
 }
 @media(forced-colors:active){
- :is(#settings-view select,#region,#play-rate){border-color:ButtonText;background-color:Canvas;color:CanvasText;box-shadow:none}
- :is(#settings-view select,#region,#play-rate):focus-visible,:is(#settings-view select,#region,#play-rate) option:focus-visible{outline-color:Highlight}
- :is(#settings-view select,#region,#play-rate)::picker-icon{border-color:ButtonText}
- :is(#settings-view select,#region,#play-rate)::picker(select){border-color:ButtonText;background:Canvas;color:CanvasText;backdrop-filter:none;box-shadow:none}
- :is(#settings-view select,#region,#play-rate) option{color:CanvasText}
- :is(#settings-view select,#region,#play-rate) option:checked{background:Highlight;color:HighlightText}
- :is(#settings-view select,#region,#play-rate) option::checkmark{color:HighlightText}
+ :is(#settings-view select,#region){border-color:ButtonText;background-color:Canvas;color:CanvasText;box-shadow:none}
+ :is(#settings-view select,#region):focus-visible,:is(#settings-view select,#region) option:focus-visible{outline-color:Highlight}
+ :is(#settings-view select,#region)::picker-icon{border-color:ButtonText}
+ :is(#settings-view select,#region)::picker(select){border-color:ButtonText;background:Canvas;color:CanvasText;backdrop-filter:none;box-shadow:none}
+ :is(#settings-view select,#region) option{color:CanvasText}
+ :is(#settings-view select,#region) option:checked{background:Highlight;color:HighlightText}
+ :is(#settings-view select,#region) option::checkmark{color:HighlightText}
 }
 #cache-limit{width:150px}#cache-usage,#cache-feedback{font-size:12px}#cache-feedback:empty{display:none}
 .download-directory-row{margin-top:0;margin-bottom:12px}.download-directory-row>div{min-width:0}.download-directory-row button{flex:none}
