@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -79,6 +80,46 @@ func TestSingleSongCatalogResolution(t *testing.T) {
 				}
 			} else if tr.PreID != "202" || tr.AlbumData.Attributes.TrackCount != 12 || tr.AlbumData.Attributes.RecordLabel != "Fixture Label" {
 				t.Fatal("known album metadata was discarded")
+			}
+		})
+	}
+}
+
+func TestSingleSongFallbackDiscTotal(t *testing.T) {
+	const first = `{"id":"102","type":"songs","attributes":{"discNumber":1}}`
+	const second = `{"id":"103","type":"songs","attributes":{"discNumber":2}}`
+	for _, tc := range []struct {
+		name, albumID, rows string
+		disc, wantTotal     int
+	}{
+		{"related album has a later disc", "", first + "," + second, 1, 2},
+		{"selected album rows out of order", "202", second + "," + first, 1, 2},
+		{"song on a later disc than listed tracks", "202", first, 3, 3},
+		{"empty track list", "", "", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := ampapi.NewClient(&http.Client{Transport: singleCatalogFixture(func(r *http.Request) (*http.Response, error) {
+				var body string
+				switch r.URL.Path {
+				case "/v1/catalog/us/songs/101":
+					body = fmt.Sprintf(`{"data":[{"id":"101","type":"songs","attributes":{"discNumber":%d},"relationships":{"albums":{"data":[{"id":"202","type":"albums"}]}}}]}`, tc.disc)
+				case "/v1/catalog/us/albums/202":
+					body = `{"data":[{"id":"202","type":"albums","relationships":{"tracks":{"data":[` + tc.rows + `]}}}]}`
+				default:
+					t.Fatalf("unexpected request %s", r.URL.Path)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
+			})})
+			a := NewAlbum("us", tc.albumID)
+			if err := a.GetSingleContext(context.Background(), c, "101", "fixture", "en-US"); err != nil {
+				t.Fatal(err)
+			}
+			if len(a.Tracks) != 1 || a.Tracks[0].ID != "101" {
+				t.Fatal("expected only the requested song")
+			}
+			tr := a.Tracks[0]
+			if tr.Resp.Attributes.DiscNumber != tc.disc || tr.DiscTotal != tc.wantTotal {
+				t.Fatalf("disc tag = %d/%d, want %d/%d", tr.Resp.Attributes.DiscNumber, tr.DiscTotal, tc.disc, tc.wantTotal)
 			}
 		})
 	}

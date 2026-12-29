@@ -42,6 +42,7 @@ func (a *Album) GetSingleContext(ctx context.Context, client *ampapi.Client, son
 	}
 
 	var header ampapi.AlbumRespData
+	var albumDiscTotal int
 	if a.ID != "" {
 		r, err := client.GetAlbumResp(ctx, a.Storefront, a.ID, language, token)
 		if err != nil {
@@ -56,6 +57,7 @@ func (a *Album) GetSingleContext(ctx context.Context, client *ampapi.Client, son
 			if track.ID == songID && track.Type == "songs" {
 				return a.setResponse(ctx, language, r)
 			}
+			albumDiscTotal = max(albumDiscTotal, track.Attributes.DiscNumber)
 		}
 	}
 	if song == nil {
@@ -94,5 +96,10 @@ func (a *Album) GetSingleContext(ctx context.Context, client *ampapi.Client, son
 	// This one-row view is for the current job only. Do not invent an album
 	// ID, alter the declared album track count, or download a sibling instead.
 	header.Relationships.Tracks = ampapi.TrackResp{Data: []ampapi.TrackRespData{row}}
-	return a.setResponse(ctx, language, &ampapi.AlbumResp{Data: []ampapi.AlbumRespData{header}})
+	if err := a.setResponse(ctx, language, &ampapi.AlbumResp{Data: []ampapi.AlbumRespData{header}}); err != nil {
+		return err
+	}
+	// The one-row view only knows the song's own disc, not later album discs.
+	a.Tracks[0].DiscTotal = max(albumDiscTotal, row.Attributes.DiscNumber)
+	return nil
 }
