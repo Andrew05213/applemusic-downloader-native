@@ -241,6 +241,13 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 			}
 			if s := c.Snapshot(); s.Phase != "ready" || s.Accelerator != want || s.AcceleratorFallback != cause {
 				t.Fatalf("unexpected boot result: %+v", s)
+			} else if expectedArchitecture == "arm64" {
+				session, err := c.Session(ctx)
+				if err != nil || session.State != "needs_login" || s.SessionVerified || s.GuestMachine != "aarch64" {
+					t.Fatal("expected a ready AArch64 guest without a session")
+				}
+				t.Logf("woa_boot guest=%s session=%s accelerator=%s fallback=%q boot_ms=%d",
+					s.GuestMachine, session.State, s.Accelerator, s.AcceleratorFallback, s.GuestBootMS)
 			} else {
 				t.Logf("%s verify=%dms prepare=%dms boot=%dms", s.Accelerator, s.BundleVerifyMS, s.StatePrepareMS, s.GuestBootMS)
 			}

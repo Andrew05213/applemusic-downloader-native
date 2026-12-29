@@ -27,7 +27,12 @@ function offlineStartupState(state,architecture){
 async function main(){
  const { _electron:electron }=require('playwright');
  const {expect}=require('@playwright/test');
- const [executable,manifest,mode,option]=process.argv.slice(2);
+ const [executable,manifest,mode,option,device]=process.argv.slice(2);
+ const onDevice=device==='--woa-device';
+ if(onDevice){
+  assert.equal(option,'--startup-only');
+  assert.equal(process.arch,'arm64');
+ }
  const bundle=JSON.parse(fs.readFileSync(manifest,'utf8'));
  assert.equal(bundle.isolated,true);
  const startupOnly=option==='--startup-only';
@@ -37,8 +42,14 @@ async function main(){
   assert.equal(bundle.controlProtocol,1);
   assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
  }
- const profile=startupOnly ? fs.mkdtempSync(path.join(require('node:os').tmpdir(),'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
- fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'.native-fixture'),'synthetic-only\n');
+ const temp=require('node:os').tmpdir();
+ const profile=onDevice ? path.join(temp,'profile') : startupOnly ? fs.mkdtempSync(path.join(temp,'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
+ if(onDevice){
+  // Both installed versions must use the disposable profile created by the same run.
+  assert.equal(fs.readFileSync(path.join(profile,'.native-fixture'),'utf8'),'synthetic-only\n');
+ }else{
+  fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'.native-fixture'),'synthetic-only\n');
+ }
  // Synthetic prior failure only; no Apple provisioning/authentication attempt.
  const {DiagnosticJournal}=require('../../electron/native-diagnostics');
  const synthetic=[
@@ -66,7 +77,10 @@ async function main(){
    const identity=await app.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion(),name:app.getName(),
     profile:app.getPath('userData'),electron:process.versions.electron,path:app.getAppPath(),arch:process.arch}));
    assert.equal(identity.packaged,true);
-   assert.equal(identity.version,require('../../package.json').version);
+   const expectedVersion=onDevice
+    ? JSON.parse(fs.readFileSync(path.join(path.dirname(executable),'resources/native-package.json'),'utf8')).version
+    : require('../../package.json').version;
+   assert.equal(identity.version,expectedVersion);
    // Both packaging jobs launch the configured product EXE. The x64 smoke
    // runs in a minimal fixture without the builder's transitive dependencies.
    assert.equal(identity.name,path.basename(executable,'.exe'));
@@ -131,6 +145,7 @@ async function main(){
    // Observe the real preload, service and guest before any simulated UI interaction.
    const state=await owner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
    Object.assign(evidence,offlineStartupState(state,bundle.architecture));
+   if(onDevice)evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;

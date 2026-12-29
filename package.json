@@ -37,6 +37,7 @@
     "dev:native:arm64": "node scripts/native-dev.js run --arch arm64",
     "package:native": "node scripts/native-dev.js package",
     "package:native:arm64": "node scripts/native-dev.js package --arch arm64",
+    "test:woa-device": "node electron/native-build-environment.js test/native/woa-device.cjs",
     "test:native-backend": "node electron/native-build-environment.js --test test/native/native-backend.smoke.cjs",
     "test:native-guest": "node electron/native-build-environment.js test/native/native-guest-live.cjs",
     "dist:win": "npm run dist:native",
@@ -53,7 +54,8 @@
     "@electron/fuses": "1.8.0",
     "@playwright/test": "1.64.1",
     "electron": "45.0.0",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "semver": "7.8.6"
   },
   "overrides": {
     "minimatch": "11.0.10",

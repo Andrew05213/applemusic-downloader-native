@@ -95,6 +95,10 @@ node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --ar
 
 Linux 阶段只负责交叉编译 guest。Windows 11 ARM64 runner 负责组装、审计和离线启动。预览会记录实际使用的加速器，仍需在 ARM64 实机单独验证 WHPX 和完整应用的安装、升级及卸载。离线检查不覆盖真实登录、播放、下载或发行验收。
 
+## Windows ARM64 实机离线验收
+
+见[实机准备、运行和报告判读](woa-device.md)。`npm run test:woa-device` 使用完整安装器验证安装、跨版本升级和卸载，并分别检查 WHPX 启动、受控超时后回退到 TCG。默认只预检，传入 `--run` 才安装。单包测试或仅能直接启动 TCG 的主机会报告未完成。
+
 ## 打包应用验收
 
 构建后使用以下工具和参数：
