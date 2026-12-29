@@ -30,14 +30,19 @@
   </nav><details id="sidebar-library" open><summary>播放列表</summary><div id="sidebar-playlists"></div></details></div>
   <button id="session-light" class="session-light" aria-label="查看登录与状态"><span class="session-avatar" data-icon="account"><span class="dot"></span></span><span class="nav-label"><strong>账号与服务</strong><small id="sidebar-session">正在恢复会话</small></span></button>
 </aside>
-<main class="native-content"><div id="compact-search" hidden></div><header class="native-toolbar"><h1 id="page-title">主页</h1></header>
+<main class="native-content"><div id="compact-search" hidden></div><header class="native-toolbar"><h1 id="page-title">主页</h1>
+  <form id="manual-form" class="manual-form" hidden>
+    <label><span data-icon="link"></span><input id="manual-url" type="url" aria-label="Apple Music 链接" placeholder="粘贴歌曲、专辑或歌单链接" required></label>
+    <button type="submit" class="primary" title="加入任务" aria-label="加入任务"><span data-icon="plus"></span>加入任务</button>
+  </form>
+</header>
 <p id="notice" role="status"></p><section id="browse-view"><div id="catalog-content"></div><button id="catalog-more" hidden>加载更多</button></section>
-<section id="tasks-view" hidden><form id="manual-form" class="manual-form"><input id="manual-url" type="url" placeholder="粘贴 Apple Music 歌曲、专辑或歌单链接" required><button type="submit" class="primary">加入任务</button></form>
+<section id="tasks-view" hidden>
 <div class="job-page-controls history-tools">
   <div id="history-filters" role="group" aria-label="筛选下载任务">
     <button data-filter="" aria-pressed="true">全部</button><button data-filter="active">进行中</button><button data-filter="partial">部分完成</button><button data-filter="failed">失败</button><button data-filter="succeeded">已完成</button><button data-filter="interrupted">已暂停</button><button data-filter="cancelled">已取消</button>
   </div>
-  <button id="history-retry">重试全部失败项</button>
+  <button id="history-retry" title="重试全部失败项" aria-label="重试全部失败项"><span data-icon="refresh"></span><span>重试全部失败项</span></button>
 </div>
 <div id="history-pages" class="job-page-controls" hidden><button id="history-prev">上一页</button><span id="history-page" aria-live="polite"></span><button id="history-next">下一页</button></div>
 <p id="jobs-status" role="status"></p><div id="jobs"></div></section>

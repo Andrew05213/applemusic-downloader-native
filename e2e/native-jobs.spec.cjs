@@ -90,8 +90,42 @@ async function install(page) {
 const card = page => page.locator('[data-job-id="one"]');
 const expand = page => card(page).locator('.job-details summary').click();
 const record = page => card(page).getByRole('button',{name:'仅删除任务',exact:true});
+const openMenu = page => card(page).getByRole('button',{name:'更多操作',exact:true}).click();
 const mutations = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.method==='DELETE'));
 const pageCalls = page => page.evaluate(()=>window.jobFixture.calls.filter(call=>call.target.includes('/items?')).map(call=>call.target));
+
+test('task dots follow status changes, without empty counters or completed meters',async({page})=>{
+  await install(page);
+  const task=card(page),dot=task.locator('.job-dot');
+  const tone=()=>dot.evaluate(el=>getComputedStyle(el,'::before').backgroundColor);
+  await expect(dot).toHaveAttribute('title','完成');
+  await expect(task.locator('.job-counts')).toHaveText('1 首');
+  await expect(task.locator('progress')).toBeHidden();
+  const tones=new Set([await tone()]);
+  for(const [status,label] of [['queued','排队中'],['running','下载中'],['interrupted','已中断'],['failed','失败']]){
+    await page.evaluate(status=>Object.assign(jobFixture.jobs[0],{status,succeeded:0,failed:status==='failed'?1:0}),status);
+    await page.clock.fastForward(1000);
+    await expect(dot).toHaveAttribute('title',label);
+    await expect(task.locator('progress')).toBeVisible({visible:status==='running'});
+    tones.add(await tone());
+  }
+  expect(tones.size).toBe(5);
+  await page.emulateMedia({forcedColors:'active'});
+  await expect(task.locator('.job-state')).toHaveCSS('clip-path','none');
+  await expect(task.locator('.job-state')).toHaveText('失败');
+});
+
+test('narrow filters and task menu are reachable without horizontal scrolling',async({page})=>{
+  await page.setViewportSize({width:390,height:760});
+  await install(page);
+  for(const filter of await page.locator('#history-filters button').all())await expect(filter).toBeInViewport({ratio:1});
+  await expect(record(page)).toBeHidden();
+  await openMenu(page);
+  await expect(record(page)).toBeInViewport({ratio:1});
+  await page.keyboard.press('Escape');
+  await expect(record(page)).toBeHidden();
+  expect(await mutations(page)).toEqual([]);
+});
 
 test('deletion after snapshot cannot shift the 31st bulk retry out of selection',async({page})=>{
   await install(page);
@@ -165,6 +199,7 @@ test('a 5000-track job polls summaries and only reads a bounded visible page on 
 test('failed detail request leaves summary and actions available, with an explicit retry',async({page})=>{
   await install(page);await page.evaluate(()=>window.jobFixture.failPage=true);
   await expand(page);await expect(card(page).getByRole('button',{name:'重试加载'})).toBeVisible();
+  await openMenu(page);
   await expect(record(page)).toBeEnabled();
   await page.clock.fastForward(3000);
   expect(await pageCalls(page)).toHaveLength(1);
@@ -208,7 +243,8 @@ test('paused session leaves successful tracks visible and resumes without a manu
     job.items.push({sourceId:'pending',name:'Remaining track',status:'interrupted',errorCode:'session_verification_pending'});
   });
   await page.clock.fastForward(3000);
-  await expect(card(page).locator('.job-summary')).toHaveText(/等待会话恢复.*成功 1.*失败 0/);
+  await expect(card(page).locator('.job-state')).toHaveText('等待会话恢复');
+  await expect(card(page).locator('.job-counts')).toHaveText('2 首 · 成功 1');
   await expand(page);
   await expect(card(page).getByText('Fixture one · 完成')).toBeVisible();
   await expect(card(page).getByText('恢复后自动续跑未完成的曲目。',{exact:false})).toBeVisible();
@@ -221,7 +257,8 @@ test('paused session leaves successful tracks visible and resumes without a manu
     Object.assign(job.items[1],{status:'succeeded',errorCode:''});
   });
   await page.clock.fastForward(3000);
-  await expect(card(page).locator('.job-summary')).toHaveText(/完成.*成功 2.*失败 0/);
+  await expect(card(page).locator('.job-state')).toHaveText('完成');
+  await expect(card(page).locator('.job-counts')).toHaveText('2 首');
   await expect(card(page).getByText('等待会话恢复',{exact:false})).toHaveCount(0);
   await expect(card(page).getByRole('button',{name:'继续',exact:true})).toHaveCount(0);
   expect(await page.evaluate(()=>window.jobFixture.calls.some(call=>call.method==='POST'))).toBe(false);
@@ -278,6 +315,7 @@ test('Continue requeues an interrupted job and leaves completed tracks visible',
 
 test('polling preserves a pressed delete button through pointer-up',async({page})=>{
   await install(page);
+  await openMenu(page);
   const target=record(page), box=await target.boundingBox();
   await target.evaluate(button=>{window.pressedJobButton=button;});
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.down();
@@ -290,6 +328,7 @@ test('polling preserves a pressed delete button through pointer-up',async({page}
 
 test('slow deletion keeps pending state across polling and prevents repeated operations',async({page})=>{
   await install(page); await page.evaluate(()=>{window.jobFixture.holdDelete=true;});
+  await openMenu(page);
   await record(page).click();
   await expect(card(page).getByRole('button',{name:'正在删除…',exact:true})).toBeDisabled();
   await expect(card(page).getByRole('button',{name:'删除任务与文件',exact:true})).toBeDisabled();
@@ -307,6 +346,7 @@ for(const [code,text] of [['output_busy','其他下载或文件删除正在进�
   test('deletion error '+code+' is retained on the card and can be retried',async({page})=>{
     await install(page); await page.evaluate(code=>{window.jobFixture.deleteError=code;},code);
     page.on('dialog',dialog=>dialog.accept());
+    await openMenu(page);
     await card(page).getByRole('button',{name:'删除任务与文件',exact:true}).click();
     await expect(card(page).locator('.job-feedback')).toContainText(text);
     await page.clock.fastForward(6000);
@@ -322,6 +362,7 @@ test('a stale list response cannot resurrect an acknowledged deletion',async({pa
   await install(page); await page.evaluate(()=>{window.jobFixture.holdList=true;});
   await page.clock.fastForward(3000);
   await expect.poll(()=>page.evaluate(()=>window.jobFixture.pendingLists.length)).toBe(1);
+  await openMenu(page);
   await record(page).click(); await expect(card(page)).toHaveCount(0);
   await page.evaluate(()=>{window.jobFixture.holdList=false;window.jobFixture.releaseLists();});
   await expect(page.locator('.job')).toHaveCount(1);
@@ -330,6 +371,7 @@ test('a stale list response cannot resurrect an acknowledged deletion',async({pa
 
 test('a refresh failure after successful removal is not reported as a delete failure',async({page})=>{
   await install(page); await page.evaluate(()=>{window.jobFixture.failList=true;});
+  await openMenu(page);
   await record(page).click(); await expect(card(page)).toHaveCount(0);
   await expect(page.locator('#jobs-status')).toHaveText('任务已删除，但列表刷新失败，稍后会自动重试。');
   await expect(page.locator('[data-job-id="two"]')).toBeVisible();
@@ -340,17 +382,19 @@ test('slow list requests are coalesced instead of stacking every three seconds',
   await page.clock.fastForward(12000);
   await expect.poll(()=>page.evaluate(()=>window.jobFixture.pendingLists.length)).toBe(1);
   await page.evaluate(()=>{window.jobFixture.holdList=false;window.jobFixture.releaseLists();});
+  await openMenu(page);
   await expect(record(page)).toBeEnabled();
 });
 
 test('already removed tasks are handled idempotently',async({page})=>{
   await install(page); await page.evaluate(()=>{window.jobFixture.deleteError='not_found';window.jobFixture.jobs=[];});
+  await openMenu(page);
   await record(page).click(); await expect(card(page)).toHaveCount(0);
   await expect(page.locator('#jobs-status')).toContainText('任务已删除');
 });
 
 test('keyboard focus survives polling and Enter still deletes the same task',async({page})=>{
-  await install(page); await record(page).focus();
+  await install(page); await openMenu(page); await record(page).focus();
   await page.clock.fastForward(6000);
   await expect(record(page)).toBeFocused();
   await page.keyboard.press('Enter'); await expect(card(page)).toHaveCount(0);
@@ -358,6 +402,7 @@ test('keyboard focus survives polling and Enter still deletes the same task',asy
 
 test('a timeout is not reported as success and leaves a retryable card',async({page})=>{
   await install(page); await page.evaluate(()=>{window.jobFixture.deleteError='AbortError';});
+  await openMenu(page);
   await record(page).click();
   await expect(card(page).locator('.job-feedback')).toContainText('结果尚未确认');
   await expect(record(page)).toBeEnabled();
@@ -367,6 +412,7 @@ test('a timeout is not reported as success and leaves a retryable card',async({p
 test('pending and failed delete feedback fits a narrow screen',async({page},testInfo)=>{
   await page.setViewportSize({width:390,height:844});
   await install(page); await page.evaluate(()=>{window.jobFixture.deleteError='output_busy';});
+  await openMenu(page);
   await record(page).click(); await expect(card(page).locator('.job-feedback')).toContainText('其他下载');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('native-delete-390.png'),fullPage:true});
@@ -383,6 +429,7 @@ test('old task names resolve once and are cached without blocking delete control
     window.jobFixture.details['456']={resource:{title:'Selected Song'}};
   });
   await page.clock.fastForward(1000);await expect(card(page).locator('h3')).toHaveText('Selected Song');
+  await openMenu(page);
   await expect(record(page)).toBeEnabled();await page.clock.fastForward(5000);
   expect(await page.evaluate(()=>window.jobFixture.calls.filter(c=>c.target.startsWith('/api/v1/catalog/detail')).length)).toBe(1);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('native-v2-job-names'))['https://music.apple.com/us/album/123?i=456'])).toBe('Selected Song');

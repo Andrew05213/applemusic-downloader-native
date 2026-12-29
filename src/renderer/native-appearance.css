@@ -32,11 +32,11 @@
     & :is(.verification-help summary,#interaction-note,#interaction-expiry,#interaction-original,#startup-error) {color:var(--muted)}
     & :is(.verification-help strong,#auth-interaction .interaction-message) {color:var(--ink)}
     & :is(.settings-group,.job,.detail-related,#session-light) {border-color:var(--line)}
-    & :is(.setting-row,.filename-builder,.job-actions,.job-page-controls,.login-content,#startup-error) button:not(.primary),
+    & :is(.setting-row,.filename-builder,.job-page-controls:not(.history-tools),.login-content,#startup-error) button:not(.primary),
     & #catalog-more {background:var(--button);color:var(--ink)}
-    & :is(.setting-row,.filename-builder,.job-actions,.job-page-controls,.login-content,#startup-error) button:not(.primary):hover:enabled,
+    & :is(.setting-row,.filename-builder,.job-page-controls:not(.history-tools),.login-content,#startup-error) button:not(.primary):hover:enabled,
     & #catalog-more:hover:enabled {background:#e1e1e6}
-    & :is(.settings-group,.manual-form,.login-content) input:not([type=range],[type=checkbox],[type=radio]),
+    & :is(.settings-group,.login-content) input:not([type=range],[type=checkbox],[type=radio]),
     & .login-content select, & #settings-view select {
       color:var(--ink);background-color:var(--surface);border-color:var(--line)
     }
@@ -55,7 +55,6 @@
     & .theme-picker label {color:var(--ink)}
     & :is(#playlist-tag-hint,#download-directory,#notice,.job ul,.job-details summary,.job-page-controls span,
       .job-folder-button,.job-folder-feedback,.job-item-failure) {color:var(--muted)}
-    & .job-transfer {color:#3b5a7b}
     & :is(.error,.job-failure) {color:#b51c37}
     @media(prefers-reduced-transparency:reduce) {
       & .window-brand {background:var(--surface)}

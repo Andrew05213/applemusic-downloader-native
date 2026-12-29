@@ -54,6 +54,7 @@ test('polling does not replay motion and deletion completes without waiting for 
  expect(await page.locator('.job-actions').evaluate(el=>{for(let p=el;p;p=p.parentElement)if(p.getAnimations().some(a=>a.effect.getKeyframes().some(f=>f.transform&&f.transform!=='none')))return false;return true;})).toBe(true);
  await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
  await page.evaluate(()=>window.motionFixture.animations=[]);await page.waitForTimeout(1150);expect(await page.evaluate(()=>window.motionFixture.animations.length)).toBe(0);
+ await page.getByRole('button',{name:'更多操作',exact:true}).click();
  await page.evaluate(()=>window.motionFixture.holdDelete=true);await page.getByRole('button',{name:'仅删除任务',exact:true}).click();await expect(page.locator('.job')).toHaveAttribute('aria-busy','true');
  await expect(page.getByRole('button',{name:'正在删除…',exact:true})).toBeDisabled();
  await page.screenshot({path:info.outputPath('motion-task-pending.png')});
