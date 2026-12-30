@@ -25,7 +25,22 @@ import (
 	"github.com/Andrew05213/applemusic_downloader/internal/nativebatch"
 )
 
-const WrapperCommit = "ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88"
+const (
+	wrapperCommitAMD64 = "ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88"
+	wrapperCommitARM64 = "a557c75126289fa43360167b889e58bb79c3eb8d"
+)
+
+type runtimeProfile struct {
+	wrapperCommit  string
+	qemuExecutable string
+	guestMachine   string
+	firmwareFile   string
+}
+
+var runtimeProfiles = map[string]runtimeProfile{
+	"amd64": {wrapperCommit: wrapperCommitAMD64, qemuExecutable: "qemu-system-x86_64.exe", guestMachine: "x86_64", firmwareFile: "bios-256k.bin"},
+	"arm64": {wrapperCommit: wrapperCommitARM64, qemuExecutable: "qemu-system-aarch64.exe", guestMachine: "aarch64"},
+}
 
 var (
 	ErrBundleMissing  = errors.New("native_bundle_missing")
@@ -48,11 +63,12 @@ type FileIdentity struct {
 
 type Bundle struct {
 	SchemaVersion   int                     `json:"schemaVersion"`
+	Architecture    string                  `json:"architecture,omitempty"`
 	WrapperCommit   string                  `json:"wrapperCommit"`
 	Isolated        bool                    `json:"isolated,omitempty"`
 	ControlProtocol int                     `json:"controlProtocol,omitempty"`
 	QEMU            string                  `json:"qemu"`
-	Firmware        string                  `json:"firmware"`
+	Firmware        string                  `json:"firmware,omitempty"`
 	Kernel          string                  `json:"kernel"`
 	Initramfs       string                  `json:"initramfs"`
 	SystemDisk      string                  `json:"systemDisk"`
@@ -63,6 +79,47 @@ type Bundle struct {
 
 func safeRelative(name string) bool {
 	return name != "" && name != "." && path.Clean(name) == name && !strings.HasPrefix(name, "/") && !strings.HasPrefix(name, "../") && !strings.ContainsAny(name, "\\:\x00\r\n")
+}
+
+func validateBundleProfile(b *Bundle, hostArch string) (string, runtimeProfile, error) {
+	arch := b.Architecture
+	if arch == "" {
+		arch = "amd64"
+	}
+	profile, ok := runtimeProfiles[arch]
+	if !ok || arch != hostArch || b.SchemaVersion != 1 || b.WrapperCommit != profile.wrapperCommit || len(b.Files) < 6 || len(b.Files) > 4096 || !safeRelative(b.Firmware) || (b.ControlProtocol != 0 && b.ControlProtocol != 1) {
+		return "", runtimeProfile{}, ErrBundleInvalid
+	}
+	roles := map[string]bool{}
+	for _, role := range []string{b.QEMU, b.Kernel, b.Initramfs, b.SystemDisk, b.DataTemplate} {
+		if !safeRelative(role) || roles[strings.ToLower(role)] {
+			return "", runtimeProfile{}, ErrBundleInvalid
+		}
+		roles[strings.ToLower(role)] = true
+		if _, ok := b.Files[role]; !ok {
+			return "", runtimeProfile{}, ErrBundleInvalid
+		}
+	}
+	if path.Base(b.QEMU) != profile.qemuExecutable {
+		return "", runtimeProfile{}, ErrBundleInvalid
+	}
+	if profile.firmwareFile != "" {
+		if _, ok := b.Files[b.Firmware+"/"+profile.firmwareFile]; !ok {
+			return "", runtimeProfile{}, ErrBundleInvalid
+		}
+	} else {
+		found := false
+		for name := range b.Files {
+			if strings.HasPrefix(name, b.Firmware+"/") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", runtimeProfile{}, ErrBundleInvalid
+		}
+	}
+	return arch, profile, nil
 }
 
 func contained(root, candidate string) bool {
@@ -157,25 +214,11 @@ func readBundleManifest(ctx context.Context, manifestPath string) (*Bundle, erro
 	if err != nil {
 		return nil, ErrBundleInvalid
 	}
-	if b.SchemaVersion != 1 || b.WrapperCommit != WrapperCommit || len(b.Files) < 6 || len(b.Files) > 4096 || !safeRelative(b.Firmware) || (b.ControlProtocol != 0 && b.ControlProtocol != 1) {
-		return nil, ErrBundleInvalid
+	arch, _, err := validateBundleProfile(&b, expectedArchitecture)
+	if err != nil {
+		return nil, err
 	}
-	roles := map[string]bool{}
-	for _, role := range []string{b.QEMU, b.Kernel, b.Initramfs, b.SystemDisk, b.DataTemplate} {
-		if !safeRelative(role) || roles[strings.ToLower(role)] {
-			return nil, ErrBundleInvalid
-		}
-		roles[strings.ToLower(role)] = true
-		if _, ok := b.Files[role]; !ok {
-			return nil, ErrBundleInvalid
-		}
-	}
-	if path.Base(b.QEMU) != "qemu-system-x86_64.exe" {
-		return nil, ErrBundleInvalid
-	}
-	if _, ok := b.Files[b.Firmware+"/bios-256k.bin"]; !ok {
-		return nil, ErrBundleInvalid
-	}
+	b.Architecture = arch
 	seen := map[string]bool{}
 	for name, identity := range b.Files {
 		if !safeRelative(name) || seen[strings.ToLower(name)] || len(identity.SHA256) != 64 || identity.Size <= 0 {
@@ -338,27 +381,53 @@ func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAcc
 	// paths. CreateProcessW handles the executable and Unicode CWD; all guest
 	// inputs below use verified, ASCII relative names from the owned state.
 	inputs := b.runtimeInputsDirectory(stateDir)
-	network := "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
-	if b.Isolated {
-		network += ",restrict=on"
+	appendArg := "lite_args_b64=" + base64.StdEncoding.EncodeToString([]byte(guestArgs))
+	var command Command
+	if b.Architecture == "arm64" {
+		network := "user,id=guestnet,hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
+		if b.Isolated {
+			network += ",restrict=on"
+		}
+		accel, cpu := "tcg,tb-size=64", "max"
+		if accelerator == acceleratorWHPX {
+			// QEMU's Arm64 WHPX path uses the accelerator defaults for -M virt.
+			accel, cpu = "whpx", "host"
+		}
+		command = Command{Path: asset(b.QEMU), Cwd: stateDir, captureBoot: true, Args: []string{
+			"-L", inputs + "/firmware", "-machine", "virt", "-accel", accel, "-cpu", cpu, "-m", "512", "-smp", "2",
+			"-kernel", inputs + "/kernel", "-initrd", inputs + "/initrd",
+			"-append", "console=ttyAMA0 quiet net.ifnames=0 " + appendArg,
+			"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
+			"-netdev", network,
+			"-device", "virtio-net-device,netdev=guestnet",
+			"-drive", "file=data.img,format=raw,if=none,id=userdata",
+			"-device", "virtio-blk-device,drive=userdata,serial=amdl-data",
+			"-drive", "file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
+			"-device", "virtio-blk-device,drive=systemdisk,serial=amdl-system",
+		}}
+	} else {
+		network := "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:" + strconv.Itoa(port) + "-:12340"
+		if b.Isolated {
+			network += ",restrict=on"
+		}
+		accel, cpu := "tcg,tb-size=64", "max"
+		if accelerator == acceleratorWHPX {
+			// Use the configuration verified with this bundle's legacy PC devices.
+			// The Hyper-V in-kernel interrupt controller can stall their boot.
+			accel, cpu = "whpx,kernel-irqchip=off", "host"
+		}
+		command = Command{Path: asset(b.QEMU), Cwd: stateDir, captureBoot: true, Args: []string{
+			"-L", inputs + "/firmware", "-accel", accel, "-cpu", cpu, "-m", "512", "-smp", "2",
+			"-kernel", inputs + "/kernel", "-initrd", inputs + "/initrd",
+			"-append", "console=ttyS0 quiet net.ifnames=0 biosdevname=0 " + appendArg,
+			"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
+			"-nic", network,
+			"-drive", "file=data.img,format=raw,if=none,id=userdata",
+			"-device", "virtio-blk-pci,drive=userdata,serial=amdl-data",
+			"-drive", "file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
+			"-device", "virtio-blk-pci,drive=systemdisk,serial=amdl-system",
+		}}
 	}
-	accel, cpu := "tcg,tb-size=64", "max"
-	if accelerator == acceleratorWHPX {
-		// Use the configuration verified with this bundle's legacy PC devices.
-		// The Hyper-V in-kernel interrupt controller can stall their boot.
-		accel, cpu = "whpx,kernel-irqchip=off", "host"
-	}
-	command := Command{Path: asset(b.QEMU), Cwd: stateDir, captureBoot: true, Args: []string{
-		"-L", inputs + "/firmware", "-accel", accel, "-cpu", cpu, "-m", "512", "-smp", "2",
-		"-kernel", inputs + "/kernel", "-initrd", inputs + "/initrd",
-		"-append", "console=ttyS0 quiet net.ifnames=0 biosdevname=0 lite_args_b64=" + base64.StdEncoding.EncodeToString([]byte(guestArgs)),
-		"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
-		"-nic", network,
-		"-drive", "file=data.img,format=raw,if=none,id=userdata",
-		"-device", "virtio-blk-pci,drive=userdata,serial=amdl-data",
-		"-drive", "file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
-		"-device", "virtio-blk-pci,drive=systemdisk,serial=amdl-system",
-	}}
 	if b.ControlProtocol == 1 {
 		command.Args = append(command.Args, "-fw_cfg", "name=opt/amdl/control,file=control.secret")
 		if !b.Isolated && dnsPort > 0 && dnsPort <= 65535 {

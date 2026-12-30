@@ -9,13 +9,21 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const executable = path.resolve(__dirname, '../../electron/bin/amdl-desktop.exe');
-const commit = require('../../native-runtime/inputs.lock.json').wrapper.commit;
+const {normalizeNativeArch, qemuExecutable} = require('../../electron/native-arch');
+const {architectureSpec} = require('../../electron/build-native-runtime');
+const {verifyPeMachine} = require('../../electron/native-pe');
+const hostArch = normalizeNativeArch(process.arch);
 
-function fixture(t) {
+function fixture(t, architecture = hostArch) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-native-smoke-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const bundle = { schemaVersion: 1, wrapperCommit: commit, qemu: 'bin/qemu-system-x86_64.exe', firmware: 'firmware', kernel: 'guest/kernel', initramfs: 'guest/initrd', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/blank.img', files: {} };
-  for (const name of [bundle.qemu, `${bundle.firmware}/bios-256k.bin`, bundle.kernel, bundle.initramfs, bundle.systemDisk, bundle.dataTemplate]) {
+  const bundle = {
+    schemaVersion: 1, architecture, wrapperCommit: architectureSpec(architecture).wrapper.commit,
+    qemu: 'bin/' + qemuExecutable(architecture), firmware: 'firmware', kernel: 'guest/kernel',
+    initramfs: 'guest/initrd', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/blank.img', files: {},
+  };
+  const firmware = architecture === 'arm64' ? 'keymaps/en-us' : 'bios-256k.bin';
+  for (const name of [bundle.qemu, bundle.firmware + '/' + firmware, bundle.kernel, bundle.initramfs, bundle.systemDisk, bundle.dataTemplate]) {
     const bytes = Buffer.from(`SYNTHETIC-NONEXECUTABLE ${name}`);
     const destination = path.join(root, name);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -36,8 +44,20 @@ function execute(args, input = '') {
   });
 }
 
-test('native EXE checks synthetic resources without starting a guest or touching account state', () => {
+test.before(() => {
   assert.equal(process.platform, 'win32', 'this smoke verifies the Windows native executable');
+  verifyPeMachine(executable, hostArch);
+});
+
+test('native EXE rejects a synthetic bundle for the other architecture', (t) => {
+  const f = fixture(t, hostArch === 'arm64' ? 'amd64' : 'arm64');
+  const result = execute(['--check-only', '--manifest', f.manifest]);
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).code, 'native_bundle_invalid');
+  assert.equal(fs.existsSync(f.state), false);
+});
+
+test('native EXE checks synthetic resources without starting a guest or touching account state', () => {
   const result = execute(['--check-only', '--manifest', path.join(os.tmpdir(), 'amdl-nonexistent-bundle.json')]);
   assert.equal(result.status, 1);
   assert.equal(JSON.parse(result.stdout).code, 'native_bundle_missing');

@@ -44,10 +44,10 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   assert.deepEqual(prepare(root, {checkOnly:true}), {prepared:true,changed:0});
   assert.equal(modules('minimatch').length, 1);
   for (const [relative, entry] of modules('minimatch')) {
-    assert.equal(entry.version, '11.0.10');
+    assert.equal(entry.version, '11.0.25');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/minimatch\/-\/minimatch-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.10');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.25');
   }
   assert.ok(modules('glob').length > 0);
   for (const [relative,entry] of modules('glob')) {
@@ -58,10 +58,10 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   }
   assert.ok(modules('tar').length > 0);
   for (const [relative, entry] of modules('tar')) {
-    assert.equal(entry.version, '8.0.5');
+    assert.equal(entry.version, '8.2.3');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/tar\/-\/tar-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '8.0.5');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '8.2.3');
   }
   const spawn = modules('cross-spawn');
   assert.ok(spawn.length > 0);

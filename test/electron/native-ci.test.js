@@ -2,6 +2,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {testFiles, contract} = require('../../electron/native-ci');
 const release = require('../../electron/native-release');
@@ -66,6 +67,42 @@ test('verification and release pin Node 24 actions and explicit hosted runner ge
   }
 });
 
+test('Windows 11 ARM64 native offline CI records real host/toolchains and exercises the synthetic installer lifecycle', () => {
+  const text = fs.readFileSync(path.join(root, '.github/workflows/verify-arm64.yml'), 'utf8');
+  const pins = {
+    checkout: '3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'setup-go': 'b7ad1dad31e06c5925ef5d2fc7ad053ef454303e',
+    'setup-node': '949feb2413d6458794dcd2491c4babbbce0c15c1',
+    'upload-artifact': 'cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+  };
+  assert.deepEqual([...text.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['windows-11-arm']);
+  const actions = [...text.matchAll(/uses:\s+actions\/([\w-]+)@(\S+)/g)];
+  assert.deepEqual(actions.map(([, name]) => name), ['checkout', 'setup-go', 'setup-node', 'upload-artifact']);
+  for (const [, name, sha] of actions) assert.equal(sha, pins[name]);
+  assert.match(text, /node-version:\s+22\b/);
+  assert.match(text, /go-version:\s+'1\.25\.0'/);
+  for (const evidence of ['osArchitecture', 'nodeVersion', 'nodeArchitecture', 'goVersion', 'goOs', 'goArchitecture', 'arm64-host.json']) assert.ok(text.includes(evidence), evidence);
+  for (const test of ['native-dev.test.js', 'native-arch.test.js', 'native-build.test.js', 'native-packaging.test.js']) assert.ok(text.includes(test), test);
+  assert.match(text, /go test -count=1 \.\/internal\/nativeruntime \.\/cmd\/amdl-desktop/);
+  const steps = ['npm run build:native-backend', 'npm run build:native-service', 'go list -deps -test .',
+    'npm run test:native-backend', 'npm test', "go test -count=1 -json -run '^TestBundledAudioExportRoundTrip$' ."];
+  let previous = -1;
+  for (const step of steps) {
+    const index = text.indexOf(step);
+    assert.ok(index > previous, step);
+    previous = index;
+  }
+  assert.match(text, /GOPROXY: 'off'/);
+  assert.match(text, /TestBundledAudioExportRoundTrip\/44100/);
+  assert.match(text, /TestBundledAudioExportRoundTrip\/96000/);
+  assert.match(text, /if \(\$case -notin \$passes\).*throw/);
+  assert.match(text, /path: \|[\s\S]*\.artifacts\/ci\/arm64-audio\.json/);
+  assert.match(text, /synthetic-electron-installer-lifecycle\.cjs --prepare --arch arm64 --require-host arm64/);
+  assert.match(text, /synthetic-electron-installer-lifecycle\.cjs --run --offline --arch arm64 --require-host arm64/);
+  assert.match(text, /--prepare[^\n]+[\s\S]*node test\/native\/installer-arch-guard\.cjs/);
+  assert.doesNotMatch(text, /release:native|gh release|create_draft|Setup-arm64\.exe/);
+});
+
 test('release requires an explicit bounded immutable runtime asset', () => {
   const digest = 'a'.repeat(64);
   const metadata = {id:123, name:'amdl-native-runtime-ci.zip', state:'uploaded', size:400, digest:'sha256:' + digest};
@@ -74,6 +111,12 @@ test('release requires an explicit bounded immutable runtime asset', () => {
     assert.throws(() => release.assetIdentity({...metadata, ...changed}, '123', digest), /asset_identity_invalid/);
   }
   assert.throws(() => release.assetIdentity(metadata, '../123', digest), /asset_identity_invalid/);
+});
+test('release:native remains x64-only and explicitly rejects ARM64 preview runtimes', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'native-release-arm64-'));
+  t.after(() => fs.rmSync(directory, {recursive:true, force:true}));
+  fs.writeFileSync(path.join(directory, 'bundle.json'), JSON.stringify({architecture:'arm64', isolated:false, controlProtocol:1}));
+  assert.throws(() => release.verifyBundle(directory), /native_release_x64_only/);
 });
 const listing = entries => '7-Zip\n----------\n' + entries.map(([name, extra = '']) => `Path = ${name}\nSize = 1\nAttributes = A\n${extra}`).join('\n\n');
 test('release rejects unsafe, ambiguous, linked or oversized ZIP entries before extraction', () => {

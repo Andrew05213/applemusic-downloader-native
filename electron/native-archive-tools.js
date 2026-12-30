@@ -28,7 +28,7 @@ function prepare(root=ROOT){
  }
  if(hash(archive)!==lock.sha256)throw Error('native_archive_tool_identity_mismatch');
  const extracted=path.join(base,'unpack-'+crypto.randomUUID());
- run(path.join(root,'node_modules/7zip-bin/win/x64/7za.exe'),['x','-y','-o'+path.relative(root,extracted),path.relative(root,archive),'7z.exe','7z.dll','License.txt']);
+ run(require('7zip-bin').path7za,['x','-y','-o'+path.relative(root,extracted),path.relative(root,archive),'7z.exe','7z.dll','License.txt']);
  verify(extracted,lock);fs.mkdirSync(output);
  for(const name of Object.keys(lock.files))fs.copyFileSync(path.join(extracted,name),path.join(output,name),fs.constants.COPYFILE_EXCL);
  return verify(output,lock);

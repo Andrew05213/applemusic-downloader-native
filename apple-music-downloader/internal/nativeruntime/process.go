@@ -29,3 +29,10 @@ func processBootEvent(p Process) string {
 	}
 	return ""
 }
+
+func processGuestMachine(p Process) string {
+	if source, ok := p.(interface{ GuestMachine() string }); ok {
+		return source.GuestMachine()
+	}
+	return ""
+}

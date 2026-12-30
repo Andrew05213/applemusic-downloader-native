@@ -16,19 +16,22 @@ complete license clearance or a source offer; unresolved obligations remain.
 See docs/compliance/native-status.md in the source repository for the open
 corresponding-source, dependency and authorization review.
 
-The native runtime uses the Andrew05213/wrapper work branch at
-15fe0cb75b866e7460bf8d28d155e813a870e076, derived from
-WorldObservationLog/wrapper. The upstream MIT copyright and license are retained in
-the installer at resources/native-runtime/notices/wrapper-LICENSE. Local patches
-and input identities are recorded in native-runtime/inputs.lock.json and the
-runtime build evidence.
+The x64 native runtime uses Andrew05213/wrapper `work` at
+ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88. The ARM64 runtime uses Andrew05213/wrapper
+`windows-arm64` at a557c75126289fa43360167b889e58bb79c3eb8d together with the
+hash-pinned SyngUp/wrapper AArch64 Android runtime it consumes. Both Wrapper
+branches derive from WorldObservationLog/wrapper. The upstream MIT copyright and
+license are retained in the installer at resources/native-runtime/notices/
+wrapper-LICENSE. Local patches and input identities are recorded in
+native-runtime/inputs.lock.json and the runtime build evidence.
 
-QEMU 11.1.0, the Debian Linux kernel and BusyBox are included as runtime
-components. QEMU license texts are in the installer's resources/native-runtime/
-notices. A partial Debian Linux and BusyBox source package is provided with
-the 1.0.0 release; it does not contain QEMU corresponding source. The exact
-corresponding source, build inputs and associated notices still require review;
-this notice does not itself satisfy source-distribution obligations.
+QEMU (11.1.0 on x64, 11.2.0 on ARM64), Debian Linux kernels and BusyBox are
+included as runtime components. QEMU license texts are in the installer's
+resources/native-runtime/notices. A partial Debian Linux and BusyBox source
+package is provided with the 1.0.0 release; it does not contain QEMU
+corresponding source. The exact corresponding source, ARM64 runtime materials,
+build inputs and associated notices still require review; this notice does not
+itself satisfy source-distribution obligations.
 
 cJSON (copyright 2009-2017 Dave Gamble and contributors, MIT) and Dobby
 (Apache-2.0) are linked into Lite. Their license texts are included under

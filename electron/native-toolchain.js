@@ -40,7 +40,7 @@ function ensureToolchain(options={}){
   verifyEvidence(receipt,root);
   const identity=JSON.parse(run('docker',['image','inspect',receipt.imageID,'--format','{{json .}}'],{capture:true,cwd:root}));
   if(identity.Id!==receipt.imageID||identity.Os!=='linux'||identity.Architecture!=='amd64'||identity.Config?.Labels?.['io.amdl.toolchain.definition']!==expected.definitionSHA256)throw Error('native_toolchain_image_mismatch');
-  const resolved=JSON.parse(run('docker',['run','--rm','--network=none',receipt.imageID,'cat','/toolchain/resolved.json'],{capture:true,cwd:root}));
+  const resolved=JSON.parse(run('docker',['run','--platform='+expected.platform,'--rm','--network=none',receipt.imageID,'cat','/toolchain/resolved.json'],{capture:true,cwd:root}));
   if(resolved.schemaVersion!==1||resolved.inputsSHA256!==expected.files['inputs.lock.json']||resolved.baseImage!==expected.baseImage||resolved.platform!=='linux/amd64')throw Error('native_toolchain_image_mismatch');
   return receipt;
  }

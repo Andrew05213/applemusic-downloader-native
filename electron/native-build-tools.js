@@ -13,7 +13,7 @@ async function prepareWindowsTools(){
  if(!archive){const response=await fetch(URL,{signal:AbortSignal.timeout(120000)});if(!response.ok)throw new Error('native_windows_tool_download_failed');const data=Buffer.from(await response.arrayBuffer());if(crypto.createHash('sha512').update(data).digest('hex')!==SHA512)throw new Error('native_windows_tool_identity_mismatch');archive=path.join(cache,'winCodeSign-2.6.0.7z');fs.writeFileSync(archive,data,{flag:'wx'});}
  if(digest(archive)!==SHA512)throw new Error('native_windows_tool_identity_mismatch');
  const stage=path.join(cache,'extract-'+crypto.randomUUID());
- const result=spawnSync(path.join(ROOT,'node_modules/7zip-bin/win/x64/7za.exe'),['x','-y',archive,'-o'+stage,'-xr!darwin','-xr!linux','-xr!.DS_Store'],{shell:false,windowsHide:true,stdio:'inherit'});
+ const result=spawnSync(require('7zip-bin').path7za,['x','-y',archive,'-o'+stage,'-xr!darwin','-xr!linux','-xr!.DS_Store'],{shell:false,windowsHide:true,stdio:'inherit'});
  if(result.error||result.status!==0||!fs.existsSync(path.join(stage,'rcedit-x64.exe'))||fs.existsSync(path.join(stage,'darwin')))throw new Error('native_windows_tool_extract_failed');
  fs.writeFileSync(path.join(stage,'native-build-tool.json'),JSON.stringify({url:URL,sha512:SHA512,windowsOnly:true})+'\n',{flag:'wx'});
  const {tree,verifyCache}=require('./native-nsis-tools');

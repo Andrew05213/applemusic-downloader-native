@@ -16,7 +16,13 @@ test('staging rejects missing or substituted tools',t=>{
 test('stages only pinned tools and their notices', {skip:!fs.existsSync(bundled)}, t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'amdl-audio-stage-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const arch=audio.verify(bundled);
   audio.stage(bundled,dir);
-  assert.deepEqual(fs.readdirSync(dir).sort(),['LICENSE','README.txt','ffmpeg.exe','ffprobe.exe']);
+  assert.deepEqual(fs.readdirSync(dir).sort(),Object.keys(audio.VARIANTS[arch].members).sort());
   audio.verify(dir);
+});
+test('ARM64 audio tools pin native winarm64 FFmpeg binaries and license',()=>{
+  assert.equal(audio.VARIANTS.arm64.archiveHash,'aacf1a4bb73a3da118361d0a7e02dc9a3ebbd805b9218994b1a1cfad2579b73f');
+  assert.deepEqual(Object.keys(audio.VARIANTS.arm64.members).sort(),['LICENSE.txt','ffmpeg.exe','ffprobe.exe']);
+  assert.match(audio.VARIANTS.arm64.url,/winarm64-gpl-9\.1\.zip$/);
 });

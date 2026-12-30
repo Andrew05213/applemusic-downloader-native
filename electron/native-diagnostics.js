@@ -9,7 +9,7 @@ for (const stage of runtimeStages) STAGES.add(stage);
 for (const code of runtimeCodes) CODES.add(code);
 const exitCodeValid = code => Number.isInteger(code) && code >= 0 && code <= 0xffffffff;
 const fallbackCodes = new Set(['native_process_start_failed','native_guest_exited','native_guest_not_ready']);
-const guestBootEvents = new Set('init_start modules_ready network_ready state_mounted service_start dev_mount_failed proc_mount_failed sys_mount_failed run_mount_failed module_load_failed loopback_failed network_device_missing network_address_failed network_route_failed state_device_missing disk_serial_missing disk_mode_missing disk_identity_invalid system_mount_failed system_mode_invalid system_lite_missing data_mount_failed data_mode_invalid ca_bundle_missing control_capability_missing control_capability_copy_failed control_capability_permissions_failed service_exited'.split(' '));
+const guestBootEvents = new Set('init_start modules_ready network_ready state_mounted service_start dev_mount_failed proc_mount_failed sys_mount_failed run_mount_failed module_load_failed machine_mismatch loopback_failed network_device_missing network_address_failed network_route_failed state_device_missing disk_serial_missing disk_mode_missing disk_identity_invalid system_mount_failed system_mode_invalid system_lite_missing data_mount_failed data_mode_invalid ca_bundle_missing control_capability_missing control_capability_copy_failed control_capability_permissions_failed service_exited'.split(' '));
 function safeRuntime(input) {
  if (!['stopped','starting','ready','stopping','failed','unavailable'].includes(input?.phase)) return undefined;
  const {phase, stage, code, authState, processExitCode, guestBootEvent, accelerator, acceleratorFallback} = input;
@@ -20,6 +20,7 @@ function safeRuntime(input) {
   ...((phase==='failed'||phase==='unavailable')&&runtimeCodes.has(code) ? {code} : {}),
   ...(['checking','needs_login','authenticating','needs_2fa','needs_interaction','authenticated','unverified'].includes(authState) ? {authState} : {}),
   ...(['whpx','tcg'].includes(accelerator) ? {accelerator} : {}),
+  ...(['aarch64','x86_64'].includes(input.guestMachine) ? {guestMachine:input.guestMachine} : {}),
   ...(fallbackCodes.has(acceleratorFallback) ? {acceleratorFallback} : {}),
   ...(phase==='failed'&&stage==='runtime_boot'&&guestBootEvents.has(guestBootEvent) ? {guestBootEvent} : {}),
   ...(phase==='failed'&&((stage==='runtime_boot'&&code==='native_guest_exited')||stage==='desktop_service')&&exitCodeValid(processExitCode) ? {processExitCode} : {})};

@@ -41,9 +41,9 @@
         if (result.error === 'limited') message.textContent = 'GitHub 暂时限制了请求，请稍后再试。';
         else if (result.error) throw Error('update_unavailable');
         else if (result.version) {
-          message.textContent = '发现新版本 ' + result.version;
+          message.textContent = '发现新版本 ' + result.version + '，请下载 ' + result.installer;
           open.hidden = false;
-        } else message.textContent = '当前已是最新版本。';
+        } else message.textContent = '当前架构暂无可用更新。';
       } catch { message.textContent = '无法连接 GitHub，请检查网络后重试。'; }
       finally { check.disabled = false; check.removeAttribute('aria-busy'); }
     };

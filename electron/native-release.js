@@ -64,10 +64,13 @@ function sevenZip() {
   return path.join(ROOT, 'node_modules/7zip-bin/win/x64/7za.exe');
 }
 function verifyBundle(bundle) {
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'bundle.json'), 'utf8')); }
+  catch { throw Error('native_bundle_source_stale'); }
+  if ((manifest.architecture || 'amd64') !== 'amd64') throw Error('native_release_x64_only');
   const build = verifyBundleSources(bundle);
-  const manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'bundle.json'), 'utf8'));
   if (manifest.isolated !== false || manifest.controlProtocol !== 1 ||
-      JSON.stringify(manifest) !== JSON.stringify(makeManifest(bundle, {isolated:false}))) throw Error('native_network_bundle_invalid');
+      JSON.stringify(manifest) !== JSON.stringify(makeManifest(bundle, {isolated:false, arch:'amd64'}))) throw Error('native_network_bundle_invalid');
   // Reject symlinks even in evidence; the runtime verifier hashes payload trees.
   walk(bundle);
   return build;

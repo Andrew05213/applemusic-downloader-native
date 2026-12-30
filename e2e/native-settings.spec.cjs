@@ -45,12 +45,21 @@ test('appearance persists without saving download preferences and updates are op
  await page.screenshot({path:info.outputPath('settings.png'),animations:'disabled'});
  const check=page.getByRole('button',{name:'检查更新'});
  const open=page.getByRole('button',{name:/查看发布页/});
- for(const [result,copy] of [[{error:'limited'},'稍后再试'],[{version:null},'已是最新'],[{version:'1.1.0-beta.2'},'新版本 1.1.0-beta.2']]){
+ const version='1.1.0-beta.2';
+ const x64='AppleMusicDownloader-'+version+'-Setup.exe';
+ const arm64='AppleMusicDownloader-'+version+'-Setup-arm64.exe';
+ for(const [result,copy] of [
+   [{error:'limited'},'稍后再试'],
+   [{version,installer:x64},'新版本 '+version+'，请下载 '+x64],
+   [{version:null,installer:null},'当前架构暂无可用更新'],
+   [{version,installer:arm64},'新版本 '+version+'，请下载 '+arm64]
+ ]){
    await check.click();
    await expect(check).toBeDisabled();
    await expect(open).toBeHidden();
    await page.evaluate(v=>settingsFixture.finishCheck(v),result);
    await expect(page.locator('#update-message')).toContainText(copy);
+   await expect(open).toBeVisible({visible:!!result.version});
  }
  await open.click();
  expect(await page.evaluate(()=>settingsFixture.opened)).toBe(true);

@@ -51,7 +51,7 @@ test('toolchain builds only whitelisted context files and binds cache to immutab
    fs.writeFileSync(args[args.indexOf('--iidfile')+1],imageID);return '';
   }
   if(args[0]==='image')return JSON.stringify({Id:imageID,Os:'linux',Architecture:'amd64',Config:{Labels:{'io.amdl.toolchain.definition':expected.definitionSHA256}}});
-  if(args[0]==='run'){assert(args.includes('--network=none'));assert(args.includes(imageID));return JSON.stringify({schemaVersion:1,inputsSHA256:expected.files['inputs.lock.json'],baseImage:expected.baseImage,platform:'linux/amd64'});}
+  if(args[0]==='run'){assert(args.includes('--platform=linux/amd64'));assert(args.includes('--network=none'));assert(args.includes(imageID));return JSON.stringify({schemaVersion:1,inputsSHA256:expected.files['inputs.lock.json'],baseImage:expected.baseImage,platform:'linux/amd64'});}
   throw Error('unexpected Docker command');
  }
  assert.equal(ensureToolchain({repositoryRoot:root,runner}).imageID,imageID);

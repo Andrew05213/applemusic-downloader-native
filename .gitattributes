@@ -54,6 +54,7 @@ LICENSE text eol=lf
 docs/legacy/NOTICE-v1 text eol=lf
 third-party-licenses/*-LICENSE text eol=lf
 native-runtime/init text eol=lf
+native-runtime/init-arm64 text eol=lf
 .gitignore text eol=lf
 
 # Never run binary runtime inputs through line-ending normalization.

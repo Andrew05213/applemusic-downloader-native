@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Andrew05213/applemusic-downloader-native/actions/workflows/verify.yml"><img alt="Native Verify" src="https://img.shields.io/github/actions/workflow/status/Andrew05213/applemusic-downloader-native/verify.yml?branch=main&style=flat-square&label=Native%20Verify&labelColor=2B3245"></a>
-  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-4B67B4?style=flat-square&labelColor=2B3245"></a>
+  <a href="https://github.com/Andrew05213/applemusic-downloader-native/releases/latest"><img alt="Windows x64 / ARM64 preview" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64%20preview-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="LICENSE"><img alt="许可证 Apache-2.0" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-Apache--2.0-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="https://github.com/Andrew05213/applemusic-downloader-native/issues"><img alt="问题反馈" src="https://img.shields.io/badge/%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88-GitHub%20Issues-4B67B4?style=flat-square&logo=github&logoColor=white&labelColor=2B3245"></a>
   <a href="https://qun.qq.com/universal-share/share?ac=1&amp;authKey=aRFZEm8UHKTmbnDbXMIS9Pb71v0OtSxD%2FEnrQXar%2Bg3%2FkZfYZQKMVCRleIwcV13Q&amp;busi_data=eyJncm91cENvZGUiOiIxMTMxMjc3MDM2IiwidG9rZW4iOiJubVVESUNBODJRSkQ3Q2xMK2VpZWtudjFaNEFlNkloc3ZNVGlaT2hvVWZCVzkwYWJ6MU9ocWJwRExFcFFPQWZzIiwidWluIjoiMzEyOTk0NjcwMSJ9&amp;data=CPyNCmgNvrBf-z0RY3PcYqswhr2yYWEGmBocySkcnBszLAjpuZckyrAk9wups58lj6uLA26mDcYhj1Q9TjhHNw&amp;svctype=4&amp;tempid=h5_group_info"><img alt="QQ 群 1131277036" src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1131277036-4B67B4?style=flat-square&logo=qq&logoColor=white&labelColor=2B3245"></a>
@@ -24,6 +24,18 @@
 安装包未签名，Windows 可能显示未知发布者提示。请核对下载来源和对应版本的 SHA-256，不要为安装而关闭系统安全防护。
 
 运行安装器并选择安装位置。首次启动时，按提示登录 Apple 账号。如需双重认证，请在受信任设备上批准登录，再回到下载器输入六位验证码。详见[使用指南](docs/USER-GUIDE.md) · [历史版本](https://github.com/Andrew05213/applemusic-downloader-native/releases)。
+
+### Windows 11 ARM64（测试预览）
+
+x64 和 ARM64 共用安装标识。本分支新构建的安装器会阻止跨架构覆盖，也会在无法识别已注册主程序时停止。请优先使用同架构安装包。若要切换架构，请先备份数据并卸载原版。旧安装器可能没有这项保护。
+
+本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可由 GitHub Actions 的 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，分别提供 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）及 `native-arm64-offline-upgrade`（[跨版本离线升级验收包](docs/testing/woa-device.md)），均保留 7 天。该预览不创建标签、草稿或 Release。
+
+它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
+
+ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)，使用 AArch64 Wrapper Lite/AArch64 Android 运行时。在 Windows 11 ARM64 上优先尝试 WHPX（需要 24H2 及后续更新并启用 Windows Hypervisor Platform），不可用或启动失败时自动回退到 TCG。x64 构建机可用 x64 QEMU 的 `aarch64` 系统模拟完成 guest 启动冒烟，但真实 ARM64 Windows 的 WHPX、账号登录与下载仍需在 ARM64 实机验收。
+
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。随后在独立 ARM64 运行器上验证[完整安装、跨版本升级、双版本 TCG 启动及卸载](docs/testing/README.md#完整安装器与-tcg-验收)。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
 
 ## 界面与快速上手
 
@@ -53,7 +65,7 @@
 ## 1.1.0-beta.2 新功能
 
 - **浅色与深色模式**：在「设置与状态 → 外观」切换主题。启动页、登录窗口和主界面都会记住你的选择。
-- **检查更新**：在「设置与状态」顶部查看当前版本，点击「检查更新」查询 GitHub 上的新版本。发现更新后可打开发布页，不会自动安装。
+- **检查更新**：点击「检查更新」查询 GitHub Releases。应用按当前安装的架构筛选同版本安装包和 `.exe.sha256`，并提示要下载的文件名。x64 版在 ARM64 设备上运行时仍查询 x64 更新。点击「查看发布页」后需自行下载、核对校验值并安装。
 - **同步歌词**：当前行更醒目，长音高亮和快速换行更平滑。有逐字时间时按字高亮，只有逐行时间时按行同步。
 - **播放页窗口按钮**：右上角的最小化、最大化和关闭按钮使用透明背景，收起播放页后恢复当前主题的配色。
 
@@ -83,11 +95,13 @@ npm ci
 npm test
 npm run doctor:native
 npm run dev:native
-# 构建本地安装包，不上传
+# 构建本地 x64 安装包，不上传
 npm run package:native
+# 本地测试预览：在 Windows x64 上交叉构建 ARM64 包，或在 ARM64 实机构建（不进入发行流程）
+npm run package:native:arm64
 ```
 
-运行与打包需 Windows x64 和已就绪的 Docker Linux 引擎；所需工具链会从公开锁定输入构建，不依赖维护者本机镜像。首次完整准备及环境检查见[从 clone 到运行与打包](docs/development/README.md)，跨平台验证见[测试指南](docs/testing/README.md)。
+运行与打包需 Windows x64 或 Windows 11 ARM64，以及已就绪的 Linux 容器 Docker 引擎；所需工具链会从公开锁定输入构建，不依赖维护者本机镜像。首次完整准备及环境检查见[从 clone 到运行与打包](docs/development/README.md)，跨平台验证见[测试指南](docs/testing/README.md)。
 
 新贡献者可先看[维护与贡献入口](CONTRIBUTING.md)。旧版预编译运行文件已迁至独立 Release 附件，日常 Native 开发无需下载；完整 Git 历史仍包含旧文件，浅克隆可避免下载这些历史二进制。
 
@@ -104,7 +118,7 @@ npm run package:native
 ## 直接上游
 
 - [zhaarey/apple-music-downloader](https://github.com/zhaarey/apple-music-downloader)：本项目下载器的直接上游，原始脚本署名 Sorrow。
-- [Andrew05213/wrapper（Wrapper Lite 维护分支）](https://github.com/Andrew05213/wrapper)：提供 Lite 服务。正式版 1.0.5 使用 [a8fb29e](https://github.com/Andrew05213/wrapper/commit/a8fb29e78e078b4d73c07995af62410b1802fd31)，预发布版 1.1.0-beta.2 使用 [ce4f10c](https://github.com/Andrew05213/wrapper/commit/ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88)。当前源码使用的版本见[运行组件锁定清单](native-runtime/inputs.lock.json)。项目源自 [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper)，保留上游 [MIT License](https://github.com/WorldObservationLog/wrapper/blob/2fd7e0eaef081f93cf687428b965674937832ba4/LICENSE) 声明。
+- [Andrew05213/wrapper（Wrapper Lite 维护分支）](https://github.com/Andrew05213/wrapper)：提供 Lite 服务。x64 构建锁定 `work` 分支的 [ce4f10c](https://github.com/Andrew05213/wrapper/commit/ce4f10cbd1f9c926b8dd9b8a1719be1c8e182a88)；Windows ARM64 构建锁定 [`windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)的 [a557c75](https://github.com/Andrew05213/wrapper/commit/a557c75126289fa43360167b889e58bb79c3eb8d)，并复用其锁定的 AArch64 运行时。当前源码使用的版本见[运行组件锁定清单](native-runtime/inputs.lock.json)。项目源自 [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper)，保留上游 [MIT License](https://github.com/WorldObservationLog/wrapper/blob/2fd7e0eaef081f93cf687428b965674937832ba4/LICENSE) 声明。
 
 感谢上述项目的作者与贡献者。各上游代码保留其原有版权和适用许可；版本及许可记录见[上游来源](docs/UPSTREAMS.md)。
 

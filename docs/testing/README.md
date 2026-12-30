@@ -58,6 +58,65 @@ go -C apple-music-downloader test -race ./internal/motionartwork
 
 CI 还用开发工具生成 4 秒、120 帧的合成 H.264/fMP4 HLS 输入，经原生下载器导出后完整解码；这项测试不使用账号或商业视频。`TestDownloadGeneratedArtworkFixture` 通过 `AMDL_ARTWORK_FIXTURE` 指定输入目录（内含 `index.m3u8`），可通过 `AMDL_ARTWORK_OUTPUT` 指定导出文件。未提供夹具时该项跳过，常规回归不受影响。生成和验证命令见 `.github/workflows/verify.yml`。
 
+## ARM64 guest 冒烟
+
+`npm run package:native:arm64` 生成的 ARM64 runtime 包含 `vmlinuz`、`initramfs.cpio.zst`、`system.qcow2`、`data.img` 和 ARM64 清单。可在 Windows x64 开发机上用 x64 QEMU 的 `qemu-system-aarch64.exe` 以 TCG 启动同一个 ARM64 guest；在 Windows 11 ARM64 上则直接使用 runtime 中的 ARM64 QEMU：
+
+```powershell
+node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> --qemu <qemu-system-aarch64.exe>
+```
+
+脚本限制外网访问，使用数据盘副本与随机能力密钥。仅冒烟测试通过 fw_cfg 要求 guest 在临时目录启动 Lite 的 `--offline-status` 模式。检查本地 `/status` 成功且地区为空、Lite 正常退出后，串口才报告 `lite_offline_ready`。随后还需验证 guest agent 的认证 `/status` 返回 `controlProtocol: 1` 和 `needs_login`。两个检查必须在 TCG 的 60 秒启动预算内完成，单独收到 agent 响应不能通过。ARM64 云端预览打包前也运行该检查，结果记录在 `offlineSmoke`。这不代替物理 Windows ARM64 的 WHPX、账号登录、播放或下载验收。
+
+## Windows ARM64 原生离线 CI
+
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 托管 runner 上原生运行，并把实际 `OSArchitecture`、Node 版本/`process.arch`、Go 版本/`GOOS`/`GOARCH` 写入 `arm64-host.json` 证据 artifact。任何一项不是 ARM64 原生执行时，该步骤直接失败；它不使用交叉编译结果或 Wrapper 的 TCG guest 冒烟冒充桌面应用真机验收。
+
+工作流先构建原生后端和服务，准备锁定的 ARM64 FFmpeg、FFprobe 及 Go 测试依赖。随后 `npm run test:native-backend` 在空 `PATH` 下检查后端 PE 架构、同架构资源、异架构拒绝和篡改检测。使用合成清单，不启动 guest。
+
+`TestBundledAudioExportRoundTrip` 关闭 Go 模块下载，用随包工具生成 44.1 kHz/16 位和 96 kHz/24 位 ALAC 音频，实际转为 FLAC 和 MP3。测试会核对 FLAC 解码后的 PCM、MP3 码率、元数据及损坏文件检测。工作流要求 Go JSON 输出中主测试和两组子测试均通过，缺失或跳过任一项都会失败。通过记录写入 `arm64-audio.json`。
+
+准备好锁定版本的 NSIS 后，`test/native/installer-arch-guard.cjs` 会分别编译 x64 和 ARM64 的安装保护逻辑。测试使用合成 PE 文件和模拟的注册信息，不写注册表。它检查空目录、同架构升级、双向跨架构覆盖、改选安装目录和无法识别的旧版。拦截时静默进程应返回 `1638`，后续安装步骤不会执行。
+
+工作流还运行原生架构单测、通用 PE machine 校验、安装器审计逻辑测试，以及 `test/native/synthetic-electron-installer-lifecycle.cjs`。后者使用随机包名的合成 Electron 45 应用和 `data:` 本地页面（CSP/`webRequest` 禁止外部请求），静默安装 v1.0.0、启动并检查 Electron 进程架构与渲染标记，再覆盖安装 v1.1.0、再次启动并在卸载后确认安装目录被移除；同时用锁定 7-Zip 解开 NSIS 的 `app-arm64.7z` 核对应用 PE 架构。工具下载只发生在准备步骤，离线步骤缺少本地工具会直接失败。
+
+```powershell
+node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64
+node test/native/installer-arch-guard.cjs
+node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64
+```
+
+安装、升级和卸载使用合成应用、临时用户资料和临时安装目录。完整下载器的离线启动检查在下方的 Beta Preview 中执行。
+
+## ARM64 云端 Beta Preview 构建
+
+`.github/workflows/preview-arm64.yml` 只接受 `codex/windows-arm64-native` 分支推送或注册后的手动调度，权限固定为 `contents: read`；同一 ref 上出现新提交时会取消被取代的预览运行。它先复用 `Native Verify` 与 `Native ARM64 Offline Verify`，然后在 `ubuntu-24.04` 从锁文件构建当前提交的 AArch64 guest，并以独立回执哈希和精确 artifact ID 传到同次运行的 `windows-11-arm` 任务。Windows 任务确认 Node `process.arch`、Go 宿主工具链和提交身份均为 ARM64/一致后才调用现有的 `dist-native`，最后检查架构、文件名、SHA-256 并解包审计完整安装器。
+
+审计通过后，`test/native/native-electron-live.cjs --packaged --startup-only` 从安装器解包目录启动实际应用。测试使用临时用户资料和经过哈希复核的运行时副本，仅将副本清单的 `isolated` 改为 `true`。它核对 ARM64 Electron、应用版本、ASAR、主窗口、启动日志和本地服务，确认 AArch64 guest 已就绪、会话为 `needs_login` 且登录窗口可见后退出。测试不填写账号，不请求媒体。失败会阻止预览安装器上传。
+
+构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希，以及只含验收结果的 `packagedSmoke`。`native-arm64-beta-preview` 仅含安装器、`.sha256` 和该证据。另一个产物 `native-arm64-offline-upgrade` 提供[跨版本离线验收 ZIP](woa-device.md) 和 SHA-256。两者保留 7 天，均不包含原始日志或未打包目录。工作流不创建标签、草稿或 Release。
+
+### 完整安装器与 TCG 验收
+
+Beta Preview 上传升级包后，`woa-tcg` 在独立的 `windows-11-arm` 托管运行器上按同次运行的产物 ID 下载 ZIP，并将实际摘要与构建任务输出、校验文件逐一比对。依赖准备和产物传输需要网络。测试应用使用隔离的 Guest 和临时用户资料，停在未登录界面，不使用账号或请求媒体。工作流不会关闭运行器的网络或修改 Windows 虚拟化功能。
+
+任务依次安装低版本完整 NSIS 包、从安装目录启动、原地升级到当前版、再次启动并卸载。两次启动均检查真实 ARM64 应用、ASAR 摘要、运行时清单和 AArch64 Guest。升级前后与卸载后会核对测试标记及数据盘的文件标识和大小。发现已有安装、错误的卸载路径、非预期加速器、数据丢失或卸载残留时，验收失败。
+
+查看 `native-arm64-installer-tcg-evidence` 中的 `woa-ci-tcg.json`，保留 7 天。安装测试开始后即使失败也会尝试上传报告。验收包上传发生在测试之前，需单独核对本任务的结论。
+
+| 字段 | 托管任务通过条件 |
+| --- | --- |
+| `mode`、`status` | 分别为 `ci-tcg`、`passed` |
+| `launches` | 两个版本均为 `tcg`、无回退、`ready`、`needs_login`，账号和媒体请求计数为零 |
+| `upgrade`、`profilePreserved`、`uninstall` | 分别为 `passed`、`true`、`removed` |
+| `acceleration` | `tcg` 为 `passed`，`whpx` 和 `fallback` 均为 `not_run` |
+
+物理 ARM64 设备仍需验证 WHPX 启动和 WHPX 失败后自动回退到 TCG。若托管运行器的加速能力发生变化，实际启动走 WHPX 或发生回退都会使直接 TCG 验收失败。
+
+## Windows ARM64 实机离线验收
+
+见[实机准备、运行和报告判读](woa-device.md)。`npm run test:woa-device` 使用完整安装器验证安装、跨版本升级和卸载，并分别检查 WHPX 启动、受控超时后回退到 TCG。默认只预检，传入 `--run` 才安装。单包测试或仅能直接启动 TCG 的主机会报告未完成。
+
 ## 打包应用验收
 
 构建后使用以下工具和参数：

@@ -12,7 +12,7 @@ var guestBootEvents = map[string]bool{
 	"init_start": false, "modules_ready": false, "network_ready": false,
 	"state_mounted": false, "service_start": false,
 	"dev_mount_failed": true, "proc_mount_failed": true, "sys_mount_failed": true,
-	"run_mount_failed": true, "module_load_failed": true, "loopback_failed": true,
+	"run_mount_failed": true, "module_load_failed": true, "machine_mismatch": true, "loopback_failed": true,
 	"network_device_missing": true, "network_address_failed": true, "network_route_failed": true,
 	"disk_serial_missing": true, "disk_mode_missing": true, "disk_identity_invalid": true,
 	"system_mount_failed": true, "system_mode_invalid": true, "system_lite_missing": true, "data_mode_invalid": true,
@@ -28,6 +28,7 @@ type bootLog struct {
 	oversize bool
 	event    string
 	terminal bool
+	machine  string
 }
 
 func (b *bootLog) Write(data []byte) (int, error) {
@@ -60,6 +61,13 @@ func (b *bootLog) consume(line []byte) {
 	if !ok {
 		return
 	}
+	switch string(value) {
+	case "machine=aarch64", "machine=x86_64":
+		if b.machine == "" {
+			b.machine = string(value[len("machine="):])
+		}
+		return
+	}
 	if code, legacy := bytes.CutPrefix(value, []byte("service_exit=")); legacy {
 		// Older guests report the shell's numeric exit status. It is not
 		// the QEMU process status; record only a fixed event for either form.
@@ -80,4 +88,13 @@ func (b *bootLog) result() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.event
+}
+
+func (b *bootLog) guestMachine() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.machine
 }

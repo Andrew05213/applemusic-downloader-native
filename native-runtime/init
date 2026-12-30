@@ -9,7 +9,10 @@ fail() {
   exit 1
 }
 echo '[amdl-guest] init_start'
-/bin/busybox mkdir -p /dev /proc /sys /run /data
+machine=$(/bin/busybox uname -m)
+echo "[amdl-guest] machine=$machine"
+test "$machine" = x86_64 || fail machine_mismatch
+/bin/busybox mkdir -p /dev /proc /sys /run /data /system
 /bin/busybox mount -t devtmpfs devtmpfs /dev || fail dev_mount_failed
 /bin/busybox mount -t proc proc /proc || fail proc_mount_failed
 /bin/busybox mount -t sysfs sysfs /sys || fail sys_mount_failed

@@ -1,6 +1,6 @@
 # 从 clone 到运行与打包
 
-本指南面向 Windows x64。只需要标准开发工具，不需要旧仓库、维护者的 Docker 镜像、账号目录或已有 runtime。
+本指南面向 Windows x64 和 Windows 11 ARM64。只需要标准开发工具，不需要旧仓库、维护者的 Docker 镜像、账号目录或已有 runtime。Windows x64 开发机也可以交叉构建 ARM64 安装包。
 
 ## 1. 安装前置工具
 
@@ -60,6 +60,31 @@ npm run package:native
 首次打包还会从锁定来源预取 WinCodeSign、NSIS 及 NSIS resources，并核对归档和解包内容；传输失败会重试。无需从维护者机器复制 electron-builder 缓存。
 
 安装包未签名。正式发行还需[发布审核](../RELEASE.md)，不能把打包成功视为授权、真实账号或覆盖安装验收已完成。
+
+### Windows ARM64 测试预览构建（本地与云端）
+
+ARM64 构建复用同一套 Go/Electron 界面，但会交叉编译 ARM64 后端与服务，组装 AArch64 Wrapper Lite guest，并使用 ARM64 Electron、ARM64 QEMU 与 winarm64 FFmpeg/FFprobe。它只用于测试预览，不属于当前发行流程：`release:native`、Native Release 和 Native Cloud Release 仍仅支持 Windows x64，且会拒绝 ARM64 runtime。可在 Windows x64 上执行：
+
+```powershell
+npm test
+npm run package:native:arm64
+```
+
+本地预览打包入口会在 `.artifacts/installers/<版本>-<唯一标识>/` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 SHA-256 和 `native-build-evidence.json`；`native-package.json` 与安装器审计会检查主程序、服务端、FFmpeg/FFprobe、QEMU 和 guest 的架构身份。在 Windows ARM64 实机上也可运行 `npm run setup:native:arm64` / `npm run dev:native:arm64`；x64 主机只能交叉构建，不能直接运行 ARM64 应用。发行架构边界见[发行指南](../RELEASE.md#发行架构范围当前)。
+
+没有本地 Docker 时，可通过 GitHub Actions 的 `Native ARM64 Beta Preview`（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）构建。`ubuntu-24.04` 任务只按锁文件编译 AArch64 guest 并通过同次运行的 artifact ID 传回；`windows-11-arm` 任务要求 Node、Go 和宿主均为 ARM64，执行 `npm ci`、完整安装器构建与解包审计，并记录实际 Node/Go/宿主身份。产物 `native-arm64-beta-preview` 只包含 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 `.sha256` 和 `native-arm64-preview-evidence.json`，保留 7 天。随后 `npm run package:woa-upgrade` 生成独立的 [WoA 离线升级验收包](../testing/woa-device.md)，作为 `native-arm64-offline-upgrade` 保留 7 天。工作流不创建标签、草稿或 Release，x64 发行范围不变。
+
+ARM64 guest 构建输入、SyngUp AArch64 运行时、Debian arm64 内核和 BusyBox 均由 `native-runtime/inputs.lock.json` 的 `arm64` 节锁定。Docker 构建阶段仍使用 `linux/amd64` 工具链容器，使用 NDK r23b 的 `aarch64-linux-android22-clang++` 编译 Lite；Windows 阶段复用固定 x64 `qemu-img.exe` 生成架构无关的压缩 QCOW2 系统盘。
+
+Windows 11 ARM64 上默认优先尝试 WHPX，失败时自动回退到 TCG；可用 x64 QEMU 的 `aarch64` 模拟器执行 guest 冒烟：
+
+```powershell
+node test/native/native-arm64-guest-smoke.cjs <runtime目录> --qemu <qemu-system-aarch64.exe>
+```
+
+该冒烟在 60 秒内依次验证 AArch64 内核、`virtio-mmio`、只读系统盘、数据盘、Lite 离线服务和 guest agent。物理 Windows ARM64 的 WHPX、真实账号登录、播放和下载仍需在 ARM64 实机验收。
+
+ARM64 内核和 BusyBox 按 Debian 快照文件标识获取；运行材料使用固定 GitHub 附件 ID，不跟随上游的 latest 标签。所有输入仍校验锁定的 SHA-256。若上游删除该附件，可将已保存且哈希一致的文件放入 `.tmp-v2-native/cache/`，文件名采用锁文件的 `arm64.rootfs.cacheName`。
 
 ## 工具链如何取得
 
@@ -129,9 +154,9 @@ npm run dist:native
 
 构建依赖中的 `semver` 分别使用 5.7.3、6.3.2 和 7.8.6。仅对 `app-builder-lib` 的 `~7.7.3` 限制做定向覆盖，避免为修复 [范围解析问题](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 降级打包工具。上游放宽版本范围后可移除该覆盖。
 
-依赖覆盖锁定真实上游 `minimatch 11.0.10`、`glob 14.0.7` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
+依赖覆盖锁定真实上游 `minimatch 11.0.25`、`glob 14.0.7` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
 
-electron-builder 和 node-gyp 仍声明使用 tar 7；该版本线受[解包公告](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6)影响，所以把它们的 tar 7 依赖覆盖到 `tar 8.0.5`（Node.js 22 或更高）。回归测试使用本地压缩包，验证构建工具解包以及 node-gyp 的文件、流式输入和校验失败处理；不需要下载工具链。
+electron-builder 和 node-gyp 仍声明使用 tar 7；该版本线受[解包公告](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6)影响，所以把它们的 tar 7 依赖覆盖到 `tar 8.2.3`（Node.js 22 或更高）。回归测试使用本地压缩包，验证构建工具解包以及 node-gyp 的文件、流式输入和校验失败处理；不需要下载工具链。
 
 少数旧构建工具尚未适配这些接口。`npm ci` 的 `postinstall` 会运行 `scripts/npm-build-compat.js`，适配 ASAR/dir-compare 的默认函数导入、ASAR 3 和 rimraf 的扫描调用、node-gyp 的 tar 流输入。rimraf 对外保留同步和回调接口；实际扫描由 glob 14 完成。node-gyp 仍校验压缩包的 SHA-256，并继续使用原有的文件筛选。适配清单及前后 SHA-256 在 `scripts/npm-build-compat.lock.json`；未知版本、改动文件或共享 node_modules 链接均拒绝修改。重复执行会核对已适配内容，`verify:native` 和实际打包也会只读复验。
 

@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"debug/pe"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,7 +32,7 @@ func TestAudioExportDoesNotDiscoverSystemTools(t *testing.T) {
 
 func TestBundledAudioExportRoundTrip(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("Windows x64 distribution")
+		t.Skip("Windows distribution")
 	}
 	service, err := filepath.Abs("../electron/bin/amdl-service.exe")
 	if err != nil {
@@ -42,6 +44,13 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 	tool, err := audioExportBeside(service, QualityFLAC)
 	if err != nil {
 		t.Fatal(err)
+	}
+	arch, err := bundledAudioArch(tool.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch != runtime.GOARCH {
+		t.Skipf("bundled audio tools target %s, host is %s", arch, runtime.GOARCH)
 	}
 	t.Setenv("PATH", "")
 	ctx := context.Background()
@@ -133,5 +142,38 @@ func TestBundledAudioExportRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func bundledAudioArch(dir string) (string, error) {
+	var arch string
+	for _, name := range []string{"ffmpeg.exe", "ffprobe.exe"} {
+		file, err := pe.Open(filepath.Join(dir, name))
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		file.Close()
+		target := map[uint16]string{pe.IMAGE_FILE_MACHINE_AMD64: "amd64", pe.IMAGE_FILE_MACHINE_ARM64: "arm64"}[file.Machine]
+		if _, ok := file.OptionalHeader.(*pe.OptionalHeader64); !ok || target == "" || len(file.Sections) == 0 {
+			return "", fmt.Errorf("%s: invalid or unsupported Windows executable", name)
+		}
+		if arch != "" && target != arch {
+			return "", errors.New("mixed ffmpeg and ffprobe architectures")
+		}
+		arch = target
+	}
+	return arch, nil
+}
+
+func TestBundledAudioArchRejectsMissingOrCorruptTools(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := bundledAudioArch(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing tool error, got %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg.exe"), []byte("MZ truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundledAudioArch(dir); err == nil {
+		t.Fatal("corrupt executable accepted as a different architecture")
 	}
 }
