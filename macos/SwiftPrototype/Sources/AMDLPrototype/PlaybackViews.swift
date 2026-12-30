@@ -1,15 +1,15 @@
 import SwiftUI
 
 extension View {
-    @ViewBuilder func nativeGlass() -> some View {
+    @ViewBuilder func nativeGlass(clear: Bool = false) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: Capsule())
+            self.glassEffect(clear ? .clear : .regular, in: Capsule())
         } else {
-            self.background(.regularMaterial, in: Capsule())
+            self.background(clear ? Material.ultraThin : Material.regular, in: Capsule())
         }
         #else
-        self.background(.regularMaterial, in: Capsule())
+        self.background(clear ? Material.ultraThin : Material.regular, in: Capsule())
         #endif
     }
 }
@@ -230,7 +230,7 @@ struct NowPlaying: View {
                             Volume(player: player)
                             Button { library.repeatOne.toggle() } label: {
                                 Image(systemName: library.repeatOne ? "repeat.1" : "repeat")
-                                    .frame(width: 49, height: 30).nativeGlass()
+                                    .frame(width: 49, height: 30).contentShape(Rectangle())
                             }.buttonStyle(.plain).help("单曲循环")
                         }
                     }.frame(width: width)
@@ -261,7 +261,7 @@ struct NowPlaying: View {
                 }.padding(.leading, proxy.size.width * 0.09)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 Button { library.expanded = false } label: {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36).nativeGlass()
+                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36).nativeGlass(clear: true)
                 }.buttonStyle(.plain).padding(.leading, 24).padding(.top, 46).help("收起")
                     .keyboardShortcut(.escape, modifiers: [])
             }
