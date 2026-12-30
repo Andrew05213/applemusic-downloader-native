@@ -47,6 +47,21 @@ test('native installer offers a directory picker without changing per-user ident
  assert.match(template,/!ifdef allowToChangeInstallationDirectory[\s\S]*?!insertmacro MUI_PAGE_DIRECTORY/);
 });
 
+test('architecture guard runs before electron-builder can close or uninstall the existing app',()=>{
+ const nsis=path.join(path.dirname(require.resolve('app-builder-lib/package.json')),'templates/nsis');
+ const installer=fs.readFileSync(path.join(nsis,'installer.nsi'),'utf8');
+ assert.match(installer,/!insertmacro customHeader[\s\S]*Section "install" INSTALL_SECTION_ID[\s\S]*!include "installSection\.nsh"/);
+ const guard=fs.readFileSync(path.join(root,require('../../electron-builder.native.cjs').nsis.include),'utf8');
+ assert.match(guard,/!macro customHeader\s+!ifndef BUILD_UNINSTALLER[\s\S]*Section -CheckArchitecture/);
+ for(const hive of ['HKCU','HKLM']){
+  for(const view of ['32','64']){
+   assert.ok(guard.split('SetRegView '+view)[1].split(/SetRegView|SectionEnd/)[0].includes('!insertmacro amdlCheckRegistration '+hive));
+  }
+ }
+ assert.match(guard,/ReadRegStr \$R0 .*INSTALL_REGISTRY_KEY.*"InstallLocation"/);
+ assert.match(guard,/ReadRegStr \$R1 .*UNINSTALL_REGISTRY_KEY.*"UninstallString"/);
+});
+
 test('native builder config selects ARM64 Electron and a distinct installer artifact',()=>{
  const result=require('node:child_process').spawnSync(process.execPath,['-e',"process.stdout.write(JSON.stringify(require('./electron-builder.native.cjs')))"],{cwd:root,env:{...process.env,AMDL_NATIVE_ARCH:'arm64'},encoding:'utf8',shell:false,windowsHide:true});
  assert.equal(result.status,0);const config=JSON.parse(result.stdout);

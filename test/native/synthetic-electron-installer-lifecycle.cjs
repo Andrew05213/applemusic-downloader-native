@@ -182,6 +182,7 @@ function buildConfig(version, nodeArch, outputDirectory) {
     files: ['main.js', 'package.json'],
     win: {target: [{target: 'nsis', arch: [nodeArch]}], signAndEditExecutable: false},
     nsis: {
+      include: path.join(ROOT, 'electron/installer-native.nsh'),
       oneClick: true,
       perMachine: false,
       allowElevation: false,

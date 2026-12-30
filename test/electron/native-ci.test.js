@@ -99,6 +99,7 @@ test('Windows 11 ARM64 native offline CI records real host/toolchains and exerci
   assert.match(text, /path: \|[\s\S]*\.artifacts\/ci\/arm64-audio\.json/);
   assert.match(text, /synthetic-electron-installer-lifecycle\.cjs --prepare --arch arm64 --require-host arm64/);
   assert.match(text, /synthetic-electron-installer-lifecycle\.cjs --run --offline --arch arm64 --require-host arm64/);
+  assert.match(text, /--prepare[^\n]+[\s\S]*node test\/native\/installer-arch-guard\.cjs/);
   assert.doesNotMatch(text, /release:native|gh release|create_draft|Setup-arm64\.exe/);
 });
 

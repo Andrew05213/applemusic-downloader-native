@@ -3,8 +3,13 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {createUpdates} = require('../../electron/native-updates');
 
+const assets = (version, suffix = '') => {
+  const file = 'AppleMusicDownloader-' + version + '-Setup' + suffix + '.exe';
+  return [file, file + '.sha256'].map(name => ({name, state:'uploaded', size:1024}));
+};
 const release = (version, extra = {}) => ({
-  tag_name:'v'+version, draft:false, prerelease:version.includes('-beta.'), ...extra
+  tag_name:'v'+version, draft:false, prerelease:version.includes('-beta.'),
+  assets:[...assets(version), ...assets(version, '-arm64')], ...extra
 });
 const ok = data => ({ok:true,json:async()=>data});
 const repo = 'Andrew05213/applemusic-downloader-native';
@@ -12,7 +17,7 @@ const repo = 'Andrew05213/applemusic-downloader-native';
 test('updater and appearance assets are included in the installed app and audit',()=>{
   const {UI_FILES}=require('../../electron/native-package');
   const {files}=require('../../electron-builder.native.cjs');
-  for (const name of ['electron/native-updates.js','src/renderer/native-appearance.js','src/renderer/native-appearance.css']) {
+  for (const name of ['electron/native-arch.js','electron/native-updates.js','src/renderer/native-appearance.js','src/renderer/native-appearance.css']) {
     assert.ok(UI_FILES.includes(name) && files.includes(name),name);
   }
 });
@@ -65,4 +70,48 @@ test('rate limits, connection errors and invalid replies cannot keep stale updat
   await assert.rejects(updates.check(),/offline/);
   await assert.rejects(updates.check(),/update_unavailable/);
   assert.equal(await updates.check(),null);
+});
+
+for (const [arch, suffix, other] of [['x64', '', '-arm64'], ['arm64', '-arm64', '']]) {
+  test(arch + ' filters before ranking and clears incompatible update links', async () => {
+    const version = '1.1.0-beta.4';
+    const right = assets(version, suffix);
+    const wrong = assets(version, other);
+    let list = [
+      release('1.1.0-beta.5', {assets:assets('1.1.0-beta.5', other)}),
+      release(version, {assets:right}),
+      release('1.1.0-beta.3')
+    ];
+    const updates = createUpdates('1.1.0-beta.2', async () => ok(list), arch);
+    assert.equal(await updates.check(), version);
+    assert.equal(updates.installerName(), right[0].name);
+    for (const invalid of [
+      wrong, undefined, [], [right[0]], [right[1]], [right[0], wrong[1]],
+      assets('1.1.0-beta.3', suffix), assets(version, suffix + '-offline'),
+      [{...right[0], state:'starter'}, right[1]], [right[0], {...right[1], size:0}]
+    ]) {
+      list = [release(version, {assets:invalid})];
+      assert.equal(await updates.check(), null);
+      assert.equal(updates.installerName(), null);
+      assert.throws(() => updates.releasePage(), /update_unavailable/);
+    }
+  });
+
+  test(arch + ' stable fallback finds a complete same-arch pair and ignores betas', async () => {
+    const latest = release('1.1.3', {assets:assets('1.1.3', other)});
+    let list = [latest, release('1.2.0-beta.1'), release('1.1.2'), release('1.1.1')];
+    const updates = createUpdates('1.1.0', async url => ok(url.endsWith('/latest') ? latest : list), arch);
+    assert.equal(await updates.check(), '1.1.2');
+    assert.equal(updates.installerName(), assets('1.1.2', suffix)[0].name);
+    list = [latest, release('1.1.0')];
+    assert.equal(await updates.check(), null);
+    assert.throws(() => updates.releasePage(), /update_unavailable/);
+  });
+}
+
+test('defaults to Electron process architecture and rejects unknown architectures', async () => {
+  const updates = createUpdates('1.1.0', async () => ok(release('1.1.1')));
+  assert.equal(await updates.check(), '1.1.1');
+  assert.equal(updates.installerName(), assets('1.1.1', process.arch === 'arm64' ? '-arm64' : '')[0].name);
+  assert.throws(() => createUpdates('1.1.0', null, 'ia32'), /native_arch_unsupported/);
 });

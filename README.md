@@ -27,6 +27,8 @@
 
 ### Windows 11 ARM64（测试预览）
 
+x64 和 ARM64 共用安装标识。本分支新构建的安装器会阻止跨架构覆盖，也会在无法识别已注册主程序时停止。请优先使用同架构安装包。若要切换架构，请先备份数据并卸载原版。旧安装器可能没有这项保护。
+
 本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可由 GitHub Actions 的 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，分别提供 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）及 `native-arm64-offline-upgrade`（[跨版本离线升级验收包](docs/testing/woa-device.md)），均保留 7 天。该预览不创建标签、草稿或 Release。
 
 它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
@@ -63,7 +65,7 @@ ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://g
 ## 1.1.0-beta.2 新功能
 
 - **浅色与深色模式**：在「设置与状态 → 外观」切换主题。启动页、登录窗口和主界面都会记住你的选择。
-- **检查更新**：在「设置与状态」顶部查看当前版本，点击「检查更新」查询 GitHub 上的新版本。发现更新后可打开发布页，不会自动安装。
+- **检查更新**：点击「检查更新」查询 GitHub Releases。应用按当前安装的架构筛选同版本安装包和 `.exe.sha256`，并提示要下载的文件名。x64 版在 ARM64 设备上运行时仍查询 x64 更新。点击「查看发布页」后需自行下载、核对校验值并安装。
 - **同步歌词**：当前行更醒目，长音高亮和快速换行更平滑。有逐字时间时按字高亮，只有逐行时间时按行同步。
 - **播放页窗口按钮**：右上角的最小化、最大化和关闭按钮使用透明背景，收起播放页后恢复当前主题的配色。
 

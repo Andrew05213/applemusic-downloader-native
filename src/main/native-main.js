@@ -224,7 +224,8 @@ function bindIPC() {
     if (!owns(event, owner, nativeURL)) throw Error('native_sender_rejected');
     try {
       updates ??= createUpdates(VERSION);
-      return {version:await updates.check()};
+      const version = await updates.check();
+      return {version, installer:updates.installerName()};
     }
     catch (err) { return {error:err.message === 'update_rate_limited' ? 'limited' : 'unavailable'}; }
   });

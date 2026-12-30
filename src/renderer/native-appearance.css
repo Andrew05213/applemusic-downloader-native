@@ -5,6 +5,7 @@
 .version-row p {margin:3px 0 0;font-variant-numeric:tabular-nums;font-size:13px}
 #check-update {min-width:96px;border-radius:9px}
 .update-result {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 0 58px}
+#update-message {overflow-wrap:anywhere}
 #open-update {background:none;color:#ff718c;padding:4px}
 .app-info .appearance-row {justify-content:space-between;margin:22px 0 0}
 .theme-picker {display:flex;padding:3px;border-radius:10px;background:#ffffff0f;gap:2px}

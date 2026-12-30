@@ -76,10 +76,13 @@ node test/native/native-arm64-guest-smoke.cjs .artifacts/runtime/<ARM64目录> -
 
 `TestBundledAudioExportRoundTrip` 关闭 Go 模块下载，用随包工具生成 44.1 kHz/16 位和 96 kHz/24 位 ALAC 音频，实际转为 FLAC 和 MP3。测试会核对 FLAC 解码后的 PCM、MP3 码率、元数据及损坏文件检测。工作流要求 Go JSON 输出中主测试和两组子测试均通过，缺失或跳过任一项都会失败。通过记录写入 `arm64-audio.json`。
 
+准备好锁定版本的 NSIS 后，`test/native/installer-arch-guard.cjs` 会分别编译 x64 和 ARM64 的安装保护逻辑。测试使用合成 PE 文件和模拟的注册信息，不写注册表。它检查空目录、同架构升级、双向跨架构覆盖、改选安装目录和无法识别的旧版。拦截时静默进程应返回 `1638`，后续安装步骤不会执行。
+
 工作流还运行原生架构单测、通用 PE machine 校验、安装器审计逻辑测试，以及 `test/native/synthetic-electron-installer-lifecycle.cjs`。后者使用随机包名的合成 Electron 45 应用和 `data:` 本地页面（CSP/`webRequest` 禁止外部请求），静默安装 v1.0.0、启动并检查 Electron 进程架构与渲染标记，再覆盖安装 v1.1.0、再次启动并在卸载后确认安装目录被移除；同时用锁定 7-Zip 解开 NSIS 的 `app-arm64.7z` 核对应用 PE 架构。工具下载只发生在准备步骤，离线步骤缺少本地工具会直接失败。
 
 ```powershell
 node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64
+node test/native/installer-arch-guard.cjs
 node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64
 ```
 

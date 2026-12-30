@@ -103,6 +103,8 @@ jobs:
         run: go test -count=1 ./internal/nativeruntime ./cmd/amdl-desktop
       - name: Prepare pinned offline lifecycle tools (network bootstrap)
         run: node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64 --evidence .artifacts/ci/synthetic-installer-tools.json
+      - name: Check x64 and ARM64 installer overwrite guards (offline)
+        run: node test/native/installer-arch-guard.cjs
       - name: Synthetic Electron install, launch, upgrade and uninstall (offline)
         run: node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --arch arm64 --require-host arm64 --evidence .artifacts/ci/synthetic-installer-evidence.json
       - name: Upload ARM64 native evidence
