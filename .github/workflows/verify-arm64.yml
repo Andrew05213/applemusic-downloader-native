@@ -100,7 +100,7 @@ jobs:
           Get-Content ../.artifacts/ci/arm64-audio.json
       - name: Go ARM64 runtime architecture tests
         working-directory: apple-music-downloader
-        run: go test -count=1 ./internal/nativeruntime ./cmd/amdl-desktop
+        run: go test -count=1 ./internal/nativeruntime ./cmd/amdl-desktop -v
       - name: Prepare pinned offline lifecycle tools (network bootstrap)
         run: node test/native/synthetic-electron-installer-lifecycle.cjs --prepare --arch arm64 --require-host arm64 --evidence .artifacts/ci/synthetic-installer-tools.json
       - name: Check x64 and ARM64 installer overwrite guards (offline)

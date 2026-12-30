@@ -232,9 +232,16 @@ function profileGuard(scratch) {
   fs.writeFileSync(marker, value, {flag: 'wx'});
   let identity;
   return () => {
-    const disk = fs.lstatSync(path.join(profile, 'native-v2/runtime/data.img'), {bigint: true});
-    const key = [disk.dev, disk.ino, disk.size].join(':');
-    if (!disk.isFile() || !disk.ino || !disk.size || (identity && key !== identity) ||
+    const data = path.join(profile, 'native-v2');
+    // A historical baseline may have created data.img. A current install
+    // must keep that same file, or use its ARM64 slot on a fresh profile.
+    const runtime = path.join(data, 'runtime');
+    const disks = ['data.img', 'data-arm64.img'].filter(name => fs.existsSync(path.join(runtime, name)));
+    if (disks.length !== 1) fail('profile_not_preserved');
+    const disk = fs.lstatSync(path.join(runtime, disks[0]), {bigint: true});
+    const jobs = fs.lstatSync(path.join(data, 'jobs.db'), {bigint: true});
+    const key = [disks[0], disk.dev, disk.ino, disk.size, jobs.dev, jobs.ino].join(':');
+    if (!disk.isFile() || !disk.ino || !disk.size || !jobs.isFile() || !jobs.ino || !jobs.size || (identity && key !== identity) ||
         fs.readFileSync(marker, 'utf8') !== value) fail('profile_not_preserved');
     identity = key;
   };

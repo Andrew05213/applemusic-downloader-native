@@ -29,6 +29,8 @@
 
 x64 和 ARM64 共用安装标识。本分支新构建的安装器会阻止跨架构覆盖，也会在无法识别已注册主程序时停止。请优先使用同架构安装包。若要切换架构，请先备份数据并卸载原版。旧安装器可能没有这项保护。
 
+切换架构后，任务记录、下载目录和下载设置仍由同一份用户资料管理。新架构首次使用独立的空白运行时数据盘，可能需要重新登录。切回时会重新使用对应的原盘。旧版 `data.img` 保留在原位置，只有识别出的架构一致时才会使用。若提示运行数据异常，请保留整个用户资料目录并导出诊断，勿删除或改名数据盘。早期版本没有分盘保护，请避免用旧版跨架构回装。
+
 本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可由 GitHub Actions 的 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，分别提供 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）及 `native-arm64-offline-upgrade`（[跨版本离线升级验收包](docs/testing/woa-device.md)），均保留 7 天。该预览不创建标签、草稿或 Release。
 
 它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。

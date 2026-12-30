@@ -315,7 +315,7 @@ func (b *Bundle) verifyFile(ctx context.Context, name string) error {
 	return nil
 }
 
-func prepareState(ctx context.Context, b *Bundle, stateDir string) (io.Closer, error) {
+func prepareState(ctx context.Context, b *Bundle, stateDir string) (*runtimeState, error) {
 	if ctx.Err() != nil {
 		return nil, ErrCancelled
 	}
@@ -333,37 +333,12 @@ func prepareState(ctx context.Context, b *Bundle, stateDir string) (io.Closer, e
 	if err != nil {
 		return nil, ErrStateInUse
 	}
-	fail := func() (io.Closer, error) { _ = lease.Close(); return nil, ErrInvalidState }
-	destination := filepath.Join(canonical, "data.img")
-	if info, err := os.Lstat(destination); err == nil {
-		if !info.Mode().IsRegular() || info.Size() != b.Files[b.DataTemplate].Size {
-			return fail()
-		}
-		return lease, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fail()
-	}
-	source, err := os.Open(filepath.Join(b.root, filepath.FromSlash(b.DataTemplate)))
+	disk, err := prepareDataDisk(ctx, b, canonical)
 	if err != nil {
-		return fail()
+		_ = lease.Close()
+		return nil, err
 	}
-	defer source.Close()
-	image, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return fail()
-	}
-	copyErr := copyContext(ctx, image, source)
-	syncErr := image.Sync()
-	closeErr := image.Close()
-	if copyErr != nil || syncErr != nil || closeErr != nil {
-		_ = os.Remove(destination)
-		if errors.Is(copyErr, ErrCancelled) {
-			_ = lease.Close()
-			return nil, ErrCancelled
-		}
-		return fail()
-	}
-	return lease, nil
+	return &runtimeState{Closer: lease, dir: stateDir, disk: disk}, nil
 }
 
 type qemuAccelerator string
@@ -373,7 +348,9 @@ const (
 	acceleratorWHPX qemuAccelerator = "whpx"
 )
 
-func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAccelerator) Command {
+func (b *Bundle) command(state *runtimeState, port, dnsPort int, accelerator qemuAccelerator) Command {
+	stateDir := state.dir
+	userDrive := "file=" + state.disk + ",format=raw,if=none,id=userdata"
 	asset := func(name string) string { return filepath.Join(b.root, filepath.FromSlash(name)) }
 	// This contains service-only, non-secret args. No login input is accepted.
 	guestArgs := "--base-dir\n/data\n--host\n0.0.0.0\n--port\n12340\n"
@@ -400,7 +377,7 @@ func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAcc
 			"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
 			"-netdev", network,
 			"-device", "virtio-net-device,netdev=guestnet",
-			"-drive", "file=data.img,format=raw,if=none,id=userdata",
+			"-drive", userDrive,
 			"-device", "virtio-blk-device,drive=userdata,serial=amdl-data",
 			"-drive", "file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
 			"-device", "virtio-blk-device,drive=systemdisk,serial=amdl-system",
@@ -422,7 +399,7 @@ func (b *Bundle) command(stateDir string, port, dnsPort int, accelerator qemuAcc
 			"-append", "console=ttyS0 quiet net.ifnames=0 biosdevname=0 " + appendArg,
 			"-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
 			"-nic", network,
-			"-drive", "file=data.img,format=raw,if=none,id=userdata",
+			"-drive", userDrive,
 			"-device", "virtio-blk-pci,drive=userdata,serial=amdl-data",
 			"-drive", "file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
 			"-device", "virtio-blk-pci,drive=systemdisk,serial=amdl-system",
@@ -611,5 +588,10 @@ func copyRuntimeInput(ctx context.Context, source, destination string, identity 
 		}
 		return ErrInvalidState
 	}
-	return verifyRuntimeInput(ctx, destination, identity)
+	// A bad clone must not look like a valid mutable data disk on the next boot.
+	if err := verifyRuntimeInput(ctx, destination, identity); err != nil {
+		_ = os.Remove(destination)
+		return err
+	}
+	return nil
 }

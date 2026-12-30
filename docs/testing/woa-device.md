@@ -76,7 +76,9 @@ npm.cmd run test:woa-device -- --installer "$current" --run
 | 2 | `incomplete` | 省略了基线包，或宿主不提供 WHPX，只能验证直接使用 TCG |
 | 1 | `failed` | 检查失败或清理异常。先查看 `failedStage`、`failure` 和 `cleanupFailure` |
 
-- **安装与升级**。两次均从安装目录启动实际 EXE，核对当前用户的注册路径、版本、卸载程序、ARM64 二进制、ASAR 和运行时清单。目标版本还会执行完整的 `verifyPackage`。使用经重新计算哈希的隔离副本和同一份临时用户资料，确认主窗口可见、AArch64 Guest 就绪且处于 `needs_login`。升级前后检查合成标记与数据盘文件标识及大小。
+- **安装与升级**。两次均从安装目录启动实际 EXE，核对当前用户的注册路径、版本、卸载程序、ARM64 二进制、ASAR 和运行时清单。目标版本还会执行完整的 `verifyPackage`。使用经重新计算哈希的隔离副本和同一份临时用户资料，确认主窗口可见、AArch64 Guest 就绪且处于 `needs_login`。升级前后及卸载后检查合成标记、数据盘文件标识与大小，以及 `jobs.db` 的文件标识。可接受历史 ARM64 基线的 `data.img` 或新安装的 `data-arm64.img`，同一轮不得换盘。
+
+  双向切换另由 Go 离线回归覆盖。在 `apple-music-downloader` 目录执行 `go test -count=1 -run '^TestDataDisk' ./internal/nativeruntime`，使用合成磁盘头和临时 SQLite 数据库检查 x64、ARM64 互切及切回、异常盘拦截、任务与下载设置保留。该测试不运行安装器或真实来宾系统。
 - **WHPX 与回退**。`launches` 记录安装版的实际加速器。目标应用应直接以 WHPX 启动。`acceleration.boots` 记录 Go 测试使用目标包 QEMU 和 Guest 的两次实测。第一次要求 WHPX 就绪，第二次仅暂停测试中的 WHPX 虚拟机，触发 `native_guest_not_ready`，由控制器重新使用同一数据盘、更换控制凭据并以 TCG 启动。两次都要报告 AArch64 和未登录状态。直接使用 TCG、测试跳过、缺少启动记录均不算回退通过。
 - **卸载**。只调用本次安装目录中经过注册信息核对的卸载程序。确认安装目录、注册项和快捷方式消失，临时资料和数据盘仍保留，然后清理本轮临时资料。验收不读写已有账号资料，也不覆盖真实登录、下载或播放。
 

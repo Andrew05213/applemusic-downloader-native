@@ -98,7 +98,9 @@ function simulated(t, options = {}) {
   const work = temporary(t);
   const scratch = path.join(work, 'scratch');
   fs.mkdirSync(scratch);
-  const disk = path.join(scratch, 'profile/native-v2/runtime/data.img');
+  const data = path.join(scratch, 'profile/native-v2');
+  const disk = path.join(data, 'runtime', options.legacyDisk ? 'data.img' : 'data-arm64.img');
+  const jobs = path.join(data, 'jobs.db');
   const report = {launches: [], upgrade: options.one ? 'missing_baseline' : 'pending'};
   const calls = [];
   const inputs = (options.one ? ['new'] : ['old','new']).map(version => ({version}));
@@ -109,6 +111,10 @@ function simulated(t, options = {}) {
       calls.push('install ' + pkg.version);
       if (options.conflict) throw Error('woa_installation_ownership_unconfirmed');
       if (options.replaceDisk && pkg.version === 'new') fs.appendFileSync(disk, 'replaced');
+      if (options.replaceJobs && pkg.version === 'new') {
+        fs.renameSync(jobs, jobs + '.old');
+        fs.writeFileSync(jobs, 'new database');
+      }
     },
     assertOwned() { calls.push('recheck'); },
     installedRuntime(_dir,version) { return version + '/bundle.json'; },
@@ -119,6 +125,7 @@ function simulated(t, options = {}) {
       if (options.fail) throw Error('private path not for evidence');
       fs.mkdirSync(path.dirname(disk), {recursive:true});
       if (!fs.existsSync(disk)) fs.writeFileSync(disk, 'blank');
+      if (!fs.existsSync(jobs)) fs.writeFileSync(jobs, 'fixture jobs and settings');
       if (options.ci) return {accelerator:'tcg', acceleratorFallback:null, runtimePhase:'ready',
         guestMachine:'aarch64',sessionState:'needs_login',realAccountsUsed:0,mediaRequestsAttempted:0,
         ...options.override?.[version]};
@@ -148,7 +155,9 @@ test('one package or no WHPX is incomplete, unexpected TCG and lost state fail a
   assert.equal(simulated(t,{one:true}).status,'incomplete');
   assert.equal(simulated(t,{tcg:true,unavailable:true}).status,'incomplete');
   assert.equal(simulated(t,{tcg:true}).status,'failed');
+  assert.equal(simulated(t,{legacyDisk:true}).status,'passed');
   assert.equal(simulated(t,{replaceDisk:true}).report.failure,'woa_profile_not_preserved');
+  assert.equal(simulated(t,{replaceJobs:true}).report.failure,'woa_profile_not_preserved');
   assert.equal(simulated(t,{residual:true}).status,'failed');
 });
 

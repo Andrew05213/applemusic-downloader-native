@@ -116,12 +116,13 @@ func TestARM64CommandUsesVirtAndMMIODevices(t *testing.T) {
 	b := arm64CommandBundle()
 	state := t.TempDir()
 	inputs := b.runtimeInputsDirectory(state)
-	cmd := b.command(state, 12340, 40123, acceleratorTCG)
+	disk := &runtimeState{dir: state, disk: "data-arm64.img"}
+	cmd := b.command(disk, 12340, 40123, acceleratorTCG)
 	joined := strings.Join(cmd.Args, " ")
 	for _, required := range []string{
 		"-machine virt", "-accel tcg,tb-size=64", "-cpu max", "console=ttyAMA0 quiet net.ifnames=0",
 		"hostfwd=tcp:127.0.0.1:12340-:12340", "-device virtio-net-device,netdev=guestnet",
-		"-drive file=data.img,format=raw,if=none,id=userdata", "-device virtio-blk-device,drive=userdata,serial=amdl-data",
+		"-drive file=data-arm64.img,format=raw,if=none,id=userdata", "-device virtio-blk-device,drive=userdata,serial=amdl-data",
 		"-drive file=" + inputs + "/system.qcow2,format=qcow2,if=none,id=systemdisk,readonly=on",
 		"-device virtio-blk-device,drive=systemdisk,serial=amdl-system", "serial=amdl-system", "readonly=on",
 	} {
@@ -134,12 +135,12 @@ func TestARM64CommandUsesVirtAndMMIODevices(t *testing.T) {
 			t.Fatalf("unexpected x64 device %q in %s", forbidden, joined)
 		}
 	}
-	hardware := strings.Join(b.command(t.TempDir(), 12340, 0, acceleratorWHPX).Args, " ")
+	hardware := strings.Join(b.command(disk, 12340, 0, acceleratorWHPX).Args, " ")
 	if !strings.Contains(hardware, "-accel whpx -cpu host") || strings.Contains(hardware, "kernel-irqchip") {
 		t.Fatalf("unexpected arm64 WHPX args: %s", hardware)
 	}
 	b.Isolated = true
-	isolated := strings.Join(b.command(t.TempDir(), 12340, 40123, acceleratorTCG).Args, " ")
+	isolated := strings.Join(b.command(disk, 12340, 40123, acceleratorTCG).Args, " ")
 	if !strings.Contains(isolated, "restrict=on") || strings.Contains(isolated, "music-dns-port") {
 		t.Fatalf("isolated arm64 networking changed: %s", isolated)
 	}
