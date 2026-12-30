@@ -14,51 +14,68 @@ final class Player: ObservableObject {
     @Published private(set) var ended = false
     @Published private(set) var failure: String?
     private var server: FixtureServer?
-    private let audio = AVPlayer()
+    private var audio = AVPlayer()
+    @Published var volume: Double = 0.25 {
+        didSet { audio.volume = Float(volume) }
+    }
     private var loop: Task<Void, Never>?
     private var endNote: AnyCancellable?
     var initServed: Bool { server?.servedInit ?? false }
 
-    func load(_ directory: URL, silent: Bool) {
+    func load(_ directory: URL, silent: Bool, file: Bool = false, autoplay: Bool = false) {
         close()
         failure = nil
         state = "正在载入分片"
         served = []
         ended = false
         position = 0
+        count = 0
+        duration = 0
+        if audio.status == .failed { audio = AVPlayer() }
         audio.isMuted = silent
-        audio.volume = 0.25
+        audio.volume = Float(volume)
         do {
-            let fixture = try AudioFixture(directory: directory)
-            count = fixture.count
-            duration = fixture.duration
-            let source = try FixtureServer(fixture)
-            server = source
+            let source: FixtureServer?
+            if file {
+                source = nil
+            } else {
+                let fixture = try AudioFixture(directory: directory)
+                count = fixture.count
+                duration = fixture.duration
+                source = try FixtureServer(fixture)
+                server = source
+            }
             loop = Task {
                 let until = Date().addingTimeInterval(25)
                 while !Task.isCancelled {
-                    if source.failed || (!ready && Date() >= until) {
+                    if source?.failed == true || (!ready && Date() >= until) {
                         fail("本地播放服务未就绪")
                         return
                     }
-                    if let url = source.url, audio.currentItem == nil {
+                    if let url = file ? directory : source?.url, audio.currentItem == nil {
                         let item = AVPlayerItem(url: url)
                         item.preferredForwardBufferDuration = 4
                         endNote = NotificationCenter.default.publisher(
                             for: AVPlayerItem.didPlayToEndTimeNotification, object: item
                         ).receive(on: DispatchQueue.main).sink { [weak self] _ in
-                            self?.ended = true
+                            if self?.audio.currentItem === item { self?.ended = true }
                         }
                         audio.replaceCurrentItem(with: item)
                     }
-                    served = source.served
+                    if let source, served != source.served { served = source.served }
                     if let item = audio.currentItem {
                         if item.status == .failed || audio.status == .failed {
                             fail("AVPlayer 无法播放该分片流")
                             return
                         }
                         if item.status == .readyToPlay {
-                            ready = true
+                            if file, item.duration.seconds.isFinite {
+                                duration = max(0, item.duration.seconds)
+                            }
+                            if !ready {
+                                ready = true
+                                if autoplay { audio.play() }
+                            }
                             let seconds = audio.currentTime().seconds
                             if seconds.isFinite { position = max(0, min(seconds, duration)) }
                             playing = audio.timeControlStatus != .paused

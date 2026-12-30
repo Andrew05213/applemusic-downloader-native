@@ -20,7 +20,7 @@ codesign --verify --deep --strict "$sourceApp"
   exit 1
 }
 fixture="$here/AudioFixture"
-if [[ ! -f "$fixture/receipt.json" ]]; then
+if [[ ! -f "$fixture/study-4/receipt.json" ]]; then
   PATH="$assets/bin/audio-tools:$PATH" python3 "$here/fixture.py"
   fixture="$here/.build/AudioFixture"
 fi
@@ -46,7 +46,7 @@ codesign --verify --deep --strict "$app"
 echo "App: $app"
 if [[ "$mode" == smoke ]]; then
   echo "Report: $work/smoke.json"
-  "$app/Contents/MacOS/AMDLPrototype" --smoke | tee "$work/smoke.json"
+  AMDL_CAPTURE_DIR="$work" "$app/Contents/MacOS/AMDLPrototype" --smoke | tee "$work/smoke.json"
   [[ "$(plutil -extract passed raw -o - "$work/smoke.json")" == true ]]
 else
   open -n "$app"

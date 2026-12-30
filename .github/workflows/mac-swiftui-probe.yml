@@ -56,6 +56,11 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
+          assert report['screenshots'] == ['library-light', 'library-dark', 'service']
+          for stem in report['screenshots']:
+              png = (path.parent / (stem + '.png')).read_bytes()
+              assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png) > 15000
+              print(stem, len(png), 'bytes')
           assert report['passed'] and report['realAccountsUsed'] == 0
           assert report['playback']['passed'] and len(report['serviceCycles']) == 2
           for cycle in report['serviceCycles']:
@@ -72,12 +77,16 @@ jobs:
           else:
               raise RuntimeError('Prototype child still running')
           PY
-      - name: Save the account-free smoke report
+      - name: Save AMDL window screenshots and smoke report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: swiftui-smoke-${{ github.run_number }}-${{ github.run_attempt }}
-          path: macos/SwiftPrototype/.build/probe.*/smoke.json
+          path: |
+            macos/SwiftPrototype/.build/probe.*/smoke.json
+            macos/SwiftPrototype/.build/probe.*/library-light.png
+            macos/SwiftPrototype/.build/probe.*/library-dark.png
+            macos/SwiftPrototype/.build/probe.*/service.png
           include-hidden-files: true
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14

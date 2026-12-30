@@ -6,10 +6,12 @@ struct PrototypeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("AMDL · Mac 原型", id: "prototype") {
-            Dashboard(service: delegate.service, player: delegate.player)
+        Window("AMDL", id: "prototype") {
+            Dashboard(library: delegate.library, service: delegate.service, player: delegate.player)
         }
-        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1060, height: 760)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -17,16 +19,18 @@ struct PrototypeApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let service = Service()
     let player = Player()
+    lazy var library = Library(player: player, folder: AppDelegate.fixture, silent: CommandLine.arguments.contains("--smoke"))
     static let resources = Bundle.main.resourceURL!
     static let fixture = resources.appendingPathComponent("AudioFixture")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let smoke = CommandLine.arguments.contains("--smoke")
-        player.load(Self.fixture, silent: smoke)
+        NSApp.activate(ignoringOtherApps: true)
         if smoke {
-            Task { await Smoke.run(service: service, player: player, resources: Self.resources) }
+            player.load(Self.fixture, silent: true)
+            Task { await Smoke.run(service: service, player: player, resources: Self.resources, library: library) }
         } else {
-            NSApp.activate(ignoringOtherApps: true)
+            library.select(library.current, list: library.tracks, play: false)
         }
     }
 
@@ -44,114 +48,164 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+
 private struct Dashboard: View {
+    @ObservedObject var library: Library
     @ObservedObject var service: Service
     @ObservedObject var player: Player
-    @State private var dragTime: Double?
+    @Environment(\.colorScheme) var system
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 12) {
-                Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 42)).foregroundStyle(.pink)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("运行与播放验证").font(.title2.bold())
-                    Text("Apple Silicon   /   SwiftUI   /   1.0.5").foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Sidebar(library: library, service: service)
+                Divider()
+                if library.page == .service {
+                    ServiceView(service: service, player: player)
+                } else {
+                    CollectionView(library: library, player: player)
                 }
-                Spacer()
-                Label("无账号测试", systemImage: "person.crop.circle.badge.checkmark")
-                    .foregroundStyle(.secondary)
             }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Label("Go 服务", systemImage: "cpu").font(.headline)
-                        Text(service.status).foregroundStyle(.secondary)
-                        Spacer()
-                        if service.running && (service.readyMS == nil || service.stopping) {
-                            ProgressView().controlSize(.small)
-                        }
-                        Button(service.running ? "停止服务" : "启动服务") {
-                            if service.running { service.stop() }
-                            else { service.start(resources: AppDelegate.resources) }
-                        }
-                        .disabled(service.stopping)
-                        .buttonStyle(.borderedProminent)
-                    }
-                    Divider()
-                    HStack {
-                        metric("Guest", service.snapshot?.runtime.guestMachine ?? "—")
-                        metric("加速器", service.snapshot?.runtime.accelerator?.uppercased() ?? "—")
-                        metric("启动耗时", service.readyMS.map { String(format: "%.3f s", Double($0)/1000) } ?? "—")
-                        metric("退出码", service.exitCode.map { String($0) } ?? "—")
-                    }
-                    if let failure = service.failure { Text(failure).foregroundStyle(.red) }
-                    else if let fallback = service.snapshot?.runtime.acceleratorFallback {
-                        Text("启动回退 · " + fallback).foregroundStyle(.orange)
-                    } else {
-                        Text("使用独立的临时资料目录，停止服务后清理。").foregroundStyle(.secondary)
-                    }
-                }.padding(12)
-            }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Label("原生分片播放", systemImage: "waveform").font(.headline)
-                        Text(player.state).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("AVPlayer · AAC-LC · 48 kHz").font(.callout).foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 4) {
-                        ForEach(0..<player.count, id: \.self) { i in
-                            Capsule().fill(player.served.contains(i) ? Color.pink : Color.secondary.opacity(0.2))
-                        }
-                    }
-                    .frame(height: 6)
-                    .accessibilityHidden(true)
-                    HStack(spacing: 12) {
-                        Button {
-                            if player.playing { player.pause() } else { player.play() }
-                        } label: {
-                            Image(systemName: player.playing ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: 32))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(player.playing ? "暂停" : "播放")
-                        .keyboardShortcut(.space, modifiers: [])
-                        Text(clock(dragTime ?? player.position))
-                        Slider(value: Binding(get: { dragTime ?? player.position }, set: { dragTime = $0 }),
-                               in: 0...max(1, player.duration), onEditingChanged: { editing in
-                            if !editing, let time = dragTime { player.seek(to: time); dragTime = nil }
-                        })
-                        .accessibilityLabel("播放进度")
-                        Text(clock(player.duration))
-                    }
-                    .monospacedDigit()
-                    .disabled(!player.ready)
-                    HStack {
-                        Text("440 Hz 合成音频   ·   已提供 \(player.served.count) / \(player.count) 段")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("重新载入") { player.load(AppDelegate.fixture, silent: false) }
-                    }
-                    if let failure = player.failure { Text(failure).foregroundStyle(.red) }
-                }.padding(12)
-            }
+            Divider()
+            Transport(library: library, player: player)
         }
-        .padding(26)
-        .frame(width: 600)
-        .tint(.pink)
-        .disabled(CommandLine.arguments.contains("--smoke"))
+        .frame(minWidth: 880, minHeight: 620)
+        .background((library.dark ?? (system == .dark)) ? Color(rgb: 0x1c1c20) : Color.white)
+        .ignoresSafeArea()
+        .tint(Color.rose)
+        .preferredColorScheme(library.dark.map { $0 ? .dark : .light })
+        .onChange(of: player.playing) { _, playing in
+            if playing && !player.ended { library.recordPlay() }
+        }
+        .onChange(of: player.ended) { _, ended in
+            if ended && !CommandLine.arguments.contains("--smoke") { library.move(1, automatic: true) }
+        }
+        .alert("打开音频", isPresented: Binding(get: { !library.importNotice.isEmpty },
+                                               set: { if !$0 { library.importNotice = "" } })) {
+            Button("好") { library.importNotice = "" }
+        } message: { Text(library.importNotice) }
+    }
+}
+
+private struct Sidebar: View {
+    @ObservedObject var library: Library
+    @ObservedObject var service: Service
+    @Environment(\.colorScheme) var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(LinearGradient(colors: [Color(rgb: 0xff6c77), Color(rgb: 0xec1352)],
+                                               startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 9))
+                Text("AMDL").font(.system(size: 21, weight: .bold, design: .rounded))
+            }.padding(.leading, 10).padding(.bottom, 24)
+            caption("音乐")
+            nav(.music)
+            nav(.favorites)
+            nav(.history)
+            caption("管理").padding(.top, 19)
+            nav(.service)
+            Button { library.openFiles() } label: {
+                HStack(spacing: 11) {
+                    Image(systemName: "folder.badge.plus").frame(width: 20).foregroundStyle(Color.rose)
+                    Text("打开本地音频")
+                    Spacer()
+                }.padding(.horizontal, 11).frame(height: 36).contentShape(Rectangle())
+            }.buttonStyle(.plain).keyboardShortcut("o").help("打开本机音频文件，仅在本次会话中保留")
+            Spacer()
+            Divider().padding(.horizontal, 9).padding(.bottom, 11)
+            HStack(spacing: 9) {
+                Circle().fill(service.readyMS != nil && service.running ? Color.green : Color.secondary)
+                    .frame(width: 8, height: 8)
+                Text(service.running && service.readyMS != nil ? "服务已连接" : service.status)
+                    .font(.system(size: 12)).lineLimit(1)
+                Spacer()
+                Button { library.dark = scheme != .dark } label: {
+                    Image(systemName: scheme == .dark ? "sun.max" : "moon")
+                        .frame(width: 24, height: 24)
+                }.buttonStyle(.plain).help("切换外观")
+            }.foregroundStyle(.secondary).padding(.horizontal, 12)
+        }
+        .font(.system(size: 14))
+        .padding(.horizontal, 13).padding(.top, 50).padding(.bottom, 20)
+        .frame(width: 199)
+        .background(scheme == .dark ? Color(rgb: 0x25252b) : Color(rgb: 0xf5f5f8))
     }
 
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).foregroundStyle(.secondary)
-            Text(value).font(.system(.body, design: .monospaced).weight(.medium))
-        }.frame(maxWidth: .infinity, alignment: .leading)
+    private func caption(_ title: String) -> some View {
+        Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.leading, 12).padding(.bottom, 4)
     }
 
-    private func clock(_ time: Double) -> String {
-        String(format: "%d:%02d", Int(time) / 60, Int(time) % 60)
+    private func nav(_ page: SectionID) -> some View {
+        let active = library.page == page
+        return Button { library.page = page } label: {
+            HStack(spacing: 11) {
+                Image(systemName: page.icon).frame(width: 20).foregroundStyle(Color.rose)
+                Text(page.rawValue).fontWeight(active ? .semibold : .regular)
+                Spacer()
+                if page == .favorites && !library.favorites.isEmpty {
+                    Text("\(library.favorites.count)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 11).frame(height: 36)
+            .background(active ? Color.rose.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+private struct ServiceView: View {
+    @ObservedObject var service: Service
+    @ObservedObject var player: Player
+    private var online: Bool { service.readyMS != nil && service.running && !service.stopping }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 23) {
+                Text("本地服务").font(.system(size: 26, weight: .bold))
+                HStack(spacing: 16) {
+                    Image(systemName: "cpu").font(.system(size: 28)).foregroundStyle(Color.rose)
+                        .frame(width: 56, height: 56).background(Color.rose.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("AMDL 服务").font(.title3.bold())
+                        HStack(spacing: 6) {
+                            Circle().fill(online ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                            Text(service.status)
+                            Text("·  1.0.5").foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button(service.running ? "停止服务" : "启动服务") {
+                        if service.running { service.stop() } else { service.start(resources: AppDelegate.resources) }
+                    }.buttonStyle(.borderedProminent).controlSize(.large).disabled(service.stopping)
+                }.padding(19).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
+                Text("运行详情").font(.headline)
+                VStack(spacing: 0) {
+                    row("虚拟机架构", service.snapshot?.runtime.guestMachine ?? "—")
+                    row("加速器", service.snapshot?.runtime.accelerator?.uppercased() ?? "—")
+                    row("启动用时", service.readyMS.map { String(format: "%.3f 秒", Double($0)/1000) } ?? "—")
+                    row("上次退出码", service.exitCode.map { String($0) } ?? "—")
+                    if let fallback = service.snapshot?.runtime.acceleratorFallback {
+                        row("加速回退原因", fallback)
+                    }
+                }
+                if let failure = service.failure { Text(failure).foregroundStyle(.red) }
+                Label("本机音频可独立播放。服务使用临时资料目录，正常退出后自动清理。", systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+                if player.count > 0 { row("AVPlayer 已读取分片", "\(player.served.count) / \(player.count)") }
+            }.padding(34)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func row(_ name: String, _ value: String) -> some View {
+        VStack(spacing: 0) {
+            HStack { Text(name); Spacer(); Text(value).foregroundStyle(.secondary).monospacedDigit() }
+                .frame(height: 41)
+            Divider()
+        }
     }
 }

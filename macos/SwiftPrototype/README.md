@@ -1,40 +1,32 @@
-# AMDL · SwiftUI 第一阶段原型
+# AMDL · SwiftUI 第二阶段
 
-适用于 Apple Silicon、macOS 15 及以上、Xcode 16 及以上。这个独立 Swift 包用于验证两个问题。
+这是独立实验分支上的 macOS 客户端。主窗口使用 SwiftUI，播放使用 AVPlayer，保留原版 1.0.5 Go 服务和 ARM64 guest。应用界面包括音乐资料库、我的收藏、最近播放和本地服务。
 
-- Swift 能否启动现有 `amdl-service`，等到 ARM64 guest 报告就绪，再通过关闭标准输入让服务退出。
-- AVPlayer 能否直接消费从 Go 合成测试样本生成的本地 fMP4 分片列表，完成播放、暂停和双向定位。
+## 运行
 
-## 在 Mac 上运行
-
-1. 使用可信的 `AppleMusicDownloader-1.0.5-macOS-arm64-guest-4.4.dmg`，核对配套 SHA-256，挂载后从磁盘映像读取应用即可。无需启动或覆盖已安装的 Electron 应用。旧的 `trial-2.1` 没有 ARM64 guest。
-2. 在终端进入本文件所在的目录。如果使用原型源码 ZIP，目录内已有 `AudioFixture/`。直接从仓库运行时还需要 Python 3、Go 1.25 和项目 Go 依赖，脚本调用原包的 FFmpeg 和仓库既有的 Go 测试生成样本。
-3. 在已登录桌面的 Mac 上执行下列命令。如果磁盘映像挂载点不同，请传入实际应用的绝对路径。
+需要 Apple Silicon、macOS 15 或更高版本、Xcode 16 或更高版本、Python 3.9+ 和 Go 1.25。请使用可信的 AppleMusicDownloader-1.0.5-macOS-arm64-guest-4.4.dmg，核对 SHA-256 后挂载。进入本目录，在已登录的桌面运行以下命令。
 
 ```bash
 APP="/Volumes/AMDL Mac Trial/Apple Music Downloader Native.app"
-bash run.sh --smoke "$APP"
-```
-
-脚本先验证原应用的签名，再运行 Swift 单元测试，生成独立的临时签名应用。它从原包复制 Go 工具、运行时与声明文件，不包含 Electron、网页或用户资料。不会修改源应用。每次操作都会生成独立的 `.build/probe.*/` 目录，内有原型应用和自动测试的 `smoke.json`。控制台会输出绝对路径。自动测试静音，只有全部通过才返回 0。原型仅供本机试验，未公证。
-
-要交互使用，可以打开刚才生成的 `AMDL Prototype.app`，或者运行以下命令重新生成并打开。
-
-```bash
 bash run.sh "$APP"
 ```
 
-手动检查时先将播放音量调低。窗口上半部控制 Go 服务，显示 guest 架构、实际加速器、回退原因、启动用时和退出码。下半部可独立播放 440 Hz 测试音，彩条表示已提供过的分片，和当前播放进度分别显示。可进行前后拖动、暂停、恢复和重载。
+脚本验证原应用的签名，使用其中的 FFmpeg 和仓库已有 Go 测试生成音频分片，运行 XCTest，复制二进制文件、原生运行时和许可文件到单独的临时签名应用。原应用和 Electron 用户资料保持原样。生成的 AMDL Prototype.app 仅供本机试验，未公证。
 
-## 查看验收结果
+- “日落慢调”包含五首程序合成的本地曲目。点击歌曲播放，空格暂停或继续，可以前后切歌、定位、单曲循环、调整音量和切换外观。
+- 用 ⌘O 添加本地音频。AVPlayer 直接打开本地文件，文件不复制、不上传。文件列表、最近播放和收藏仅保留在本次会话。
+- “本地服务”可独立启停后端。控制面只使用私有管道交换启动参数并访问本机状态接口，保留 guest 原有网络设置。没有接入账号、在线曲库和下载。
 
-- `passed` 应为 true，`errors` 应为空。若编译、签名或 XCTest 失败，脚本在生成报告前终止。
-- `playback` 需要完成静音起播、暂停、定位到 11 秒再回到 5 秒、播放到结束。要求实际读取初始化数据和至少三个不同分片。播放器可以按需预读或跳段。自动测试只检查播放器时间轴，不测扬声器声音。
-- `serviceCycles` 应有两条。每轮使用全新临时目录和随机本机端口。握手成功后还要等到 `ready`、`aarch64`、`needs_login`，退出码应为 0。记录 `readyMS`、`accelerator` 和存在时的 `acceleratorFallback`。TCG 回退允许通过，不等于通过 HVF 硬件验证。启动超时或强制退出会让测试失败。
-- 可在退出应用后用活动监视器核查本次原型启动的服务及 QEMU 是否退出。不要终止其他应用持有的进程。
+## 自动验收
 
-## 范围
+```bash
+bash run.sh --smoke "$APP"
+```
 
-- 服务版本固定为 1.0.5。启动时仅在进程私有管道传递本机 API 凭据，只轮询状态。没有登录、下载、商业音频或个人资料迁移。原 guest 保持原有的网络配置。原型不触碰 Electron 的资料目录。
-- `fixture.py` 将 FFmpeg 生成的测试音交给 `TestStreamGeneratedAACFixture`。原型仅携带 `receipt.json`、`init.mp4` 和 `segment-*.m4s`。AVPlayer 从绑定 127.0.0.1 随机端口的 Swift 服务读取临时 HLS 列表和独立片段。仅接受零时间偏移的本地合成样本，不接受任意文件路径。
-- 两项测试各自独立。通过不代表已接通真实曲目接口、验证非零偏移、切歌并发或真实账号。FFmpeg 参考解码成功也不能替代 Mac 上的 AVPlayer 测试。
+每次生成独立的 .build/probe.*/ 目录。自动测试静音，所有检查都通过才返回 0。smoke.json 中的 playback 来自独立的 18 秒 440 Hz 测试音。它需要完成起播、暂停、跳至 11 秒、后退到 5 秒和播放结束，并读取初始化数据和至少三个独立分片。Go 生成的合成样本经 Swift 本机 HTTP 服务交给 AVPlayer，不使用完整音轨文件，仅支持零时间偏移。
+
+两轮启动各用新临时目录，等待 ready、aarch64 和 needs_login，随后通过关闭标准输入请求退出。TCG 回退允许通过，不能据此推断物理 Mac 的 HVF 表现。工作流另查有无 Go 和 QEMU 子进程残留。
+
+第一轮服务就绪时，在实际窗口验证搜索、收藏、精选曲目播放、切歌和最近播放。使用 ScreenCaptureKit 限制到当前进程的主窗口。系统拒绝时改用 AppKit 读取该窗口的视图。截图为 library-light.png、library-dark.png 和 service.png。仅在自动测试模式下执行。自动验收不覆盖人工点击、真实扬声器、文件选择面板或在线业务。
+
+GitHub Actions 仅在实验分支匹配路径有变动时运行。运行依赖原版 4.4 构建产物可用，校验归档和磁盘映像哈希，只上传本轮报告和指定截图。
