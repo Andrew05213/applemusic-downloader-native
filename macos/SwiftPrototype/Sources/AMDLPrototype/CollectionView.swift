@@ -7,6 +7,12 @@ struct CollectionView: View {
     @State private var hover: URL?
 
     var body: some View {
+        GeometryReader { proxy in
+            content(compact: proxy.size.height < 646)
+        }
+    }
+
+    private func content(compact: Bool) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Text(library.page.rawValue).font(.system(size: 26, weight: .bold))
@@ -23,11 +29,11 @@ struct CollectionView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 11).frame(width: 207, height: 32)
                 .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(searching ? Color.rose : .clear))
-            }.padding(.top, 29).padding(.bottom, 21)
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(searching && !library.query.isEmpty ? Color.rose : .clear))
+            }.padding(.top, compact ? 23 : 29).padding(.bottom, compact ? 16 : 21)
             ScrollView {
                 VStack(spacing: 0) {
-                    if library.page == .music && library.query.isEmpty { feature.padding(.bottom, 22) }
+                    if library.page == .music && library.query.isEmpty { feature(compact: compact).padding(.bottom, compact ? 16 : 22) }
                     let list = library.visible
                     HStack(spacing: 8) {
                         Text(library.query.isEmpty ? "歌曲" : "搜索结果").font(.system(size: 18, weight: .bold))
@@ -48,12 +54,12 @@ struct CollectionView: View {
                         header
                         LazyVStack(spacing: 0) {
                             ForEach(Array(list.enumerated()), id: \.element.id) { index, song in
-                                row(index, song, list)
+                                row(index, song, list, compact: compact)
                             }
                         }
                     }
-                }.padding(.bottom, 16)
-            }.scrollIndicators(.hidden)
+                }.padding(.bottom, compact ? 9 : 16)
+            }.scrollBounceBehavior(.basedOnSize)
         }.padding(.horizontal, 32)
     }
 
@@ -62,7 +68,7 @@ struct CollectionView: View {
         return library.page == .favorites ? "点击歌曲旁的爱心即可收藏。" : "播放过的歌曲会显示在这里。"
     }
 
-    private var feature: some View {
+    private func feature(compact: Bool) -> some View {
         ZStack(alignment: .leading) {
             Landscape(wide: true)
             VStack(alignment: .leading, spacing: 0) {
@@ -83,7 +89,7 @@ struct CollectionView: View {
                 }.buttonStyle(.plain).padding(.top, 19)
             }.foregroundStyle(.white).padding(.leading, 28)
         }
-        .frame(height: 190)
+        .frame(height: compact ? 166 : 190)
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
     }
 
@@ -100,13 +106,13 @@ struct CollectionView: View {
             .overlay(alignment: .bottom) { Divider() }
     }
 
-    private func row(_ index: Int, _ song: Song, _ list: [Song]) -> some View {
+    private func row(_ index: Int, _ song: Song, _ list: [Song], compact: Bool) -> some View {
         let active = song == library.current
         let hovered = hover == song.id
         return HStack(spacing: 12) {
             Button {
                 if active && player.playing { player.pause() }
-                else if active && player.ready { player.play() }
+                else if active && player.ready { library.resume(in: list) }
                 else { library.select(song, list: list) }
             } label: {
                 HStack(spacing: 12) {
@@ -132,7 +138,7 @@ struct CollectionView: View {
             Favorite(library: library, song: song)
             Text(clockText(song.duration)).monospacedDigit().foregroundStyle(.secondary)
                 .frame(width: 46, alignment: .trailing)
-        }.padding(.horizontal, 12).frame(height: 54)
+        }.padding(.horizontal, 12).frame(height: compact ? 49 : 54)
             .background(active ? Color.rose.opacity(0.075) : Color.primary.opacity(hovered ? 0.045 : 0),
                         in: RoundedRectangle(cornerRadius: 8))
             .onHover { inside in

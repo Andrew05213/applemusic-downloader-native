@@ -81,6 +81,11 @@ final class Library: ObservableObject {
         player.load(song.id, silent: silent, file: song.local, autoplay: play)
     }
 
+    func resume(in list: [Song]) {
+        queue = list
+        player.play()
+    }
+
     func toggle() {
         if player.failure != nil { select(current, list: queue) }
         else if player.playing { player.pause() }

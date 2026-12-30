@@ -118,9 +118,9 @@ private struct Sidebar: View {
             Spacer()
             Divider().padding(.horizontal, 9).padding(.bottom, 11)
             HStack(spacing: 9) {
-                Circle().fill(service.readyMS != nil && service.running ? Color.green : Color.secondary)
+                Circle().fill(service.readyMS != nil && service.running && !service.stopping ? Color.green : Color.secondary)
                     .frame(width: 8, height: 8)
-                Text(service.running && service.readyMS != nil ? "服务已连接" : service.status)
+                Text(service.running && service.readyMS != nil && !service.stopping ? "服务已连接" : service.status)
                     .font(.system(size: 12)).lineLimit(1)
                 Spacer()
                 Button { library.dark = scheme != .dark } label: {

@@ -56,7 +56,7 @@ struct Landscape: View {
                     let sign = CGFloat(side)
                     let offset: CGFloat = side == 1 ? 0.03 : 0.08
                     let start = center.x + sign * h * (offset + CGFloat(level)*0.15)
-                    let base = sea + CGFloat(level*level)*h*0.039
+                    let base = sea + CGFloat(level*level)*h*0.041
                     var ridge = Path()
                     ridge.move(to: CGPoint(x: start, y: base))
                     let steps = wide ? 260 : 38
