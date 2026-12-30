@@ -1,0 +1,237 @@
+import Darwin
+import Foundation
+import Combine
+
+struct ProbeError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+private struct Receipt: Decodable {
+    let nativeServer: Bool
+    let port: UInt16?
+    let version: String?
+    let code: String?
+}
+
+struct Snapshot: Decodable {
+    struct Runtime: Decodable {
+        let phase: String
+        let guestMachine: String?
+        let accelerator: String?
+        let acceleratorFallback: String?
+        let code: String?
+    }
+    struct Session: Decodable { let state: String }
+    let runtime: Runtime
+    let session: Session
+}
+
+private final class LocalOnly: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private func sparePort() throws -> UInt16 {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw ProbeError("无法创建本地端口") }
+    defer { Darwin.close(fd) }
+    var address = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    address.sin_len = UInt8(length)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    let success = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+        }
+    }
+    guard success else { throw ProbeError("无法分配 Guest 端口") }
+    return UInt16(bigEndian: address.sin_port)
+}
+
+@MainActor
+final class Service: ObservableObject {
+    @Published private(set) var status = "未启动"
+    @Published private(set) var snapshot: Snapshot?
+    @Published private(set) var readyMS: Int?
+    @Published private(set) var running = false
+    @Published private(set) var stopping = false
+    @Published private(set) var exitCode: Int32?
+    @Published private(set) var failure: String?
+    private var child: Process?
+    private var input: Pipe?
+    private var profile: URL?
+    private var monitor: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var forceStop: Task<Void, Never>?
+    private var session: URLSession?
+
+    func start(resources: URL) {
+        guard !running else { return }
+        snapshot = nil
+        readyMS = nil
+        failure = nil
+        exitCode = nil
+        do {
+            try launch(resources: resources)
+        } catch {
+            failure = (error as? ProbeError)?.message ?? "无法启动 amdl-service"
+            if running { stop() } else { clearProfile(); status = "启动失败" }
+        }
+    }
+
+    private func launch(resources: URL) throws {
+        struct Manifest: Decodable { let guestArch: String; let controlProtocol: Int }
+        let manifest = resources.appendingPathComponent("native-runtime/bundle.json")
+        let config = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifest))
+        guard config.guestArch == "arm64", config.controlProtocol == 1 else {
+            throw ProbeError("需要 ARM64 Guest 运行包")
+        }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("amdl-swift-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        profile = root
+        let bin = resources.appendingPathComponent("bin")
+        let proc = Process()
+        proc.executableURL = bin.appendingPathComponent("amdl-service")
+        proc.arguments = ["__native-desktop", "--manifest", manifest.path,
+                          "--data-dir", root.appendingPathComponent("data").path,
+                          "--output-dir", root.appendingPathComponent("output").path,
+                          "--guest-port", String(try sparePort())]
+        proc.currentDirectoryURL = root
+        proc.environment = ["HOME": root.path, "TMPDIR": fm.temporaryDirectory.path, "PATH": bin.path]
+        let writer = Pipe(), reader = Pipe()
+        proc.standardInput = writer
+        proc.standardOutput = reader
+        proc.standardError = FileHandle.nullDevice
+        proc.terminationHandler = { [weak self] process in
+            Task { @MainActor in self?.didExit(process) }
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        try proc.run()
+        child = proc
+        running = true
+        status = "等待服务握手"
+        input = writer
+        let key = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        var startup = try JSONEncoder().encode(["apiAccessToken": key])
+        startup.append(10)
+        try writer.fileHandleForWriting.write(contentsOf: startup)
+        setDeadline(30, message: "服务握手超时")
+        monitor = Task {
+            do {
+                for try await line in reader.fileHandleForReading.bytes.lines {
+                    try Task.checkCancellation()
+                    guard line.utf8.count <= 131072 else { throw ProbeError("无效的服务回执") }
+                    let reply = try JSONDecoder().decode(Receipt.self, from: Data(line.utf8))
+                    guard reply.nativeServer, let port = reply.port, port > 0 else {
+                        throw ProbeError(reply.code ?? "服务未就绪")
+                    }
+                    guard reply.version == "1.0.5" else { throw ProbeError("需要 1.0.5 后端") }
+                    setDeadline(180, message: "Guest 就绪超时")
+                    status = "正在启动 ARM64 Guest"
+                    try await poll(port: port, key: key, started: started)
+                    return
+                }
+                throw ProbeError("握手前服务已退出")
+            } catch {
+                guard !Task.isCancelled, child === proc, !stopping else { return }
+                failure = (error as? ProbeError)?.message ?? "服务连接失败"
+                stop()
+            }
+        }
+    }
+
+    private func poll(port: UInt16, key: String, started: Double) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.connectionProxyDictionary = [:]
+        let client = URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
+        session = client
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/native/state")!,
+                                 timeoutInterval: 10)
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        while !Task.isCancelled {
+            let (data, response) = try await client.data(for: request)
+            try Task.checkCancellation()
+            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 4 << 20 else {
+                throw ProbeError("状态接口响应无效")
+            }
+            let info = try JSONDecoder().decode(Snapshot.self, from: data)
+            snapshot = info
+            let runtime = info.runtime
+            if runtime.phase == "failed" { throw ProbeError(runtime.code ?? "Guest 启动失败") }
+            if runtime.phase == "ready" {
+                guard runtime.guestMachine == "aarch64",
+                      ["hvf", "tcg"].contains(runtime.accelerator ?? "") else {
+                    throw ProbeError("Guest 架构或加速器不匹配")
+                }
+                if readyMS == nil {
+                    deadline?.cancel()
+                    readyMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                }
+                status = "已就绪"
+            }
+            try await Task.sleep(nanoseconds: readyMS == nil ? 300_000_000 : 2_000_000_000)
+        }
+    }
+
+    private func setDeadline(_ seconds: UInt64, message: String) {
+        deadline?.cancel()
+        deadline = Task {
+            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
+            failure = message
+            stop()
+        }
+    }
+
+    func stop() {
+        guard let proc = child, !stopping else { return }
+        stopping = true
+        status = "正在关闭"
+        cancelRequests()
+        // EOF is the Go parent's shutdown protocol. Allow time for QEMU and the DB.
+        try? input?.fileHandleForWriting.close()
+        input = nil
+        forceStop = Task {
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+            guard child === proc, proc.isRunning else { return }
+            failure = "正常退出超时"
+            proc.terminate()
+        }
+    }
+
+    private func cancelRequests() {
+        deadline?.cancel()
+        monitor?.cancel()
+        session?.invalidateAndCancel()
+        session = nil
+    }
+
+    private func didExit(_ proc: Process) {
+        guard child === proc else { return }
+        forceStop?.cancel()
+        cancelRequests()
+        exitCode = proc.terminationStatus
+        if !stopping || exitCode != 0 { failure = failure ?? "服务意外退出" }
+        child = nil
+        input = nil
+        if proc.terminationReason == .exit && exitCode == 0 { clearProfile() }
+        status = failure == nil ? "已停止" : "服务异常"
+        stopping = false
+        running = false
+    }
+
+    private func clearProfile() {
+        if let profile { try? FileManager.default.removeItem(at: profile) }
+        profile = nil
+    }
+}
