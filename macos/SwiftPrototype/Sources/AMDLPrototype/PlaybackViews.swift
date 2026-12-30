@@ -44,6 +44,45 @@ private struct Timeline: View {
     @ObservedObject var player: Player
     @State private var drag: Double?
     let large: Bool
+    @GestureState private var scrub: Double? = nil
+
+    private var elapsed: Double { scrub ?? player.position }
+
+    // The expanded player has a 6 pt track, with a full-height pointer target and no thumb.
+    private var lyricProgress: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let duration = player.duration
+            let fraction = duration > 0 ? min(1, max(0, elapsed / duration)) : 0
+            let timeAt: (CGFloat) -> Double = { x in
+                min(1, max(0, Double(x / max(1, width)))) * duration
+            }
+            Color.white.opacity(0.26)
+                .overlay(alignment: .leading) {
+                    LinearGradient(colors: [.white.opacity(0.75), .white],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: width * CGFloat(fraction))
+                }
+                .frame(height: 6)
+                .clipShape(Capsule())
+                .frame(width: width, height: 28)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($scrub) { event, value, _ in value = timeAt(event.location.x) }
+                    .onEnded { event in player.seek(to: timeAt(event.location.x)) })
+        }
+        .frame(height: 28)
+        .focusable()
+        .onKeyPress(.leftArrow) { player.seek(to: elapsed - 5); return .handled }
+        .onKeyPress(.rightArrow) { player.seek(to: elapsed + 5); return .handled }
+        .accessibilityElement()
+        .accessibilityLabel("播放进度")
+        .accessibilityValue(Text(clockText(elapsed) + " / " + clockText(player.duration)))
+        .accessibilityAdjustableAction { direction in
+            player.seek(to: elapsed + (direction == .increment ? 5 : -5))
+        }
+        .disabled(!player.ready || player.duration <= 0)
+    }
 
     private var slider: some View {
         Slider(value: Binding(get: { drag ?? player.position }, set: { drag = $0 }),
@@ -58,8 +97,8 @@ private struct Timeline: View {
         Group {
             if large {
                 VStack(spacing: 0) {
-                    slider
-                    HStack { Text(clockText(drag ?? player.position)); Spacer(); Text(clockText(player.duration)) }
+                    lyricProgress
+                    HStack { Text(clockText(elapsed)); Spacer(); Text(clockText(player.duration)) }
                 }
             } else {
                 HStack(spacing: 6) {
