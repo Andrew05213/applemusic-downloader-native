@@ -181,6 +181,12 @@
 .discover-track-shelf .search-song-artist,.discover-track-shelf .search-song-duration{display:none}
 .discover-track-shelf .search-song-mobile-artist{display:block;margin-top:0}
 .discover-track-shelf .search-song-play,.discover-track-shelf .search-song-download{width:28px}
+@media (hover:hover) and (pointer:fine){
+  .discover-track-shelf .search-song-row:not(:hover):not(:has(:focus-visible)) .search-song-download{
+    opacity:0;
+    pointer-events:none;
+  }
+}
 @media(max-width:780px){
   .discover-feature-shelf{grid-auto-columns:min(350px,85%)}
   .discover-track-shelf{grid-auto-columns:min(340px,94%)}
