@@ -60,10 +60,26 @@ private struct Dashboard: View {
             HStack(spacing: 0) {
                 Sidebar(library: library, service: service)
                 Divider()
-                if library.page == .service {
-                    ServiceView(service: service, player: player)
-                } else {
-                    CollectionView(library: library, player: player)
+                switch library.page {
+                case .service: ServiceView(service: service, player: player)
+                case .account, .search, .downloads:
+                    if let online = service.online {
+                        OnlinePage(online: online, library: library, player: player)
+                            .id(ObjectIdentifier(online))
+                    } else {
+                        ContentUnavailableView {
+                            Label(library.page.rawValue, systemImage: library.page.icon)
+                        } description: {
+                            Text(service.failure ?? (service.running ? service.status : "启动本地服务后即可使用此功能。"))
+                        } actions: {
+                            if service.running { ProgressView().controlSize(.small) }
+                            else {
+                                Button("启动本地服务") { service.start(resources: AppDelegate.resources) }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                default: CollectionView(library: library, player: player)
                 }
             }
             Divider()
@@ -101,19 +117,22 @@ private struct Sidebar: View {
                     .background(LinearGradient(colors: [Color(rgb: 0xff6c77), Color(rgb: 0xec1352)],
                                                startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 9))
                 Text("AMDL").font(.system(size: 21, weight: .bold, design: .rounded))
-            }.padding(.leading, 10).padding(.bottom, 24)
+            }.padding(.leading, 10).padding(.bottom, 14)
             caption("音乐")
+            nav(.search)
             nav(.music)
             nav(.favorites)
             nav(.history)
-            caption("管理").padding(.top, 19)
+            caption("管理").padding(.top, 9)
+            nav(.downloads)
+            nav(.account)
             nav(.service)
             Button { library.openFiles() } label: {
                 HStack(spacing: 11) {
                     Image(systemName: "folder.badge.plus").frame(width: 20).foregroundStyle(Color.rose)
                     Text("打开本地音频")
                     Spacer()
-                }.padding(.horizontal, 11).frame(height: 36).contentShape(Rectangle())
+                }.padding(.horizontal, 11).frame(height: 33).contentShape(Rectangle())
             }.buttonStyle(.plain).keyboardShortcut("o").help("打开本机音频文件，仅在本次会话中保留")
             Spacer()
             Divider().padding(.horizontal, 9).padding(.bottom, 11)
@@ -147,11 +166,14 @@ private struct Sidebar: View {
                 Image(systemName: page.icon).frame(width: 20).foregroundStyle(Color.rose)
                 Text(page.rawValue).fontWeight(active ? .semibold : .regular)
                 Spacer()
+                if page == .account && service.snapshot?.session.state == "authenticated" && service.running {
+                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                }
                 if page == .favorites && !library.favorites.isEmpty {
                     Text("\(library.favorites.count)").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 11).frame(height: 36)
+            .padding(.horizontal, 11).frame(height: 33)
             .background(active ? Color.rose.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)

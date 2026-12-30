@@ -5,12 +5,16 @@ import AVFoundation
 
 enum SectionID: String, CaseIterable {
     case music = "音乐资料库", favorites = "我的收藏", history = "最近播放", service = "本地服务"
+    case account = "账号", search = "在线搜索", downloads = "下载管理"
     var icon: String {
         switch self {
         case .music: "music.note.list"
         case .favorites: "heart"
         case .history: "clock"
         case .service: "externaldrive.connected.to.line.below"
+        case .account: "person.crop.circle"
+        case .search: "magnifyingglass"
+        case .downloads: "arrow.down.circle"
         }
     }
 }
@@ -22,6 +26,10 @@ struct Song: Identifiable, Equatable {
     let cover: Int
     let local: Bool
     let duration: Double
+    var artist: String? = nil
+    var image: URL? = nil
+    var isPreview: Bool { !id.isFileURL }
+    var credit: String { isPreview ? (artist ?? "") + " · 试听" : (local ? "本地文件" : "AMDL Originals") }
 
     static func studies(at folder: URL) -> [Song] {
         let names = ["橘色海岸", "风吹过天台", "蓝调时刻", "夜航星", "月光来信"]
@@ -76,9 +84,12 @@ final class Library: ObservableObject {
     }
 
     func select(_ song: Song, list: [Song], play: Bool = true) {
+        if song.isPreview {
+            guard CatalogItem.checked(song.id.absoluteString, as: .preview) != nil else { return }
+        }
         current = song
         queue = list
-        player.load(song.id, silent: silent, file: song.local, autoplay: play)
+        player.load(song.id, silent: silent, file: song.local || song.isPreview, autoplay: play)
     }
 
     func resume(in list: [Song]) {
@@ -93,6 +104,7 @@ final class Library: ObservableObject {
     }
 
     func recordPlay() {
+        guard !current.isPreview else { return }
         history.removeAll { $0.id == current.id }
         history.insert(current, at: 0)
     }

@@ -44,7 +44,7 @@ jobs:
           unzip -p guest.zip "$dmg" > guest.dmg
           echo 'df6ddafbcbf940cc256dc3e3290f8d9b9343d9df801603dff9378960a72a67d0  guest.dmg' | shasum -a 256 -c -
           hdiutil verify guest.dmg
-      - name: XCTest, AVPlayer and two guest start-stop cycles
+      - name: XCTest, anonymous catalog, queue, AVPlayer and two guest cycles
         timeout-minutes: 18
         run: |
           set -euo pipefail
@@ -56,7 +56,11 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ['library-light', 'library-dark', 'service']
+          assert report['screenshots'] == ['library-light', 'library-dark', 'service', 'account', 'downloads', 'discover', 'search']
+          assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
+          print('Anonymous catalog and preview', report['online'])
+          if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
+              print('::warning::Live catalog or preview not verified. See smoke.json.')
           for stem in report['screenshots']:
               png = (path.parent / (stem + '.png')).read_bytes()
               assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png) > 15000
@@ -87,6 +91,10 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/library-light.png
             macos/SwiftPrototype/.build/probe.*/library-dark.png
             macos/SwiftPrototype/.build/probe.*/service.png
+            macos/SwiftPrototype/.build/probe.*/account.png
+            macos/SwiftPrototype/.build/probe.*/downloads.png
+            macos/SwiftPrototype/.build/probe.*/discover.png
+            macos/SwiftPrototype/.build/probe.*/search.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

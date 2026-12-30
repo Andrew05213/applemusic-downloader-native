@@ -23,7 +23,7 @@ struct Snapshot: Decodable {
         let acceleratorFallback: String?
         let code: String?
     }
-    struct Session: Decodable { let state: String }
+    struct Session: Decodable { let state: String; let region, code: String? }
     let runtime: Runtime
     let session: Session
 }
@@ -64,6 +64,7 @@ final class Service: ObservableObject {
     @Published private(set) var stopping = false
     @Published private(set) var exitCode: Int32?
     @Published private(set) var failure: String?
+    @Published private(set) var online: Online?
     private var child: Process?
     private var input: Pipe?
     private var profile: URL?
@@ -169,6 +170,7 @@ final class Service: ObservableObject {
             snapshot = info
             let runtime = info.runtime
             if runtime.phase == "failed" { throw ProbeError(runtime.code ?? "Guest 启动失败") }
+            if runtime.phase != "ready" { online = nil }
             if runtime.phase == "ready" {
                 guard runtime.guestMachine == "aarch64",
                       ["hvf", "tcg"].contains(runtime.accelerator ?? "") else {
@@ -177,6 +179,12 @@ final class Service: ObservableObject {
                 if readyMS == nil {
                     deadline?.cancel()
                     readyMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                }
+                if online == nil {
+                    let api = DesktopAPI(session: client, port: port, key: key)
+                    online = Online(api: api, session: info.session)
+                } else {
+                    online?.observe(info.session)
                 }
                 status = "已就绪"
             }
@@ -212,6 +220,8 @@ final class Service: ObservableObject {
     private func cancelRequests() {
         deadline?.cancel()
         monitor?.cancel()
+        online?.close()
+        online = nil
         session?.invalidateAndCancel()
         session = nil
     }

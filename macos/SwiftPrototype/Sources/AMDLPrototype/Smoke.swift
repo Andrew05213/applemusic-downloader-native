@@ -59,7 +59,46 @@ enum Smoke {
         try await Capture.save("library-dark", in: folder)
         library.page = .service
         try await Capture.save("service", in: folder)
+    }
+
+    private static func onlineCheck(_ service: Service, _ library: Library, _ player: Player,
+                                    _ folder: URL) async throws -> [String: Any] {
+        guard let online = service.online, online.session.state == "needs_login"
+        else { throw ProbeError("未获得独立的未登录会话") }
+        library.dark = false
+        library.page = .account
+        try await Capture.save("account", in: folder)
+        await online.refresh()
+        guard online.jobsRead, online.jobError.isEmpty, online.jobs.isEmpty else {
+            throw ProbeError("新会话队列检查失败")
+        }
+        library.page = .downloads
+        library.dark = true
+        try await Capture.save("downloads", in: folder)
+        library.page = .search
+        library.dark = false
+        try await Capture.save("discover", in: folder)
+        online.term = "Clair de lune"
+        online.search()
+        try await wait(30, "公共曲库") { !online.searching }
+        var result: [String: Any] = ["account": "needs_login", "jobs": online.jobs.count,
+                                    "songCount": online.songs.count, "preview": "unavailable",
+                                    "catalog": online.searchError.isEmpty ? "ok" : "unavailable"]
+        if let first = online.songs.firstIndex(where: { $0.clip != nil }),
+           let song = online.songs[first].previewSong(index: first) {
+            library.select(song, list: [song])
+            try await wait(30, "公开试听") {
+                player.failure != nil || (player.playing && player.position > 1)
+            }
+            if player.failure == nil {
+                result["preview"] = "playing"
+                result["position"] = player.position
+            } else { result["preview"] = "failed" }
+        }
+        try await Capture.save("search", in: folder)
+        guard online.session.state == "needs_login" else { throw ProbeError("登录状态变化") }
         player.close()
+        return result
     }
 
     static func run(service: Service, player: Player, resources: URL, library: Library) async {
@@ -96,7 +135,10 @@ enum Smoke {
                 let evidence = try await cycle(service, resources) {
                     if attempt == 1, let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
                         try await preview(library, player, URL(fileURLWithPath: output, isDirectory: true))
-                        report["screenshots"] = ["library-light", "library-dark", "service"]
+                        let folder = URL(fileURLWithPath: output, isDirectory: true)
+                        report["online"] = try await onlineCheck(service, library, player, folder)
+                        report["screenshots"] = ["library-light", "library-dark", "service", "account",
+                                                 "downloads", "discover", "search"]
                     }
                 }
                 cycles.append(evidence)

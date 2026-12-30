@@ -1,0 +1,97 @@
+import Foundation
+import XCTest
+@testable import AMDLPrototype
+
+private final class Stub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        guard url.host == "127.0.0.1", url.port == 4321,
+              request.value(forHTTPHeaderField: "Authorization") == "Bearer test-only" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+        }
+        let json: String
+        switch (request.httpMethod ?? "", url.path) {
+        case ("POST", "/api/native/login"): json = #"{"state":"needs_2fa"}"#
+        case ("POST", "/api/native/two-factor"): json = #"{"state":"authenticated","region":"us"}"#
+        case ("POST", "/api/native/sign-out"): json = #"{"state":"needs_login"}"#
+        case ("GET", "/api/v1/catalog/search"):
+            guard url.query?.contains("C%2B%2B%20%26") == true else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            json = #"{"groups":[{"type":"songs","items":[{"id":"1","type":"songs","artist":"Artist","title":"Song","previewUrl":"https://audio-ssl.itunes.apple.com/preview.m4a"}],"nextOffset":25}]}"#
+        case ("GET", "/api/v1/jobs"):
+            json = #"{"jobs":[{"id":"a-1","quality":"aac","status":"running","total":3,"succeeded":1,"failed":0,"skipped":1,"unavailable":0}]}"#
+        case ("POST", "/api/v1/jobs/a-1/cancel"):
+            json = #"{"id":"a-1","quality":"aac","status":"cancelled","total":3,"succeeded":1,"failed":0,"skipped":1,"unavailable":0}"#
+        default: client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+final class OnlineTests: XCTestCase {
+    private func stub() -> DesktopAPI {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Stub.self]
+        return DesktopAPI(session: URLSession(configuration: config), port: 4321, key: "test-only")
+    }
+
+    func testAccountFlowWithoutNetwork() async throws {
+        let api = stub()
+        let credentials = AccountAction.login("  example.invalid ", " test ")
+        let json = try JSONDecoder().decode([String: String].self, from: credentials.body())
+        XCTAssertEqual(json, ["appleEmail": "example.invalid", "applePassword": " test "])
+        XCTAssertThrowsError(try AccountAction.verify("12 456").body())
+        let first = try await api.account(credentials)
+        XCTAssertEqual(first?.state, "needs_2fa")
+        let second = try await api.account(.verify("000000"))
+        XCTAssertEqual(second?.state, "authenticated")
+        let final = try await api.account(.signOut)
+        XCTAssertEqual(final?.state, "needs_login")
+    }
+
+    func testCatalogQueryAndLinks() async throws {
+        let result = try await stub().search("C++ & 雨", region: "cn")
+        XCTAssertEqual(result.more, 25)
+        XCTAssertEqual(result.songs.first?.previewSong(index: 0)?.isPreview, true)
+        XCTAssertNil(CatalogItem.checked("http://music.apple.com/us", as: .music))
+        XCTAssertNil(CatalogItem.checked("https://music.apple.com.invalid/", as: .music))
+        XCTAssertNil(CatalogItem.checked("https://a.mzstatic.com@localhost/", as: .artwork))
+        XCTAssertNil(CatalogItem.checked("file:///tmp/test", as: .preview))
+        XCTAssertNil(CatalogItem.checked("https://127.0.0.1:4321/", as: .preview))
+    }
+
+    func testQueueAndCancel() async throws {
+        let api = stub()
+        let list = try await api.jobs()
+        let job = try XCTUnwrap(list.jobs?.first)
+        XCTAssertTrue(job.canCancel)
+        XCTAssertEqual(job.done, 2)
+        let result = try await api.cancelJob(job.id)
+        XCTAssertFalse(result.active)
+        do {
+            _ = try await api.cancelJob("../jobs")
+            XCTFail("Invalid identifier")
+        } catch { XCTAssertTrue(error is ProbeError) }
+    }
+
+    func testScopedPrompt() throws {
+        let button = AuthPrompt.Choice(id: "1", label: "OK", enabled: true, unsupported: 0, role: 1)
+        let field = AuthPrompt.Field(id: "1", label: "Code", type: 2, minBytes: 6, maxBytes: 6,
+                                     digitsOnly: true, required: true)
+        let prompt = AuthPrompt(protocolVersion: 1, kind: 1, unsupported: 0, scope: "test",
+                                attemptId: "2", requestId: "3", title: "", message: "",
+                                buttons: [button], fields: [field])
+        XCTAssertThrowsError(try prompt.answer(button, input: ["1": "00000z"]))
+        let body = try prompt.answer(button, input: ["1": "000000"])
+        let decoded = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+        XCTAssertEqual(decoded?["scope"] as? String, "test")
+        XCTAssertEqual(decoded?["requestId"] as? String, "3")
+    }
+}

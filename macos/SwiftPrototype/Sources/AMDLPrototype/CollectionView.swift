@@ -170,17 +170,21 @@ struct Transport: View {
     var body: some View {
         HStack(spacing: 18) {
             HStack(spacing: 12) {
-                Landscape(index: library.current.cover).frame(width: 52, height: 52)
+                Group {
+                    if library.current.isPreview {
+                        Artwork(url: library.current.image)
+                    } else { Landscape(index: library.current.cover) }
+                }.frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(library.current.title).font(.system(size: 14, weight: .semibold))
                     if let error = player.failure {
                         Text(error).foregroundStyle(.red).help(error)
                     } else {
-                        Text(library.current.local ? "本地文件" : "AMDL Originals").foregroundStyle(.secondary)
+                        Text(library.current.credit).foregroundStyle(.secondary)
                     }
                 }.lineLimit(1)
-                Favorite(library: library, song: library.current)
+                if !library.current.isPreview { Favorite(library: library, song: library.current) }
             }.frame(width: 219, alignment: .leading)
             VStack(spacing: 6) {
                 HStack(spacing: 27) {

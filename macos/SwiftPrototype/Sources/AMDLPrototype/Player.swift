@@ -49,7 +49,7 @@ final class Player: ObservableObject {
                 let until = Date().addingTimeInterval(25)
                 while !Task.isCancelled {
                     if source?.failed == true || (!ready && Date() >= until) {
-                        fail("本地播放服务未就绪")
+                        fail(file ? "音频载入超时" : "本地播放服务未就绪")
                         return
                     }
                     if let url = file ? directory : source?.url, audio.currentItem == nil {
@@ -65,7 +65,7 @@ final class Player: ObservableObject {
                     if let source, served != source.served { served = source.served }
                     if let item = audio.currentItem {
                         if item.status == .failed || audio.status == .failed {
-                            fail("AVPlayer 无法播放该分片流")
+                            fail(file ? "无法播放该音频" : "AVPlayer 无法播放该分片流")
                             return
                         }
                         if item.status == .readyToPlay {
