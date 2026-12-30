@@ -33,10 +33,10 @@ enum Smoke {
 
     private static func preview(_ library: Library, _ player: Player, _ folder: URL) async throws {
         let songs = library.tracks
-        guard songs.count == 5, songs.allSatisfy({ !$0.local && $0.duration > 25 })
+        guard songs.count == 6, songs.allSatisfy({ !$0.local && $0.duration > 25 })
         else { throw ProbeError("精选分片缺失") }
         library.page = .music
-        library.query = "蓝调"
+        library.query = "夏至"
         guard library.visible == [songs[2]] else { throw ProbeError("搜索结果错误") }
         library.toggleFavorite(songs[0])
         library.toggleFavorite(songs[2])
@@ -56,7 +56,26 @@ enum Smoke {
         }
         player.seek(to: 7)
         try await wait(10, "第二首定位") { player.position > 6 && player.initServed }
+        library.move(1)
+        try await wait(20, "专辑同名曲") {
+            player.playing && player.position > 0.4 && library.history.first == songs[2]
+        }
+        player.seek(to: 12)
+        try await wait(10, "歌词定位") { player.position > 11 && player.initServed }
         try await Capture.save("library-dark", in: folder)
+        library.expanded = true
+        try await Capture.save("lyrics", in: folder)
+        library.expanded = false
+        for (page, name) in [(SectionID.playlists, "playlists"), (.favorites, "favorites"),
+                             (.history, "history"), (.queue, "queue")] {
+            library.page = page
+            try await Capture.save(name, in: folder)
+        }
+        library.navigate(true)
+        guard library.page == .history else { throw ProbeError("返回失败") }
+        library.navigate(false)
+        guard library.page == .queue else { throw ProbeError("前进失败") }
+        library.dark = false
         library.page = .service
         try await Capture.save("service", in: folder)
     }
@@ -78,7 +97,8 @@ enum Smoke {
         library.page = .search
         library.dark = false
         try await Capture.save("discover", in: folder)
-        online.term = "Clair de lune"
+        library.searchTerm = "Clair de lune"
+        online.term = library.searchTerm
         online.search()
         try await wait(30, "公共曲库") { !online.searching }
         var result: [String: Any] = ["account": "needs_login", "jobs": online.jobs.count,
@@ -138,7 +158,8 @@ enum Smoke {
                         let folder = URL(fileURLWithPath: output, isDirectory: true)
                         report["online"] = try await onlineCheck(service, library, player, folder)
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
-                                                 "downloads", "discover", "search"]
+                                                 "downloads", "discover", "search", "lyrics",
+                                                 "playlists", "favorites", "history", "queue"]
                     }
                 }
                 cycles.append(evidence)

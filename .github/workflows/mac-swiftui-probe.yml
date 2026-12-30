@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   swiftui:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     env:
       GOTOOLCHAIN: local
@@ -31,6 +31,7 @@ jobs:
           sw_vers
           xcodebuild -version
           swift --version
+          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
           swift build --package-path macos/SwiftPrototype
       - name: Verify pinned guest 4.4 from run 46928241672
         env:
@@ -56,7 +57,7 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ['library-light', 'library-dark', 'service', 'account', 'downloads', 'discover', 'search']
+          assert report['screenshots'] == ['library-light', 'library-dark', 'service', 'account', 'downloads', 'discover', 'search', 'lyrics', 'playlists', 'favorites', 'history', 'queue']
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
           print('Anonymous catalog and preview', report['online'])
           if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
@@ -95,6 +96,11 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/downloads.png
             macos/SwiftPrototype/.build/probe.*/discover.png
             macos/SwiftPrototype/.build/probe.*/search.png
+            macos/SwiftPrototype/.build/probe.*/lyrics.png
+            macos/SwiftPrototype/.build/probe.*/playlists.png
+            macos/SwiftPrototype/.build/probe.*/favorites.png
+            macos/SwiftPrototype/.build/probe.*/history.png
+            macos/SwiftPrototype/.build/probe.*/queue.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

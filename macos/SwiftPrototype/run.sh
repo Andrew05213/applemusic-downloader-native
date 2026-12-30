@@ -20,7 +20,7 @@ codesign --verify --deep --strict "$sourceApp"
   exit 1
 }
 fixture="$here/AudioFixture"
-if [[ ! -f "$fixture/study-4/receipt.json" ]]; then
+if [[ ! -f "$fixture/study-5/receipt.json" ]]; then
   PATH="$assets/bin/audio-tools:$PATH" python3 "$here/fixture.py"
   fixture="$here/.build/AudioFixture"
 fi

@@ -6,11 +6,11 @@ struct PrototypeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("AMDL", id: "prototype") {
+        Window("Music 下载器", id: "prototype") {
             Dashboard(library: delegate.library, service: delegate.service, player: delegate.player)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1060, height: 760)
+        .defaultSize(width: 1170, height: 780)
         .windowResizability(.contentMinSize)
     }
 }
@@ -56,37 +56,22 @@ private struct Dashboard: View {
     @Environment(\.colorScheme) var system
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Sidebar(library: library, service: service)
-                Divider()
-                switch library.page {
-                case .service: ServiceView(service: service, player: player)
-                case .account, .search, .downloads:
-                    if let online = service.online {
-                        OnlinePage(online: online, library: library, player: player)
-                            .id(ObjectIdentifier(online))
-                    } else {
-                        ContentUnavailableView {
-                            Label(library.page.rawValue, systemImage: library.page.icon)
-                        } description: {
-                            Text(service.failure ?? (service.running ? service.status : "启动本地服务后即可使用此功能。"))
-                        } actions: {
-                            if service.running { ProgressView().controlSize(.small) }
-                            else {
-                                Button("启动本地服务") { service.start(resources: AppDelegate.resources) }
-                                    .buttonStyle(.borderedProminent)
-                            }
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if library.expanded {
+                NowPlaying(library: library, player: player)
+            } else {
+                HStack(spacing: 0) {
+                    if library.sidebar { Sidebar(library: library, service: service) }
+                    VStack(spacing: 0) {
+                        Chrome(library: library, service: service)
+                        content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Transport(library: library, player: player)
                     }
-                default: CollectionView(library: library, player: player)
                 }
             }
-            Divider()
-            Transport(library: library, player: player)
         }
-        .frame(minWidth: 880, minHeight: 620)
-        .background((library.dark ?? (system == .dark)) ? Color(rgb: 0x1c1c20) : Color.white)
+        .frame(minWidth: 900, minHeight: 630)
+        .background((library.dark ?? (system == .dark)) ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
         .ignoresSafeArea()
         .tint(Color.rose)
         .preferredColorScheme(library.dark.map { $0 ? .dark : .light })
@@ -101,81 +86,201 @@ private struct Dashboard: View {
             Button("好") { library.importNotice = "" }
         } message: { Text(library.importNotice) }
     }
+
+    @ViewBuilder private var content: some View {
+        switch library.page {
+        case .service: ServiceView(service: service, player: player, library: library)
+        case .account, .search, .downloads:
+            if let online = service.online {
+                OnlinePage(online: online, library: library, player: player)
+                    .id(ObjectIdentifier(online))
+            } else {
+                ContentUnavailableView {
+                    Label(library.page.rawValue, systemImage: library.page.icon)
+                } description: {
+                    Text(service.failure ?? (service.running ? service.status : "启动本地服务后即可使用此功能。"))
+                } actions: {
+                    if service.running { ProgressView().controlSize(.small) }
+                    else {
+                        Button("启动本地服务") { service.start(resources: AppDelegate.resources) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        default: CollectionView(library: library, player: player)
+        }
+    }
+}
+
+private struct Chrome: View {
+    @ObservedObject var library: Library
+    @ObservedObject var service: Service
+    @Environment(\.colorScheme) private var scheme
+    private let regions = ["us": "美国", "cn": "中国大陆", "hk": "中国香港", "jp": "日本", "gb": "英国"]
+    var body: some View {
+        HStack(spacing: 17) {
+            if !library.sidebar {
+                Button { library.sidebar = true } label: { Image(systemName: "sidebar.left") }
+            }
+            HStack(spacing: 0) {
+                Button { library.navigate(true) } label: {
+                    Image(systemName: "chevron.left").frame(width: 35, height: 31)
+                }.disabled(library.back.isEmpty).help("返回")
+                Button { library.navigate(false) } label: {
+                    Image(systemName: "chevron.right").frame(width: 35, height: 31)
+                }.disabled(library.forward.isEmpty).help("前进")
+            }.padding(.horizontal, 3).nativeGlass()
+            Spacer()
+            Button { library.page = .downloads } label: {
+                Label("下载任务", systemImage: "arrow.down.to.line").font(.callout)
+            }
+            Divider().frame(height: 15)
+            Menu {
+                ForEach(["us", "cn", "hk", "jp", "gb"], id: \.self) { code in
+                    Button {
+                        library.storefront = code
+                        if let online = service.online {
+                            online.region = code
+                            online.clearSearch()
+                            if library.page == .search { online.search() }
+                        }
+                    } label: {
+                        if code == library.storefront { Label(regions[code] ?? code, systemImage: "checkmark") }
+                        else { Text(regions[code] ?? code) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "globe")
+                    Text(regions[library.storefront] ?? "美国")
+                    Image(systemName: "chevron.down").font(.caption)
+                }
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            Button {
+                library.dark = scheme != .dark
+            } label: {
+                Image(systemName: scheme == .dark ? "sun.max" : "moon")
+                    .frame(width: 32, height: 32).nativeGlass()
+            }.help("切换外观")
+        }.buttonStyle(.plain).foregroundStyle(.secondary)
+            .padding(.leading, library.sidebar ? 24 : 94).padding(.trailing, 23).frame(height: 54)
+    }
 }
 
 private struct Sidebar: View {
     @ObservedObject var library: Library
     @ObservedObject var service: Service
     @Environment(\.colorScheme) var scheme
+    @FocusState private var focused: Bool
+    private var connected: Bool { service.online != nil }
+    private var loggedIn: Bool { connected && service.snapshot?.session.state == "authenticated" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 10) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(LinearGradient(colors: [Color(rgb: 0xff6c77), Color(rgb: 0xec1352)],
-                                               startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 9))
-                Text("AMDL").font(.system(size: 21, weight: .bold, design: .rounded))
-            }.padding(.leading, 10).padding(.bottom, 14)
-            caption("音乐")
-            nav(.search)
-            nav(.music)
-            nav(.favorites)
-            nav(.history)
-            caption("管理").padding(.top, 9)
-            nav(.downloads)
-            nav(.account)
-            nav(.service)
-            Button { library.openFiles() } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: "folder.badge.plus").frame(width: 20).foregroundStyle(Color.rose)
-                    Text("打开本地音频")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "music.note").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 25, height: 25).background(Color.rose.gradient, in: RoundedRectangle(cornerRadius: 7))
+                Text("Music 下载器").font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 0)
+                Button { library.sidebar = false } label: { Image(systemName: "sidebar.left") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("收起侧边栏")
+            }.padding(.horizontal, 8).padding(.top, 42).padding(.bottom, 17)
+            HStack(spacing: 6) {
+                Button { focused = true } label: { Image(systemName: "magnifyingglass") }
+                    .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command)
+                TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.plain).focused($focused)
+                    .onSubmit {
+                        library.page = .search
+                        service.online?.region = library.storefront
+                        service.online?.term = library.searchTerm
+                        service.online?.search()
+                        focused = false
+                    }
+                if library.searchTerm.isEmpty { Text("⌘K").font(.caption) }
+                else {
+                    Button {
+                        library.searchTerm = ""
+                        service.online?.term = ""
+                        service.online?.clearSearch()
+                    } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
+                }
+            }.foregroundStyle(.secondary).padding(.horizontal, 11).frame(height: 34)
+                .background(Color.primary.opacity(0.055), in: Capsule())
+                .overlay(Capsule().stroke(focused ? Color.rose.opacity(0.7) : Color.clear))
+                .padding(.bottom, 13)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    nav(.music)
+                    nav(.search)
+                    nav(.playlists)
+                    heading("下载与管理")
+                    nav(.downloads)
+                    nav(.service)
+                    heading("播放列表")
+                    nav(.favorites)
+                    nav(.history)
+                    Button { library.openFiles() } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder.badge.plus").frame(width: 20)
+                            Text("打开本地音频")
+                            Spacer()
+                        }.padding(.horizontal, 10).frame(height: 33).contentShape(Rectangle())
+                    }.buttonStyle(.plain).keyboardShortcut("o").foregroundStyle(.secondary)
+                }
+            }.scrollIndicators(.hidden)
+            Divider().padding(.horizontal, 7).padding(.vertical, 10)
+            Button { library.page = .account } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.crop.circle").font(.system(size: 28, weight: .light))
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle().fill(connected ? Color.green : Color.gray).frame(width: 9, height: 9)
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("账号与服务").font(.system(size: 13, weight: .medium))
+                        Text(connected ? (loggedIn ? "已验证登录" : "已连接 · 未登录") : service.status)
+                            .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                    }
                     Spacer()
-                }.padding(.horizontal, 11).frame(height: 33).contentShape(Rectangle())
-            }.buttonStyle(.plain).keyboardShortcut("o").help("打开本机音频文件，仅在本次会话中保留")
-            Spacer()
-            Divider().padding(.horizontal, 9).padding(.bottom, 11)
-            HStack(spacing: 9) {
-                Circle().fill(service.readyMS != nil && service.running && !service.stopping ? Color.green : Color.secondary)
-                    .frame(width: 8, height: 8)
-                Text(service.running && service.readyMS != nil && !service.stopping ? "服务已连接" : service.status)
-                    .font(.system(size: 12)).lineLimit(1)
-                Spacer()
-                Button { library.dark = scheme != .dark } label: {
-                    Image(systemName: scheme == .dark ? "sun.max" : "moon")
-                        .frame(width: 24, height: 24)
-                }.buttonStyle(.plain).help("切换外观")
-            }.foregroundStyle(.secondary).padding(.horizontal, 12)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                }.padding(7).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.bottom, 10)
         }
-        .font(.system(size: 14))
-        .padding(.horizontal, 13).padding(.top, 50).padding(.bottom, 20)
-        .frame(width: 199)
-        .background(scheme == .dark ? Color(rgb: 0x25252b) : Color(rgb: 0xf5f5f8))
+        .padding(.horizontal, 12).frame(width: 215)
+        .background {
+            LinearGradient(colors: scheme == .dark ? [Color(rgb: 0x382c33), Color(rgb: 0x28272c), Color(rgb: 0x29262b)]
+                                                    : [Color(rgb: 0xf3eaed), Color(rgb: 0xf1eff4), Color(rgb: 0xf3f2f4)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+        .overlay(alignment: .trailing) { Divider() }
     }
 
-    private func caption(_ title: String) -> some View {
-        Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.leading, 12).padding(.bottom, 4)
+    private func heading(_ name: String) -> some View {
+        Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.leading, 10).padding(.top, 15).padding(.bottom, 4)
     }
 
     private func nav(_ page: SectionID) -> some View {
         let active = library.page == page
-        return Button { library.page = page } label: {
-            HStack(spacing: 11) {
-                Image(systemName: page.icon).frame(width: 20).foregroundStyle(Color.rose)
+        return Button {
+            library.page = page
+            if page == .search {
+                library.searchTerm = ""
+                service.online?.term = ""
+                service.online?.clearSearch()
+                focused = false
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: page.icon).font(.system(size: 15)).frame(width: 20)
+                    .foregroundStyle(active ? Color.rose : Color.secondary)
                 Text(page.rawValue).fontWeight(active ? .semibold : .regular)
                 Spacer()
-                if page == .account && service.snapshot?.session.state == "authenticated" && service.running {
-                    Circle().fill(Color.green).frame(width: 7, height: 7)
-                }
                 if page == .favorites && !library.favorites.isEmpty {
                     Text("\(library.favorites.count)").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 11).frame(height: 33)
-            .background(active ? Color.rose.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
+            .padding(.horizontal, 10).frame(height: 35).contentShape(Rectangle())
+            .background { if active { Color.clear.nativeGlass() } }
         }.buttonStyle(.plain)
     }
 }
@@ -183,12 +288,21 @@ private struct Sidebar: View {
 private struct ServiceView: View {
     @ObservedObject var service: Service
     @ObservedObject var player: Player
+    @ObservedObject var library: Library
     private var online: Bool { service.readyMS != nil && service.running && !service.stopping }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 23) {
-                Text("本地服务").font(.system(size: 26, weight: .bold))
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("设置与状态").font(.system(size: 26, weight: .bold))
+                    Spacer()
+                    Picker("外观", selection: $library.dark) {
+                        Text("自动").tag(nil as Bool?)
+                        Text("浅色").tag(false as Bool?)
+                        Text("深色").tag(true as Bool?)
+                    }.pickerStyle(.segmented).frame(width: 215)
+                }
                 HStack(spacing: 16) {
                     Image(systemName: "cpu").font(.system(size: 28)).foregroundStyle(Color.rose)
                         .frame(width: 56, height: 56).background(Color.rose.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
@@ -219,14 +333,14 @@ private struct ServiceView: View {
                 Label("本机音频可独立播放。服务使用临时资料目录，正常退出后自动清理。", systemImage: "info.circle")
                     .foregroundStyle(.secondary)
                 if player.count > 0 { row("AVPlayer 已读取分片", "\(player.served.count) / \(player.count)") }
-            }.padding(34)
+            }.padding(.horizontal, 28).padding(.vertical, 15)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func row(_ name: String, _ value: String) -> some View {
         VStack(spacing: 0) {
             HStack { Text(name); Spacer(); Text(value).foregroundStyle(.secondary).monospacedDigit() }
-                .frame(height: 41)
+                .frame(height: 35)
             Divider()
         }
     }

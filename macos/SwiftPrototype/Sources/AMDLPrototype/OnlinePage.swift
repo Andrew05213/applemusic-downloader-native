@@ -9,7 +9,7 @@ struct OnlinePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
-                Text(library.page.rawValue).font(.system(size: 26, weight: .bold))
+                Text(library.page == .search && !online.searched.isEmpty ? "搜索结果" : library.page.rawValue).font(.system(size: 26, weight: .bold))
                 Spacer()
                 if library.page != .account {
                     Button { library.page = .account } label: {
@@ -25,7 +25,14 @@ struct OnlinePage: View {
             default: EmptyView()
             }
         }
-        .padding(.horizontal, 32).padding(.top, 26)
+        .padding(.horizontal, 26).padding(.top, 15)
+        .onAppear {
+            online.region = library.storefront
+            if library.page == .search && !library.searchTerm.isEmpty && online.searched.isEmpty {
+                online.term = library.searchTerm
+                online.search()
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -55,29 +62,9 @@ private struct SearchView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("歌曲、歌手或专辑", text: $online.term)
-                        .textFieldStyle(.plain).onSubmit { online.search() }
-                    if !online.term.isEmpty {
-                        Button { online.term = ""; online.clearSearch() } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(.horizontal, 13).frame(height: 36)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-                Picker("地区", selection: $online.region) {
-                    Text("美国").tag("us")
-                    Text("中国大陆").tag("cn")
-                    Text("中国香港").tag("hk")
-                    Text("日本").tag("jp")
-                    Text("英国").tag("gb")
-                }.labelsHidden().frame(width: 110)
-                    .onChange(of: online.region) { _, _ in online.clearSearch() }
-                Button("搜索") { online.search() }
-                    .controlSize(.large).buttonStyle(.borderedProminent)
-                    .disabled(online.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if !library.sidebar {
+                TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.roundedBorder)
+                    .onSubmit { online.term = library.searchTerm; online.search() }
             }
             if online.searched.isEmpty {
                 suggestionsView
@@ -122,6 +109,7 @@ private struct SearchView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                 ForEach(Array(suggestions.enumerated()), id: \.offset) { i, term in
                     Button {
+                        library.searchTerm = term
                         online.term = term
                         online.search()
                     } label: {
@@ -200,6 +188,7 @@ private struct QueueView: View {
                 if online.jobsRead {
                     ContentUnavailableView("暂无下载任务", systemImage: "arrow.down.circle",
                         description: Text("这里显示本次本地服务会话中的任务。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if online.refreshing {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else { Spacer() }

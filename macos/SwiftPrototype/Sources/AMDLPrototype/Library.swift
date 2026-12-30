@@ -4,16 +4,19 @@ import UniformTypeIdentifiers
 import AVFoundation
 
 enum SectionID: String, CaseIterable {
-    case music = "音乐资料库", favorites = "我的收藏", history = "最近播放", service = "本地服务"
-    case account = "账号", search = "在线搜索", downloads = "下载管理"
+    case music = "主页", favorites = "我的收藏", history = "最近播放", service = "设置与状态"
+    case playlists = "我的歌单", queue = "播放队列"
+    case account = "账号与服务", search = "新发现", downloads = "下载任务"
     var icon: String {
         switch self {
-        case .music: "music.note.list"
+        case .music: "house"
+        case .playlists: "music.note.list"
+        case .queue: "list.bullet"
         case .favorites: "heart"
         case .history: "clock"
-        case .service: "externaldrive.connected.to.line.below"
+        case .service: "gearshape"
         case .account: "person.crop.circle"
-        case .search: "magnifyingglass"
+        case .search: "square.grid.2x2"
         case .downloads: "arrow.down.circle"
         }
     }
@@ -29,11 +32,11 @@ struct Song: Identifiable, Equatable {
     var artist: String? = nil
     var image: URL? = nil
     var isPreview: Bool { !id.isFileURL }
-    var credit: String { isPreview ? (artist ?? "") + " · 试听" : (local ? "本地文件" : "AMDL Originals") }
+    var credit: String { isPreview ? (artist ?? "") + " · 试听" : (local ? "本地文件" : "林间回声") }
 
     static func studies(at folder: URL) -> [Song] {
-        let names = ["橘色海岸", "风吹过天台", "蓝调时刻", "夜航星", "月光来信"]
-        let styles = ["氛围电子", "轻电子", "氛围音乐", "电子乐", "极简音乐"]
+        let names = ["第一束光", "在海风里", "夏至 · Solstice", "逆光航线", "橙色地平线", "余晖"]
+        let styles = ["氛围电子", "轻电子", "氛围音乐", "电子乐", "极简音乐", "轻音乐"]
         return names.indices.map { index in
             let dir = folder.appendingPathComponent("study-\(index)")
             let duration = (try? AudioFixture(directory: dir).duration) ?? 0
@@ -45,7 +48,36 @@ struct Song: Identifiable, Equatable {
 
 @MainActor
 final class Library: ObservableObject {
-    @Published var page: SectionID = .music { didSet { query = "" } }
+    @Published var page: SectionID = .music {
+        didSet {
+            if page != oldValue {
+                query = ""
+                if !traversing {
+                    back.append(oldValue)
+                    forward.removeAll()
+                }
+            }
+        }
+    }
+    private var traversing = false
+    @Published private(set) var back = [SectionID]()
+    @Published private(set) var forward = [SectionID]()
+    @Published var expanded = false
+    @Published var sidebar = true
+    @Published var searchTerm = ""
+    @Published var storefront = "us"
+
+    func navigate(_ previous: Bool) {
+        traversing = true
+        defer { traversing = false }
+        if previous, let dest = back.popLast() {
+            forward.append(page)
+            page = dest
+        } else if !previous, let dest = forward.popLast() {
+            back.append(page)
+            page = dest
+        }
+    }
     @Published var query = ""
     @Published var tracks: [Song]
     @Published var current: Song
@@ -54,7 +86,7 @@ final class Library: ObservableObject {
     @Published var dark: Bool?
     @Published var repeatOne = false
     @Published var importNotice = ""
-    private var queue = [Song]()
+    @Published private(set) var queue = [Song]()
     private let player: Player
     private let silent: Bool
 
@@ -72,6 +104,8 @@ final class Library: ObservableObject {
         switch page {
         case .favorites: candidates = tracks.filter { favorites.contains($0.id) }
         case .history: candidates = history
+        case .queue: candidates = queue
+        case .music: candidates = tracks.filter { !$0.local }
         default: candidates = tracks
         }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)

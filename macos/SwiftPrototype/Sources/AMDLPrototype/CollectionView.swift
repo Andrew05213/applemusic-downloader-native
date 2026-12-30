@@ -1,115 +1,159 @@
 import SwiftUI
 
+// Reproduce the mainline demo cover as vector artwork at any window scale.
+struct SolsticeArt: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                LinearGradient(colors: [Color(rgb: 0x413566), Color(rgb: 0xf18a78), Color(rgb: 0xe39782)],
+                               startPoint: .top, endPoint: .bottom)
+                Circle().fill(Color(rgb: 0xffe6ae)).frame(width: side * 0.47)
+                    .offset(y: side * 0.115)
+                Canvas { context, size in
+                    let rows: [[CGFloat]] = [
+                        [0,0.56, 0.16,0.53, 0.42,0.67, 0.81,0.46, 1,0.57],
+                        [0,0.62, 0.12,0.59, 0.51,0.78, 0.74,0.71, 1,0.56],
+                        [0,0.73, 0.30,0.84, 0.77,0.74, 1,0.82]
+                    ]
+                    for (index, points) in rows.enumerated() {
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: size.height))
+                        for k in stride(from: 0, to: points.count, by: 2) {
+                            path.addLine(to: CGPoint(x: points[k]*size.width, y: points[k+1]*size.height))
+                        }
+                        path.addLine(to: CGPoint(x: size.width, y: size.height))
+                        path.closeSubpath()
+                        context.fill(path, with: .color(Color(rgb: [0x9e5069, 0x45365d, 0x201e3d][index])))
+                    }
+                }
+                Text("SOLSTICE").font(.system(size: side * 0.078, design: .serif))
+                    .tracking(side * 0.017).foregroundStyle(.white).offset(y: -side * 0.33)
+            }.frame(width: side, height: side)
+        }.aspectRatio(1, contentMode: .fit)
+    }
+}
+
+struct Cover: View {
+    let song: Song
+    var body: some View {
+        Group {
+            if song.isPreview { Artwork(url: song.image) }
+            else if song.local { Landscape(index: song.cover % 5) }
+            else { SolsticeArt() }
+        }.aspectRatio(1, contentMode: .fit)
+    }
+}
+
 struct CollectionView: View {
     @ObservedObject var library: Library
     @ObservedObject var player: Player
-    @FocusState private var searching: Bool
+    @Environment(\.colorScheme) private var appearance
     @State private var hover: URL?
 
     var body: some View {
         GeometryReader { proxy in
-            content(compact: proxy.size.height < 646)
-        }
-    }
-
-    private func content(compact: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(library.page.rawValue).font(.system(size: 26, weight: .bold))
-                Spacer()
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass")
-                    TextField("搜索歌曲或风格", text: $library.query)
-                        .textFieldStyle(.plain).focused($searching)
-                    if !library.query.isEmpty {
-                        Button { library.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain)
-                    }
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 11).frame(width: 207, height: 32)
-                .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(searching && !library.query.isEmpty ? Color.rose : .clear))
-            }.padding(.top, compact ? 23 : 29).padding(.bottom, compact ? 16 : 21)
+            let side = max(153, min(258, proxy.size.height - 334))
+            let list = library.visible
             ScrollView {
-                VStack(spacing: 0) {
-                    if library.page == .music && library.query.isEmpty { feature(compact: compact).padding(.bottom, compact ? 16 : 22) }
-                    let list = library.visible
-                    HStack(spacing: 8) {
-                        Text(library.query.isEmpty ? "歌曲" : "搜索结果").font(.system(size: 18, weight: .bold))
-                        Text("\(list.count) 首").foregroundStyle(.secondary).font(.callout)
-                        Spacer()
-                        if !list.isEmpty {
-                            Button {
-                                if let first = list.first { library.select(first, list: list) }
-                            } label: { Label("播放全部", systemImage: "play.fill").font(.callout) }
-                                .buttonStyle(.plain).foregroundStyle(Color.rose)
-                        }
-                    }.padding(.bottom, 11)
-                    if list.isEmpty {
-                        ContentUnavailableView(library.query.isEmpty ? "暂无歌曲" : "没有匹配的歌曲",
-                            systemImage: library.query.isEmpty ? library.page.icon : "magnifyingglass",
-                            description: Text(emptyHint)).frame(height: 268)
+                VStack(alignment: .leading, spacing: 0) {
+                    if library.page == .music {
+                        album(side, list).padding(.bottom, 18)
                     } else {
-                        header
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(list.enumerated()), id: \.element.id) { index, song in
-                                row(index, song, list, compact: compact)
+                        HStack {
+                            Text(library.page.rawValue).font(.system(size: 26, weight: .bold))
+                            Text("\(list.count) 首").foregroundStyle(.secondary)
+                            Spacer()
+                            if library.page != .queue {
+                                TextField("筛选歌曲", text: $library.query).frame(width: 148)
+                                    .textFieldStyle(.roundedBorder)
                             }
+                        }.padding(.bottom, 20)
+                        if library.page == .playlists { playlists.padding(.bottom, 17) }
+                    }
+                    if list.isEmpty {
+                        ContentUnavailableView("暂无歌曲", systemImage: library.page.icon,
+                            description: Text(library.query.isEmpty ? "播放或收藏歌曲后，就能在这里找到它们。" : "试试其他关键词。"))
+                            .frame(height: 188)
+                    }
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(list.enumerated()), id: \.offset) { index, song in
+                            row(index, song, list)
                         }
                     }
-                }.padding(.bottom, compact ? 9 : 16)
+                }.padding(.horizontal, 26).padding(.top, 15).padding(.bottom, 12)
             }.scrollBounceBehavior(.basedOnSize)
-        }.padding(.horizontal, 32)
-    }
-
-    private var emptyHint: String {
-        if !library.query.isEmpty { return "试试其他歌名或风格。" }
-        return library.page == .favorites ? "点击歌曲旁的爱心即可收藏。" : "播放过的歌曲会显示在这里。"
-    }
-
-    private func feature(compact: Bool) -> some View {
-        ZStack(alignment: .leading) {
-            Landscape(wide: true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("AMDL ORIGINALS").tracking(2.4).font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.82))
-                Text("日落慢调").font(.system(size: 34, weight: .bold)).padding(.top, 7)
-                Text("从黄昏到入夜，五首合成器小品。").font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.87)).padding(.top, 5)
-                Button {
-                    let set = library.tracks.filter { !$0.local }
-                    if let first = set.first { library.select(first, list: set) }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.fill").font(.system(size: 10))
-                        Text("播放精选").font(.system(size: 12, weight: .semibold))
-                    }.foregroundStyle(Color(rgb: 0x271f44)).padding(.horizontal, 16)
-                        .frame(height: 30).background(.white, in: Capsule())
-                }.buttonStyle(.plain).padding(.top, 19)
-            }.foregroundStyle(.white).padding(.leading, 28)
         }
-        .frame(height: compact ? 166 : 190)
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("#").frame(width: 24)
-            Text("标题").frame(maxWidth: .infinity, alignment: .leading)
-            Text("来源").frame(width: 122, alignment: .leading)
-            Text("风格 / 格式").frame(width: 99, alignment: .leading)
-            Color.clear.frame(width: 26)
-            Text("时长").frame(width: 46, alignment: .trailing)
-        }.font(.system(size: 11)).foregroundStyle(.secondary)
-            .padding(.horizontal, 12).frame(height: 27)
-            .overlay(alignment: .bottom) { Divider() }
+    private var playlists: some View {
+        HStack(spacing: 14) {
+            shelf(.favorites, "heart.fill", library.favorites.count, 0xd54b6c)
+            shelf(.history, "clock.fill", library.history.count, 0x8865b6)
+            shelf(.queue, "music.note.list", library.queue.count, 0x497e93)
+        }
     }
 
-    private func row(_ index: Int, _ song: Song, _ list: [Song], compact: Bool) -> some View {
-        let active = song == library.current
+    private func shelf(_ page: SectionID, _ symbol: String, _ count: Int, _ tint: Int) -> some View {
+        Button { library.page = page } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(.white)
+                    .frame(width: 48, height: 48).background(Color(rgb: tint).gradient, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(page.rawValue).font(.headline)
+                    Text("\(count) 首").foregroundStyle(.secondary).font(.caption)
+                }
+                Spacer()
+            }.padding(11).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain)
+    }
+
+    private func album(_ side: CGFloat, _ songs: [Song]) -> some View {
+        let dark = appearance == .dark
+        return HStack(spacing: 29) {
+            SolsticeArt().frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 12)).shadow(color: .black.opacity(0.26), radius: 12, y: 6)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("专辑 · \(songs.count) 首歌曲").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Text("夏至 · Solstice").font(.system(size: 30, weight: .bold)).tracking(-0.7)
+                Text("林间回声").font(.system(size: 18, weight: .medium)).foregroundStyle(Color.rose)
+                Text("独立音乐 · 2026 年 · 合成演示").font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button {
+                        if let first = songs.first { library.select(first, list: songs) }
+                    } label: {
+                        Label("播放", systemImage: "play.fill").font(.headline)
+                            .padding(.horizontal, 19).frame(height: 34)
+                            .foregroundStyle(.white).background(Color.rose, in: Capsule())
+                    }
+                    Button {
+                        if let first = songs.randomElement() {
+                            library.select(first, list: [first] + songs.filter { $0 != first }.shuffled())
+                        }
+                    } label: {
+                        Label("随机播放", systemImage: "shuffle").font(.headline)
+                            .padding(.horizontal, 16).frame(height: 34).nativeGlass()
+                    }
+                }.buttonStyle(.plain).padding(.top, side < 184 ? 2 : 14)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background {
+            ZStack {
+                LinearGradient(colors: dark ? [Color(rgb: 0x593942), Color(rgb: 0x31242c), Color(rgb: 0x211e25)]
+                                             : [Color(rgb: 0xeacdd5), Color(rgb: 0xf6e6e4), Color(rgb: 0xf2edf4)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [Color(rgb: 0xffcc83).opacity(dark ? 0.26 : 0.42), .clear],
+                               center: UnitPoint(x: 0.32, y: 0.61), startRadius: 1, endRadius: side * 1.4)
+            }.clipShape(RoundedRectangle(cornerRadius: 17))
+        }
+    }
+
+    private func row(_ index: Int, _ song: Song, _ list: [Song]) -> some View {
+        let active = song.id == library.current.id
         let hovered = hover == song.id
-        return HStack(spacing: 12) {
+        return HStack(spacing: 10) {
             Button {
                 if active && player.playing { player.pause() }
                 else if active && player.ready { library.resume(in: list) }
@@ -117,30 +161,28 @@ struct CollectionView: View {
             } label: {
                 HStack(spacing: 12) {
                     Group {
-                        if hovered {
-                            Image(systemName: active && player.playing ? "pause.fill" : "play.fill")
-                        } else if active {
+                        if active {
                             Image(systemName: "waveform").foregroundStyle(Color.rose)
-                        } else {
-                            Text("\(index + 1)").foregroundStyle(.secondary).monospacedDigit()
-                        }
-                    }.frame(width: 24)
-                    Landscape(index: song.cover).frame(width: 37, height: 37)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    Text(song.title).font(.system(size: 14, weight: .medium))
+                        } else { Text("\(index + 1)").foregroundStyle(.secondary).monospacedDigit() }
+                    }.frame(width: 19)
+                    if library.page != .music {
+                        Cover(song: song).frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    Text(song.title).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(active ? Color.rose : Color.primary)
                         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(song.local ? "本地文件" : "AMDL Originals")
-                        .frame(width: 122, alignment: .leading).foregroundStyle(.secondary)
-                    Text(song.style).frame(width: 99, alignment: .leading).foregroundStyle(.secondary)
+                    Text(song.credit).lineLimit(1).foregroundStyle(.secondary)
+                        .frame(width: 137, alignment: .leading)
+                    Text(song.isPreview ? "试听" : clockText(song.duration)).font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                    Image(systemName: active && player.playing ? "pause.fill" : "play.fill")
+                        .foregroundStyle(Color.rose).font(.system(size: 11)).frame(width: 37)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
-            Favorite(library: library, song: song)
-            Text(clockText(song.duration)).monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .trailing)
-        }.padding(.horizontal, 12).frame(height: compact ? 49 : 54)
-            .background(active ? Color.rose.opacity(0.075) : Color.primary.opacity(hovered ? 0.045 : 0),
-                        in: RoundedRectangle(cornerRadius: 8))
+            if !song.isPreview { Favorite(library: library, song: song) }
+        }.padding(.horizontal, 11).frame(height: library.page == .music ? 39 : 48)
+            .background(Color.primary.opacity(hovered ? 0.075 : index.isMultiple(of: 2) ? 0.032 : 0),
+                        in: RoundedRectangle(cornerRadius: 7))
             .onHover { inside in
                 if inside { hover = song.id } else if hovered { hover = nil }
             }
@@ -158,73 +200,5 @@ struct Favorite: View {
                 .foregroundStyle(liked ? Color.rose : Color.secondary)
                 .frame(width: 26, height: 26).contentShape(Rectangle())
         }.buttonStyle(.plain).help(liked ? "取消收藏" : "收藏")
-    }
-}
-
-struct Transport: View {
-    @ObservedObject var library: Library
-    @ObservedObject var player: Player
-    @State private var dragTime: Double?
-    @State private var previousVolume = 0.25
-
-    var body: some View {
-        HStack(spacing: 18) {
-            HStack(spacing: 12) {
-                Group {
-                    if library.current.isPreview {
-                        Artwork(url: library.current.image)
-                    } else { Landscape(index: library.current.cover) }
-                }.frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(library.current.title).font(.system(size: 14, weight: .semibold))
-                    if let error = player.failure {
-                        Text(error).foregroundStyle(.red).help(error)
-                    } else {
-                        Text(library.current.credit).foregroundStyle(.secondary)
-                    }
-                }.lineLimit(1)
-                if !library.current.isPreview { Favorite(library: library, song: library.current) }
-            }.frame(width: 219, alignment: .leading)
-            VStack(spacing: 6) {
-                HStack(spacing: 27) {
-                    control("backward.fill", "上一首") { library.move(-1) }
-                    Button { library.toggle() } label: {
-                        Image(systemName: player.failure != nil ? "arrow.clockwise.circle.fill" :
-                                (player.playing ? "pause.circle.fill" : "play.circle.fill"))
-                            .font(.system(size: 36))
-                    }.buttonStyle(.plain).keyboardShortcut(.space, modifiers: [])
-                        .disabled(!player.ready && player.failure == nil)
-                        .help(player.failure != nil ? "重新载入" : "播放或暂停")
-                    control("forward.fill", "下一首") { library.move(1) }
-                }
-                HStack(spacing: 8) {
-                    Text(clockText(dragTime ?? player.position))
-                    Slider(value: Binding(get: { dragTime ?? player.position }, set: { dragTime = $0 }),
-                           in: 0...max(1, player.duration), onEditingChanged: { editing in
-                        if !editing, let time = dragTime { player.seek(to: time); dragTime = nil }
-                    }).accessibilityLabel("播放进度").disabled(!player.ready)
-                    Text(clockText(player.duration))
-                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).controlSize(.small)
-            }.frame(maxWidth: 440).frame(maxWidth: .infinity)
-            HStack(spacing: 12) {
-                control(library.repeatOne ? "repeat.1" : "repeat", "单曲循环") { library.repeatOne.toggle() }
-                    .foregroundStyle(library.repeatOne ? Color.rose : Color.secondary)
-                Divider().frame(height: 16)
-                control(player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", "静音或恢复音量") {
-                    if player.volume > 0 { previousVolume = player.volume; player.volume = 0 }
-                    else { player.volume = previousVolume }
-                }
-                Slider(value: $player.volume, in: 0...1).controlSize(.small)
-                    .frame(width: 94).accessibilityLabel("音量")
-            }.frame(width: 219, alignment: .trailing)
-        }.padding(.horizontal, 24).frame(height: 87)
-            .onChange(of: library.current) { _, _ in dragTime = nil }
-    }
-
-    private func control(_ icon: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 23, height: 23)
-        }.buttonStyle(.plain).help(help)
     }
 }
