@@ -28,12 +28,8 @@ struct AccountView: View {
                 Image(systemName: state == "authenticated" ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
                     .font(.system(size: 44, weight: .light)).foregroundStyle(Color.rose)
                     .frame(width: 78, height: 78).background(Color.rose.opacity(0.09), in: Circle())
-                Text(heading).font(.system(size: 23, weight: .bold))
-                if state == "needs_login" {
-                    Text("通过 AMDL 的本地服务登录，账号仅用于当前会话。")
-                        .foregroundStyle(.secondary)
-                }
-                VStack(spacing: 10) { controls }
+                Text(heading).font(.system(size: 27, weight: .bold))
+                VStack(spacing: 14) { controls }
                     .controlSize(.large).disabled(online.signing)
                     .textFieldStyle(.roundedBorder).padding(.top, 6)
                 if online.signing { ProgressView().controlSize(.small) }
@@ -45,12 +41,10 @@ struct AccountView: View {
                     Button("取消登录") { clear(); online.submit(.cancel) }
                         .disabled(online.signing)
                 }
-                Divider().padding(.vertical, 5)
-                Label("退出本地服务会清除本次会话。无需登录即可使用本地播放器。", systemImage: "lock.shield")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Label("停止本地服务后会退出登录", systemImage: "lock.shield")
+                    .foregroundStyle(.secondary)
             }
-            .frame(width: 368).padding(.vertical, 28)
+            .font(.system(size: 15)).frame(width: 368).padding(.vertical, 40)
             .frame(maxWidth: .infinity)
         }
         .onChange(of: state) { _, _ in clear() }
@@ -66,7 +60,7 @@ struct AccountView: View {
     @ViewBuilder private var controls: some View {
         switch state {
         case "needs_login":
-            TextField("电子邮件或带国际区号的手机号", text: $account)
+            TextField("邮箱或手机号（含区号）", text: $account)
                 .autocorrectionDisabled().textContentType(.username)
             SecureField("密码", text: $password).textContentType(.password)
                 .onSubmit { login() }

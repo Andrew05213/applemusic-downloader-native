@@ -8,15 +8,22 @@ struct OnlinePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Text(library.page == .search && !online.searched.isEmpty ? "搜索结果" : library.page.rawValue).font(.system(size: 26, weight: .bold))
-                Spacer()
-                if library.page != .account {
-                    Button { library.page = .account } label: {
-                        Label(online.session.state == "authenticated" ? "已登录" : "账号",
-                              systemImage: "person.crop.circle").foregroundStyle(.secondary)
-                    }.buttonStyle(.plain)
-                }
+            if library.page != .account {
+                HStack(spacing: 12) {
+                    if library.page == .search && !online.searched.isEmpty {
+                        Text(online.searched).lineLimit(1).help(online.searched)
+                        if online.searching { ProgressView().controlSize(.small) }
+                    } else {
+                        Text(library.page.rawValue)
+                    }
+                    Spacer()
+                    if !library.sidebar {
+                        Button { library.page = .account } label: {
+                            Label("账号与服务", systemImage: "person.crop.circle")
+                                .labelStyle(.iconOnly).font(.system(size: 21)).foregroundStyle(.secondary)
+                        }.buttonStyle(.plain).help("账号与服务")
+                    }
+                }.font(.system(size: 28, weight: .bold))
             }
             switch library.page {
             case .account: AccountView(online: online)
@@ -25,6 +32,7 @@ struct OnlinePage: View {
             default: EmptyView()
             }
         }
+        .font(.system(size: 15))
         .padding(.horizontal, 26).padding(.top, 15)
         .onAppear {
             online.region = library.storefront
@@ -69,14 +77,6 @@ private struct SearchView: View {
             if online.searched.isEmpty {
                 suggestionsView
             } else {
-                HStack {
-                    Text("“\(online.searched)”").font(.headline).lineLimit(1)
-                    if !online.songs.isEmpty { Text("\(online.songs.count) 首").foregroundStyle(.secondary) }
-                    if online.searching { ProgressView().controlSize(.small) }
-                    Spacer()
-                    Text("点击试听片段，完整歌曲在 Apple Music 中打开")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 if !online.searchError.isEmpty {
                     Label(online.searchError, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
@@ -104,22 +104,19 @@ private struct SearchView: View {
     }
 
     private var suggestionsView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("试试搜索").font(.headline)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                ForEach(Array(suggestions.enumerated()), id: \.offset) { i, term in
-                    Button {
-                        library.searchTerm = term
-                        online.term = term
-                        online.search()
-                    } label: {
-                        ZStack(alignment: .leading) {
-                            Landscape(index: i, wide: true)
-                            Text(term).font(.system(size: 20, weight: .bold))
-                                .foregroundStyle(.white).padding(.leading, 18)
-                        }.frame(height: 103).clipShape(RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain)
-                }
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+            ForEach(Array(suggestions.enumerated()), id: \.offset) { i, term in
+                Button {
+                    library.searchTerm = term
+                    online.term = term
+                    online.search()
+                } label: {
+                    ZStack(alignment: .leading) {
+                        Landscape(index: i, wide: true)
+                        Text(term).font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white).padding(.leading, 18)
+                    }.frame(height: 125).clipShape(RoundedRectangle(cornerRadius: 10))
+                }.buttonStyle(.plain)
             }
         }.padding(.top, 7)
     }
@@ -129,14 +126,14 @@ private struct SearchView: View {
         return HStack(spacing: 12) {
             Artwork(url: item.image).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.title).font(.system(size: 14, weight: .medium))
+                Text(item.title).font(.system(size: 16, weight: .medium))
                     .foregroundStyle(active ? Color.rose : Color.primary)
-                Text(item.artist).font(.callout).foregroundStyle(.secondary)
+                Text(item.artist).font(.system(size: 14)).foregroundStyle(.secondary)
             }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(item.albumTitle ?? "").foregroundStyle(.secondary).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .help([item.title, item.artist, item.albumTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                .accessibilityHint(Text(item.albumTitle ?? ""))
             Text(item.duration.map { clockText(Double($0) / 1000) } ?? "—")
-                .font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 45)
+                .font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary).frame(width: 58)
             Button {
                 if active { library.toggle() }
                 else if let song = item.previewSong(index: index) {
@@ -146,14 +143,16 @@ private struct SearchView: View {
             } label: {
                 let pause = active && player.playing
                 Label(pause ? "暂停" : "试听", systemImage: pause ? "pause.fill" : "play.fill")
-                    .font(.callout).frame(width: 54)
-            }.buttonStyle(.bordered).disabled(item.clip == nil)
+                    .labelStyle(.iconOnly).foregroundStyle(Color.rose)
+                    .frame(width: 34, height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(item.clip == nil)
+                .help(active && player.playing ? "暂停" : "试听片段")
             Button {
                 if let url = item.link { NSWorkspace.shared.open(url) }
             } label: {
                 Image(systemName: "arrow.up.right.square").font(.system(size: 15))
             }.buttonStyle(.plain).help("在 Apple Music 中打开").disabled(item.link == nil)
-        }.frame(height: 62).padding(.horizontal, 8)
+        }.frame(height: 68).padding(.horizontal, 8)
             .background(active ? Color.rose.opacity(0.075) : .clear, in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .bottom) { Divider() }
     }
@@ -171,14 +170,16 @@ private struct QueueView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Picker("任务", selection: $filter) {
-                    Text("全部 \(online.jobs.count)").tag(0)
+                    Text("全部").tag(0)
                     Text("进行中").tag(1)
                     Text("已结束").tag(2)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 255)
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 255)
                 Spacer()
                 Button { Task { await online.refresh() } } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }.disabled(online.refreshing)
+                    Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        .frame(width: 32, height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(online.refreshing)
+                    .help("刷新最近 50 条任务，每 5 秒自动更新")
             }
             Divider()
             if !online.jobError.isEmpty {
@@ -186,8 +187,7 @@ private struct QueueView: View {
             }
             if entries.isEmpty {
                 if online.jobsRead {
-                    ContentUnavailableView("暂无下载任务", systemImage: "arrow.down.circle",
-                        description: Text("这里显示本次本地服务会话中的任务。"))
+                    ContentUnavailableView("暂无下载任务", systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if online.refreshing {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -201,8 +201,8 @@ private struct QueueView: View {
                                     .font(.title2).foregroundStyle(Color.rose)
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(entry.title ?? "任务 " + String(entry.id.prefix(8))).lineLimit(1)
-                                    Text("\(entry.quality.uppercased())   ·   \(entry.label)   ·   已处理 \(entry.done) / \(entry.total)")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text("\(entry.quality.uppercased()) · \(entry.label) · \(entry.done)/\(entry.total)")
+                                        .font(.system(size: 14)).foregroundStyle(.secondary)
                                     if entry.total > 0 {
                                         ProgressView(value: Double(min(entry.total, max(0, entry.done))),
                                                      total: Double(entry.total))
@@ -219,8 +219,6 @@ private struct QueueView: View {
                     }
                 }
             }
-            Label("最近 50 条任务，每 5 秒自动刷新", systemImage: "clock")
-                .font(.callout).foregroundStyle(.secondary).padding(.bottom, 22)
         }
         .task {
             while !Task.isCancelled {

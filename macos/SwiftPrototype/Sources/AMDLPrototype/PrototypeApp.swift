@@ -98,7 +98,8 @@ private struct Dashboard: View {
                 ContentUnavailableView {
                     Label(library.page.rawValue, systemImage: library.page.icon)
                 } description: {
-                    Text(service.failure ?? (service.running ? service.status : "启动本地服务后即可使用此功能。"))
+                    if let failure = service.failure { Text(failure) }
+                    else if service.running { Text(service.status) }
                 } actions: {
                     if service.running { ProgressView().controlSize(.small) }
                     else {
@@ -132,9 +133,9 @@ private struct Chrome: View {
             }.padding(.horizontal, 3).nativeGlass()
             Spacer()
             Button { library.page = .downloads } label: {
-                Label("下载任务", systemImage: "arrow.down.to.line").font(.callout)
-            }
-            Divider().frame(height: 15)
+                Label("下载任务", systemImage: "arrow.down.to.line").labelStyle(.iconOnly)
+                    .frame(width: 30, height: 30).contentShape(Rectangle())
+            }.help("下载任务")
             Menu {
                 ForEach(["us", "cn", "hk", "jp", "gb"], id: \.self) { code in
                     Button {
@@ -162,7 +163,7 @@ private struct Chrome: View {
                 Image(systemName: scheme == .dark ? "sun.max" : "moon")
                     .frame(width: 32, height: 32).nativeGlass()
             }.help("切换外观")
-        }.buttonStyle(.plain).foregroundStyle(.secondary)
+        }.buttonStyle(.plain).foregroundStyle(.secondary).font(.system(size: 15))
             .padding(.leading, library.sidebar ? 24 : 94).padding(.trailing, 23).frame(height: 54)
     }
 }
@@ -180,14 +181,14 @@ private struct Sidebar: View {
             HStack(spacing: 7) {
                 Image(systemName: "music.note").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 25, height: 25).background(Color.rose.gradient, in: RoundedRectangle(cornerRadius: 7))
-                Text("Music 下载器").font(.system(size: 14, weight: .semibold))
+                Text("Music 下载器").font(.system(size: 16, weight: .semibold))
                 Spacer(minLength: 0)
                 Button { library.sidebar = false } label: { Image(systemName: "sidebar.left") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("收起侧边栏")
             }.padding(.horizontal, 8).padding(.top, 42).padding(.bottom, 17)
             HStack(spacing: 6) {
                 Button { focused = true } label: { Image(systemName: "magnifyingglass") }
-                    .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command)
+                    .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command).help("搜索音乐 ⌘K")
                 TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.plain).focused($focused)
                     .onSubmit {
                         library.page = .search
@@ -196,15 +197,14 @@ private struct Sidebar: View {
                         service.online?.search()
                         focused = false
                     }
-                if library.searchTerm.isEmpty { Text("⌘K").font(.caption) }
-                else {
+                if !library.searchTerm.isEmpty {
                     Button {
                         library.searchTerm = ""
                         service.online?.term = ""
                         service.online?.clearSearch()
                     } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                 }
-            }.foregroundStyle(.secondary).padding(.horizontal, 11).frame(height: 34)
+            }.foregroundStyle(.secondary).padding(.horizontal, 11).frame(height: 38)
                 .background(Color.primary.opacity(0.055), in: Capsule())
                 .overlay(Capsule().stroke(focused ? Color.rose.opacity(0.7) : Color.clear))
                 .padding(.bottom, 13)
@@ -213,10 +213,10 @@ private struct Sidebar: View {
                     nav(.music)
                     nav(.search)
                     nav(.playlists)
-                    heading("下载与管理")
+                    sectionDivider
                     nav(.downloads)
                     nav(.service)
-                    heading("播放列表")
+                    sectionDivider
                     nav(.favorites)
                     nav(.history)
                     Button { library.openFiles() } label: {
@@ -224,7 +224,7 @@ private struct Sidebar: View {
                             Image(systemName: "folder.badge.plus").frame(width: 20)
                             Text("打开本地音频")
                             Spacer()
-                        }.padding(.horizontal, 10).frame(height: 33).contentShape(Rectangle())
+                        }.padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
                     }.buttonStyle(.plain).keyboardShortcut("o").foregroundStyle(.secondary)
                 }
             }.scrollIndicators(.hidden)
@@ -235,16 +235,14 @@ private struct Sidebar: View {
                         .overlay(alignment: .bottomTrailing) {
                             Circle().fill(connected ? Color.green : Color.gray).frame(width: 9, height: 9)
                         }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("账号与服务").font(.system(size: 13, weight: .medium))
-                        Text(connected ? (loggedIn ? "已验证登录" : "已连接 · 未登录") : service.status)
-                            .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                    }
+                    Text(loggedIn ? "我的账号" : "账号与服务").fontWeight(.medium)
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }.padding(7).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.bottom, 10)
+                .help(accountStatus).accessibilityValue(Text(accountStatus))
         }
+        .font(.system(size: 15))
         .padding(.horizontal, 12).frame(width: 215)
         .background {
             LinearGradient(colors: scheme == .dark ? [Color(rgb: 0x382c33), Color(rgb: 0x28272c), Color(rgb: 0x29262b)]
@@ -254,9 +252,12 @@ private struct Sidebar: View {
         .overlay(alignment: .trailing) { Divider() }
     }
 
-    private func heading(_ name: String) -> some View {
-        Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.leading, 10).padding(.top, 15).padding(.bottom, 4)
+    private var accountStatus: String {
+        connected ? (loggedIn ? "已登录" : "已连接 · 未登录") : service.status
+    }
+
+    private var sectionDivider: some View {
+        Divider().padding(.horizontal, 10).padding(.vertical, 9)
     }
 
     private func nav(_ page: SectionID) -> some View {
@@ -275,11 +276,8 @@ private struct Sidebar: View {
                     .foregroundStyle(active ? Color.rose : Color.secondary)
                 Text(page.rawValue).fontWeight(active ? .semibold : .regular)
                 Spacer()
-                if page == .favorites && !library.favorites.isEmpty {
-                    Text("\(library.favorites.count)").font(.caption).foregroundStyle(.secondary)
-                }
             }
-            .padding(.horizontal, 10).frame(height: 35).contentShape(Rectangle())
+            .padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
             .background { if active { Color.clear.nativeGlass() } }
         }.buttonStyle(.plain)
     }
@@ -294,53 +292,57 @@ private struct ServiceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("设置与状态").font(.system(size: 26, weight: .bold))
+                Text("设置与状态").font(.system(size: 28, weight: .bold))
+                    .padding(.bottom, 6)
+                HStack(spacing: 16) {
+                    Image(systemName: "circle.lefthalf.filled").font(.system(size: 24))
+                        .frame(width: 56)
+                    Text("外观").font(.system(size: 17, weight: .semibold))
                     Spacer()
                     Picker("外观", selection: $library.dark) {
                         Text("自动").tag(nil as Bool?)
                         Text("浅色").tag(false as Bool?)
                         Text("深色").tag(true as Bool?)
-                    }.pickerStyle(.segmented).frame(width: 215)
-                }
+                    }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 215)
+                }.padding(19).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
                 HStack(spacing: 16) {
                     Image(systemName: "cpu").font(.system(size: 28)).foregroundStyle(Color.rose)
                         .frame(width: 56, height: 56).background(Color.rose.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("AMDL 服务").font(.title3.bold())
+                        Text("本地服务").font(.system(size: 17, weight: .semibold))
                         HStack(spacing: 6) {
                             Circle().fill(online ? Color.green : Color.secondary).frame(width: 7, height: 7)
                             Text(service.status)
-                            Text("·  1.0.5").foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
                     Button(service.running ? "停止服务" : "启动服务") {
                         if service.running { service.stop() } else { service.start(resources: AppDelegate.resources) }
                     }.buttonStyle(.borderedProminent).controlSize(.large).disabled(service.stopping)
+                        .help(service.running ? "停止服务会退出登录并清理临时资料" : "启动本地服务")
                 }.padding(19).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
-                Text("运行详情").font(.headline)
-                VStack(spacing: 0) {
-                    row("虚拟机架构", service.snapshot?.runtime.guestMachine ?? "—")
-                    row("加速器", service.snapshot?.runtime.accelerator?.uppercased() ?? "—")
-                    row("启动用时", service.readyMS.map { String(format: "%.3f 秒", Double($0)/1000) } ?? "—")
-                    row("上次退出码", service.exitCode.map { String($0) } ?? "—")
-                    if let fallback = service.snapshot?.runtime.acceleratorFallback {
-                        row("加速回退原因", fallback)
-                    }
-                }
                 if let failure = service.failure { Text(failure).foregroundStyle(.red) }
-                Label("本机音频可独立播放。服务使用临时资料目录，正常退出后自动清理。", systemImage: "info.circle")
-                    .foregroundStyle(.secondary)
-                if player.count > 0 { row("AVPlayer 已读取分片", "\(player.served.count) / \(player.count)") }
-            }.padding(.horizontal, 28).padding(.vertical, 15)
+                DisclosureGroup("运行详情") {
+                    VStack(spacing: 0) {
+                        row("AMDL 版本", "1.0.5")
+                        row("虚拟机架构", service.snapshot?.runtime.guestMachine ?? "—")
+                        row("加速器", service.snapshot?.runtime.accelerator?.uppercased() ?? "—")
+                        row("启动用时", service.readyMS.map { String(format: "%.3f 秒", Double($0)/1000) } ?? "—")
+                        row("上次退出码", service.exitCode.map { String($0) } ?? "—")
+                        if let fallback = service.snapshot?.runtime.acceleratorFallback {
+                            row("加速回退原因", fallback)
+                        }
+                        if player.count > 0 { row("AVPlayer 已读取分片", "\(player.served.count) / \(player.count)") }
+                    }.padding(.top, 8)
+                }.padding(19).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
+            }.font(.system(size: 15)).padding(.horizontal, 28).padding(.vertical, 15)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func row(_ name: String, _ value: String) -> some View {
         VStack(spacing: 0) {
             HStack { Text(name); Spacer(); Text(value).foregroundStyle(.secondary).monospacedDigit() }
-                .frame(height: 35)
+                .frame(minHeight: 42)
             Divider()
         }
     }

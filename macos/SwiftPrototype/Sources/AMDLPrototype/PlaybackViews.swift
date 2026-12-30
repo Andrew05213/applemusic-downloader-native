@@ -112,7 +112,7 @@ private struct Timeline: View {
                     Text(clockText(player.duration))
                 }
             }
-        }.font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+        }.font(.system(size: large ? 11 : 13).monospacedDigit()).foregroundStyle(.secondary)
     }
 }
 
@@ -165,8 +165,8 @@ struct Transport: View {
                     Cover(song: library.current).frame(width: 40, height: 40)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(library.current.title).font(.system(size: 13, weight: .semibold))
-                        Text(player.failure ?? library.current.credit).font(.system(size: 11))
+                        Text(library.current.title).font(.system(size: 15, weight: .semibold))
+                        Text(player.failure ?? library.current.credit).font(.system(size: 13))
                             .foregroundStyle(player.failure == nil ? Color.secondary : Color.red)
                     }.lineLimit(1)
                 }.frame(minWidth: 116, idealWidth: 167, maxWidth: 199, alignment: .leading).contentShape(Rectangle())

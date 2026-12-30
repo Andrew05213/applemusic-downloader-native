@@ -53,35 +53,36 @@ struct CollectionView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let side = max(153, min(258, proxy.size.height - 334))
+            let side = max(153, min(258, proxy.size.height - 363))
             let list = library.visible
+            let showCredits = list.contains { $0.credit != list.first?.credit }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if library.page == .music {
                         album(side, list).padding(.bottom, 18)
                     } else {
                         HStack {
-                            Text(library.page.rawValue).font(.system(size: 26, weight: .bold))
-                            Text("\(list.count) 首").foregroundStyle(.secondary)
+                            Text(library.page.rawValue).font(.system(size: 28, weight: .bold))
+                                .accessibilityValue(Text("\(list.count) 首"))
                             Spacer()
                             if library.page != .queue {
                                 TextField("筛选歌曲", text: $library.query).frame(width: 148)
-                                    .textFieldStyle(.roundedBorder)
+                                    .textFieldStyle(.roundedBorder).controlSize(.large)
                             }
                         }.padding(.bottom, 20)
                         if library.page == .playlists { playlists.padding(.bottom, 17) }
                     }
                     if list.isEmpty {
-                        ContentUnavailableView("暂无歌曲", systemImage: library.page.icon,
-                            description: Text(library.query.isEmpty ? "播放或收藏歌曲后，就能在这里找到它们。" : "试试其他关键词。"))
+                        ContentUnavailableView(library.query.isEmpty ? "暂无歌曲" : "没有匹配的歌曲",
+                                               systemImage: library.page.icon)
                             .frame(height: 188)
                     }
                     LazyVStack(spacing: 0) {
                         ForEach(Array(list.enumerated()), id: \.offset) { index, song in
-                            row(index, song, list)
+                            row(index, song, list, showCredits: showCredits)
                         }
                     }
-                }.padding(.horizontal, 26).padding(.top, 15).padding(.bottom, 12)
+                }.font(.system(size: 15)).padding(.horizontal, 26).padding(.top, 15).padding(.bottom, 12)
             }.scrollBounceBehavior(.basedOnSize)
         }
     }
@@ -99,13 +100,10 @@ struct CollectionView: View {
             HStack(spacing: 12) {
                 Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(.white)
                     .frame(width: 48, height: 48).background(Color(rgb: tint).gradient, in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(page.rawValue).font(.headline)
-                    Text("\(count) 首").foregroundStyle(.secondary).font(.caption)
-                }
-                Spacer()
+                Text(page.rawValue).fontWeight(.semibold)
+                Spacer(minLength: 0)
             }.padding(11).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).help("\(page.rawValue) · \(count) 首").accessibilityValue(Text("\(count) 首"))
     }
 
     private func album(_ side: CGFloat, _ songs: [Song]) -> some View {
@@ -114,16 +112,15 @@ struct CollectionView: View {
             SolsticeArt().frame(width: side, height: side)
                 .clipShape(RoundedRectangle(cornerRadius: 12)).shadow(color: .black.opacity(0.26), radius: 12, y: 6)
             VStack(alignment: .leading, spacing: 7) {
-                Text("专辑 · \(songs.count) 首歌曲").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                Text("夏至 · Solstice").font(.system(size: 30, weight: .bold)).tracking(-0.7)
+                Text("夏至 · Solstice").font(.system(size: 32, weight: .bold)).tracking(-0.7)
+                    .help("合成演示专辑 · \(songs.count) 首")
                 Text("林间回声").font(.system(size: 18, weight: .medium)).foregroundStyle(Color.rose)
-                Text("独立音乐 · 2026 年 · 合成演示").font(.callout).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     Button {
                         if let first = songs.first { library.select(first, list: songs) }
                     } label: {
-                        Label("播放", systemImage: "play.fill").font(.headline)
-                            .padding(.horizontal, 19).frame(height: 34)
+                        Label("播放", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
+                            .padding(.horizontal, 19).frame(height: 38)
                             .foregroundStyle(.white).background(Color.rose, in: Capsule())
                     }
                     Button {
@@ -131,10 +128,10 @@ struct CollectionView: View {
                             library.select(first, list: [first] + songs.filter { $0 != first }.shuffled())
                         }
                     } label: {
-                        Label("随机播放", systemImage: "shuffle").font(.headline)
-                            .padding(.horizontal, 16).frame(height: 34).nativeGlass()
+                        Label("随机播放", systemImage: "shuffle").font(.system(size: 15, weight: .semibold))
+                            .padding(.horizontal, 16).frame(height: 38).nativeGlass()
                     }
-                }.buttonStyle(.plain).padding(.top, side < 184 ? 2 : 14)
+                }.buttonStyle(.plain).padding(.top, side < 184 ? 12 : 22)
             }
             Spacer(minLength: 0)
         }
@@ -150,7 +147,7 @@ struct CollectionView: View {
         }
     }
 
-    private func row(_ index: Int, _ song: Song, _ list: [Song]) -> some View {
+    private func row(_ index: Int, _ song: Song, _ list: [Song], showCredits: Bool) -> some View {
         let active = song.id == library.current.id
         let hovered = hover == song.id
         return HStack(spacing: 10) {
@@ -168,19 +165,21 @@ struct CollectionView: View {
                     if library.page != .music {
                         Cover(song: song).frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 5))
                     }
-                    Text(song.title).font(.system(size: 13, weight: .medium))
+                    Text(song.title).font(.system(size: 16, weight: .medium))
                         .foregroundStyle(active ? Color.rose : Color.primary)
                         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(song.credit).lineLimit(1).foregroundStyle(.secondary)
-                        .frame(width: 137, alignment: .leading)
-                    Text(song.isPreview ? "试听" : clockText(song.duration)).font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                    if showCredits {
+                        Text(song.credit).lineLimit(1).foregroundStyle(.secondary)
+                            .frame(width: 150, alignment: .leading)
+                    }
+                    Text(song.isPreview ? "试听" : clockText(song.duration)).font(.system(size: 14).monospacedDigit())
+                        .foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
                     Image(systemName: active && player.playing ? "pause.fill" : "play.fill")
-                        .foregroundStyle(Color.rose).font(.system(size: 11)).frame(width: 37)
+                        .foregroundStyle(Color.rose).font(.system(size: 13)).frame(width: 30)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).help("\(song.title) · \(song.credit)")
             if !song.isPreview { Favorite(library: library, song: song) }
-        }.padding(.horizontal, 11).frame(height: library.page == .music ? 39 : 48)
+        }.padding(.horizontal, 11).frame(height: library.page == .music ? 44 : 52)
             .background(Color.primary.opacity(hovered ? 0.075 : index.isMultiple(of: 2) ? 0.032 : 0),
                         in: RoundedRectangle(cornerRadius: 7))
             .onHover { inside in
