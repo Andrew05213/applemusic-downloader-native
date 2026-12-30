@@ -37,6 +37,7 @@
     "dev:native:arm64": "node scripts/native-dev.js run --arch arm64",
     "package:native": "node scripts/native-dev.js package",
     "package:native:arm64": "node scripts/native-dev.js package --arch arm64",
+    "package:woa-upgrade": "node scripts/woa-upgrade.js",
     "test:woa-device": "node electron/native-build-environment.js test/native/woa-device.cjs",
     "test:native-backend": "node electron/native-build-environment.js --test test/native/native-backend.smoke.cjs",
     "test:native-guest": "node electron/native-build-environment.js test/native/native-guest-live.cjs",

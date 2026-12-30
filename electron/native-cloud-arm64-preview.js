@@ -88,8 +88,14 @@ function isolatedRuntime(runtime, destination, expectedHash) {
 }
 
 function packagedEvidence(result, expectedVersion = VERSION) {
-  if (result?.passed !== true || result.startupOnly !== true || result.scope !== 'real-electron-native-entry-isolated' ||
-      result.localVersion !== expectedVersion || result.electronArchitecture !== 'arm64' ||
+  if (result?.scope !== 'real-electron-native-entry-isolated' || result.localVersion !== expectedVersion) {
+    throw new Error('native_arm64_preview_packaged_smoke_failed');
+  }
+  return verifiedSmoke(result);
+}
+
+function verifiedSmoke(result) {
+  if (result?.passed !== true || result.startupOnly !== true || result.electronArchitecture !== 'arm64' ||
       result.packagedIdentityVerified !== true || result.isolatedProfileVerified !== true ||
       result.visibleMainAndStartupTraceVerified !== true || result.automaticUnifiedLogin !== true ||
       result.runtimePhase !== 'ready' || result.guestMachine !== 'aarch64' || !['tcg', 'whpx'].includes(result.accelerator) ||
@@ -197,4 +203,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = {sourceIdentity, smokePackagedApp, isolatedRuntime, packagedEvidence};
+module.exports = {sourceIdentity, smokePackagedApp, isolatedRuntime, packagedEvidence, verifiedSmoke};

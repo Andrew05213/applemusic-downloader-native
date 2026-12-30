@@ -91,7 +91,7 @@ node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --ar
 
 审计通过后，`test/native/native-electron-live.cjs --packaged --startup-only` 从安装器解包目录启动实际应用。测试使用临时用户资料和经过哈希复核的运行时副本，仅将副本清单的 `isolated` 改为 `true`。它核对 ARM64 Electron、应用版本、ASAR、主窗口、启动日志和本地服务，确认 AArch64 guest 已就绪、会话为 `needs_login` 且登录窗口可见后退出。测试不填写账号，不请求媒体。失败会阻止预览安装器上传。
 
-构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希，以及只含验收结果的 `packagedSmoke`。工作流只上传保留 7 天的 artifact `native-arm64-beta-preview`，其中只有安装器、`.sha256` 和该证据；不创建标签、草稿或 Release，也不上传 guest、源码、账号、日志或未打包目录。
+构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希，以及只含验收结果的 `packagedSmoke`。`native-arm64-beta-preview` 仅含安装器、`.sha256` 和该证据。另一个产物 `native-arm64-offline-upgrade` 提供[跨版本离线验收 ZIP](woa-device.md) 和 SHA-256。两者保留 7 天，均不包含原始日志或未打包目录。工作流不创建标签、草稿或 Release。
 
 Linux 阶段只负责交叉编译 guest。Windows 11 ARM64 runner 负责组装、审计和离线启动。预览会记录实际使用的加速器，仍需在 ARM64 实机单独验证 WHPX 和完整应用的安装、升级及卸载。离线检查不覆盖真实登录、播放、下载或发行验收。
 

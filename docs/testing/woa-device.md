@@ -2,6 +2,30 @@
 
 用两个完整的 ARM64 NSIS 安装包，在同一个 Windows 测试用户下验证安装、覆盖升级、卸载和加速器切换。只提供当前包也可以运行，升级会明确记为未覆盖。**默认只做预检，添加 `--run` 才执行安装和卸载。**
 
+## 获取配套升级验收包
+
+在同一次 **Native ARM64 Beta Preview** 运行中下载 `native-arm64-offline-upgrade`。它保留 7 天，内含以 `WoA-offline-TEST-ONLY-` 开头的 ZIP 和同名 `.zip.sha256`。原有 `native-arm64-beta-preview` 仍单独提供当前版本。请先核对工作流、源码提交和产物来源，再解开 Actions 外层压缩包。进入解出的目录，执行以下命令核对内层 ZIP。
+
+```powershell
+$zip = (Get-Item -Path '.\WoA-offline-TEST-ONLY-*.zip').FullName
+$sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+if ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -ne ($sha + '  ' + [IO.Path]::GetFileName($zip))) { throw 'ZIP 校验失败' }
+```
+
+将内层 ZIP 的 `device-input` 目录解到匹配提交的仓库 `.artifacts` 下。已有同名目录时先单独保存，避免混用两轮的文件。核对 `woa-upgrade-baseline.json` 的 `sourceCommit`、两版哈希和 `native-arm64-preview-evidence.json` 的目标哈希，再使用下文的预检和实机命令。
+
+基线与当前包来自同一提交。脚本仅在导出的临时源码副本中调整版本和安装说明，重新编译后端与服务，复用已核验的运行时及音频工具。例如 `1.1.0-beta.2` 会配套生成 `1.1.0-beta.1`。这是离线测试专用的完整 NSIS 包，能用于验证覆盖升级和测试数据保留，不能证明真实历史版本特有的数据迁移兼容性。两版共用安装 GUID，请勿在日常账号下安装、登录或分发。
+
+### 在 Windows 开发机上重新生成
+
+准备与目标预览对应的 Git 提交、Node.js 22 和 Go 1.25.0。在仓库根目录完成 `npm.cmd ci`，将可信的原始 `native-arm64-beta-preview` 产物解到 `.artifacts\preview-input`，保留其证据文件和 `installers` 子目录。Windows x64 或 ARM64 均可构建。首次准备构建工具、Electron 和 Go 模块可能需要联网，实机验收阶段保持离线。
+
+```powershell
+npm.cmd run package:woa-upgrade -- --preview ".\.artifacts\preview-input"
+```
+
+同一次 CI 生成的预览证据直接位于 `.artifacts` 下，使用 `npm run package:woa-upgrade` 即可。输出位于 `.artifacts/woa-upgrade/pair-*/`，以命令末尾打印的路径和 SHA-256 为准。每轮使用独立目录，不改工作树版本和已有的 `device-input`。脚本核对当前提交、无账号启动证据、两版 EXE 和应用版本、ARM64 二进制、运行时清单及校验文件，解包比对基线和最终 ZIP。该步骤不会运行安装器，也不代表 WHPX、TCG 或安装生命周期已在实机通过。
+
 ## 先准备测试机
 
 1. 使用物理 Windows 11 ARM64 设备、独立的本地标准用户和交互桌面。使用原生 ARM64 Node.js 22（22.12 以上）和 Go 1.25.0。不要在日常账号下运行，也不要以管理员身份运行。建议用本地短路径存放源码，预留足够空间给安装目录、两套运行时副本和 Go 缓存。

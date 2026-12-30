@@ -6,7 +6,7 @@
 
 现有 `release:native`、`release-native.yml` 和 `release-cloud.yml` **仅支持 Windows x64**。发行流程使用默认 x64 runtime，核对 `AppleMusicDownloader-<版本>-Setup.exe` 文件名，并保留原有的发布开关、私有仓库限制、标签防覆盖、草稿默认关闭及第三方权利未完成声明。
 
-Windows 11 ARM64 仅提供测试预览构建：本地 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`；`Native ARM64 Beta Preview`（`preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）则从 `ubuntu-24.04` 的锁定输入构建 AArch64 guest，并在 `windows-11-arm` 上原生组装、检查哈希和解包审计完整安装器。该预览只上传保留 7 天的 Actions artifact `native-arm64-beta-preview`（安装包、SHA-256 和构建证据），不创建标签、草稿、Release 或公开下载入口，也没有改变 `release:native`、Native Release 或 Native Cloud Release 的 x64 发行范围。ARM64 runtime 仍会被 `release:native` 的校验显式拒绝（`native_release_x64_only`）。
+Windows 11 ARM64 仅提供测试预览构建：本地 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`；`Native ARM64 Beta Preview`（`preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）则从 `ubuntu-24.04` 的锁定输入构建 AArch64 guest，并在 `windows-11-arm` 上原生组装、检查哈希和解包审计完整安装器。该预览分别上传 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）与 `native-arm64-offline-upgrade`（[同提交低版本重建包和当前包](testing/woa-device.md)），均只保留 7 天，不创建标签、草稿、Release 或公开下载入口，也没有改变 `release:native`、Native Release 或 Native Cloud Release 的 x64 发行范围。ARM64 runtime 仍会被 `release:native` 的校验显式拒绝（`native_release_x64_only`）。
 
 `Native ARM64 Offline Verify` 工作流运行合成数据的原生离线验收，并把宿主/工具与测试证据作为 Actions artifact 留存，不发布安装包。Beta Preview 的完整安装器组装与解包审计仍不等同于整机下载器的 WHPX、真实账号、媒体播放/下载或发行验收。
 
