@@ -33,7 +33,7 @@
 
 ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)，使用 AArch64 Wrapper Lite/AArch64 Android 运行时。在 Windows 11 ARM64 上优先尝试 WHPX（需要 24H2 及后续更新并启用 Windows Hypervisor Platform），不可用或启动失败时自动回退到 TCG。x64 构建机可用 x64 QEMU 的 `aarch64` 系统模拟完成 guest 启动冒烟，但真实 ARM64 Windows 的 WHPX、账号登录与下载仍需在 ARM64 实机验收。
 
-`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。随后在独立 ARM64 运行器上验证[完整安装、跨版本升级、双版本 TCG 启动及卸载](docs/testing/README.md#完整安装器与-tcg-验收)。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
 
 ## 界面与快速上手
 

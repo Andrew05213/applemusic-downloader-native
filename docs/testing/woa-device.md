@@ -2,6 +2,8 @@
 
 用两个完整的 ARM64 NSIS 安装包，在同一个 Windows 测试用户下验证安装、覆盖升级、卸载和加速器切换。只提供当前包也可以运行，升级会明确记为未覆盖。**默认只做预检，添加 `--run` 才执行安装和卸载。**
 
+[Beta Preview 的完整安装器与 TCG 验收](README.md#完整安装器与-tcg-验收)使用独立的托管运行器。报告中的 `mode: ci-tcg` 只覆盖直接 TCG 启动和安装生命周期。实机仍须完成 WHPX 和受控回退测试，实机脚本只检测到 TCG 时仍返回 `incomplete`。
+
 ## 获取配套升级验收包
 
 在同一次 **Native ARM64 Beta Preview** 运行中下载 `native-arm64-offline-upgrade`。它保留 7 天，内含以 `WoA-offline-TEST-ONLY-` 开头的 ZIP 和同名 `.zip.sha256`。原有 `native-arm64-beta-preview` 仍单独提供当前版本。请先核对工作流、源码提交和产物来源，再解开 Actions 外层压缩包。进入解出的目录，执行以下命令核对内层 ZIP。

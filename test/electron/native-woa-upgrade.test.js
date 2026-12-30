@@ -123,3 +123,29 @@ test('only the ARM64 preview uploads the selected upgrade ZIP and sidecar with s
     assert.doesNotMatch(workflow(name), /package:woa-upgrade|native-arm64-offline-upgrade/);
   }
 });
+
+test('hosted acceptance binds both installers to the preview commit, package evidence and sidecars', t => {
+  const dir = temporary(t);
+  const current = fixture(dir, VERSION), old = fixture(dir, lowerVersion(VERSION));
+  const audit = {installerSHA256: hash(old.installer), filesCompared: 315, electronVersion: '45.0.0',
+    archiveSHA256: 'd'.repeat(64)};
+  const output = path.join(dir, 'device-input');
+  const guid = require('../../electron-builder.native.cjs').nsis.guid;
+  assemble(output, current, {installer: old.installer, audit, guid});
+  const {ciPackages} = require('../native/woa-device.cjs');
+  const pair = ciPackages(output, commit);
+  assert.deepEqual(pair.map(p => p.version), [old.proof.version, VERSION]);
+  assert.deepEqual(pair.map(p => p.expected.archiveSHA256), [audit.archiveSHA256, current.proof.installerAudit.archiveSHA256]);
+  assert.throws(() => ciPackages(output, 'f'.repeat(40)), /kit_evidence_invalid/);
+  const file = path.join(output, 'woa-upgrade-baseline.json');
+  const report = read(file);
+  for (const change of [{architecture:'amd64'}, {nsisGuid:'other'}, {runtimeManifestSHA256:'0'.repeat(64)},
+    {baseline:{...report.baseline,installer:'../other.exe'}}, {target:{...report.target,installerBytes:0}},
+    {baseline:{...report.baseline,installerSHA256:'0'.repeat(64)}}]) {
+    fs.writeFileSync(file, JSON.stringify({...report,...change}));
+    assert.throws(() => ciPackages(output,commit), /woa_kit_/);
+  }
+  fs.writeFileSync(file, JSON.stringify(report));
+  fs.appendFileSync(pair[0].absolute,'changed');
+  assert.throws(() => ciPackages(output,commit), /checksum_invalid/);
+});

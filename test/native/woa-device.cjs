@@ -10,7 +10,7 @@ const semver = require('semver');
 const {ROOT, hash, verifyArchitectureBinaries} = require('../../electron/native-package');
 const {VERSION} = require('../../electron/native-version');
 const {verifyPeMachine} = require('../../electron/native-pe');
-const {isolatedRuntime, packagedEvidence} = require('../../electron/native-cloud-arm64-preview');
+const {isolatedRuntime, packagedEvidence, verifiedSmoke} = require('../../electron/native-cloud-arm64-preview');
 const {productName, nsis} = require('../../electron-builder.native.cjs');
 const fixture = 'TestQEMUAcceleratorFallbackFixture';
 const usage = 'npm run test:woa-device -- --installer <Setup-arm64.exe> [--baseline <older-Setup-arm64.exe>] [--run]';
@@ -37,6 +37,52 @@ function packages(options) {
   const old = installer(options.baseline);
   if (!semver.lt(old.version, current.version) || old.sha256 === current.sha256) fail('older_baseline_required');
   return [old, current];
+}
+
+// Only the dedicated, disposable Actions job consumes the same-run upgrade artifact.
+function hostedContext(env) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+      env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'ARM64' || env.GITHUB_JOB !== 'woa-tcg' ||
+      !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) || !/^[a-f0-9]{64}$/.test(env.WOA_KIT_SHA256)) {
+    fail('hosted_arm64_required');
+  }
+  return {commit: env.GITHUB_SHA, kitSHA256: env.WOA_KIT_SHA256};
+}
+
+function ciPackages(directory, commit) {
+  const read = name => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
+  const kit = read('woa-upgrade-baseline.json');
+  const preview = read('native-arm64-preview-evidence.json');
+  if (kit.schemaVersion !== 1 || kit.offlineUpgradeTestOnly !== true || kit.historicalRelease !== false ||
+      kit.sourceCommit !== commit || kit.sourceVersion !== VERSION || kit.architecture !== 'arm64' ||
+      kit.nsisGuid !== nsis.guid || kit.electronVersion !== '45.0.0' || !(kit.baseline?.filesCompared > 0) ||
+      preview.commit !== commit || preview.version !== VERSION || preview.architecture !== 'arm64' ||
+      preview.passed !== true || preview.preview !== true || preview.releaseCreated !== false ||
+      !/^[a-f0-9]{64}$/.test(kit.runtimeManifestSHA256) || kit.runtimeManifestSHA256 !== preview.runtimeManifestSHA256 ||
+      preview.installerSHA256 !== kit.target?.installerSHA256 ||
+      preview.installerAudit?.architecture !== 'arm64') fail('kit_evidence_invalid');
+  verifiedSmoke(preview.packagedSmoke);
+  function file(folder, item) {
+    if (!item || semver.valid(item.version) !== item.version ||
+        item.installer !== 'AppleMusicDownloader-' + item.version + '-Setup-arm64.exe') fail('kit_filename_invalid');
+    return path.join(directory, folder, item.installer);
+  }
+  const inputs = packages({baseline: file('baseline', kit.baseline), installer: file('current', kit.target)});
+  for (const [i, item] of [kit.baseline, kit.target].entries()) {
+    const archiveSHA256 = i === 0 ? item.archiveSHA256 : preview.installerAudit.archiveSHA256;
+    if (!/^[a-f0-9]{64}$/.test(archiveSHA256) || inputs[i].sha256 !== item.installerSHA256 ||
+        fs.statSync(inputs[i].absolute).size !== item.installerBytes) {
+      fail('kit_installer_mismatch');
+    }
+    inputs[i].expected = {archiveSHA256, runtimeManifestSHA256: kit.runtimeManifestSHA256};
+  }
+  return inputs;
+}
+
+function directTCG(launch) {
+  return launch?.accelerator === 'tcg' && launch.acceleratorFallback === null &&
+    launch.runtimePhase === 'ready' && launch.guestMachine === 'aarch64' && launch.sessionState === 'needs_login' &&
+    launch.realAccountsUsed === 0 && launch.mediaRequestsAttempted === 0;
 }
 
 function command(exe, args, options = {}) {
@@ -148,11 +194,13 @@ function accelerators(manifest, env) {
   return acceleratorResults(result);
 }
 
-function installedRuntime(directory, version, scratch) {
+function installedRuntime(directory, version, scratch, expected) {
   const {verifyPackage, readArchiveFile} = require('../../electron/verify-native-package');
   const resources = path.join(directory, 'resources');
   const receipt = JSON.parse(fs.readFileSync(path.join(resources, 'native-package.json'), 'utf8'));
   if (receipt.version !== version || receipt.architecture !== 'arm64' || receipt.schemaVersion !== 1) fail('receipt_invalid');
+  if (expected && (receipt.runtimeManifestSHA256 !== expected.runtimeManifestSHA256 ||
+      hash(path.join(resources, 'app.asar')) !== expected.archiveSHA256)) fail('installed_kit_mismatch');
   if (version === VERSION) {
     verifyPackage(directory);
   } else {
@@ -212,13 +260,16 @@ function lifecycle(inputs, work, report, ops = {install, assertOwned, installedR
       report.uninstall = 'pending';
       if (upgrade) checkProfile();
       stage('verify_' + pkg.version);
-      const manifest = ops.installedRuntime(directory, pkg.version, scratch);
+      const manifest = ops.installedRuntime(directory, pkg.version, scratch, pkg.expected);
       stage('launch_' + pkg.version);
       const current = ops.launch(directory, pkg.version, manifest, env);
       checkProfile();
       report.launches.push({version: pkg.version, ...current});
       if (upgrade) report.upgrade = 'passed';
-      if (pkg === inputs.at(-1)) {
+      if (report.mode === 'ci-tcg') {
+        if (!directTCG(current)) fail('direct_tcg_required');
+        if (upgrade) report.acceleration.tcg = 'passed';
+      } else if (pkg === inputs.at(-1)) {
         stage('whpx_and_tcg');
         report.acceleration = ops.accelerators(manifest, env);
         if (report.acceleration.whpx === 'passed' && (current.accelerator !== 'whpx' || current.acceleratorFallback)) {
@@ -251,6 +302,13 @@ function lifecycle(inputs, work, report, ops = {install, assertOwned, installedR
 }
 function outcome(report) {
   if (report.failure || report.cleanupFailure || report.uninstall !== 'removed' || !report.profilePreserved) return 'failed';
+  if (report.mode === 'ci-tcg') {
+    const {tcg, whpx, fallback} = report.acceleration;
+    return tcg === 'passed' && whpx === 'not_run' && fallback === 'not_run' &&
+      report.upgrade === 'passed' && report.launches.length === 2 && report.launches.every(directTCG) &&
+      report.packages?.length === 2 && report.launches.every((entry, i) => entry.version === report.packages[i].version)
+      ? 'passed' : 'failed';
+  }
   if (report.acceleration.whpx === 'unavailable') return 'incomplete';
   if (report.acceleration.whpx !== 'passed' || report.acceleration.fallback !== 'passed') return 'failed';
   if (report.upgrade === 'missing_baseline') return 'incomplete';
@@ -259,18 +317,27 @@ function outcome(report) {
 
 function main(argv) {
   const {values} = parseArgs({args: argv, options: {
+    'ci-tcg': {type: 'boolean'},
     installer: {type: 'string'}, baseline: {type: 'string'}, run: {type: 'boolean'}, help: {type: 'boolean'},
   }});
-  if (values.help || !values.installer) {
+  const hosted = values['ci-tcg'];
+  if (hosted && (!values.run || values.installer || values.baseline)) fail('ci_arguments_invalid');
+  if (values.help || (!hosted && !values.installer)) {
     console.log(usage + '\nDefault: preflight only. --run installs and uninstalls in a clean Windows test user.');
     return values.help ? 0 : 1;
   }
   const report = {schemaVersion: 1, id: crypto.randomUUID(), at: new Date().toISOString(), stage: 'preflight',
-    mode: values.run ? 'offline' : 'preflight', nodeArchitecture: process.arch, node: process.version,
-    upgrade: values.baseline ? 'pending' : 'missing_baseline', uninstall: 'not_run', launches: [],
+    mode: hosted ? 'ci-tcg' : values.run ? 'offline' : 'preflight', nodeArchitecture: process.arch, node: process.version,
+    upgrade: hosted || values.baseline ? 'pending' : 'missing_baseline', uninstall: 'not_run', launches: [],
     acceleration: {whpx: 'not_run', fallback: 'not_run'}};
   const base = path.join(ROOT, '.tmp-v2-native');
-  const output = path.join(ROOT, '.artifacts', 'woa-device', report.id + '.json');
+  const output = hosted ? path.join(ROOT, '.artifacts', 'woa-ci-tcg.json')
+    : path.join(ROOT, '.artifacts', 'woa-device', report.id + '.json');
+  if (hosted) {
+    Object.assign(report, hostedContext(process.env));
+    report.acceleration.tcg = 'not_run';
+    if (fs.existsSync(output)) fail('ci_report_exists');
+  }
   const lock = path.join(base, 'woa-device.lock');
   let work, locked;
   if (values.run) {
@@ -282,17 +349,21 @@ function main(argv) {
     const host = inventory();
     preflight(host);
     report.windowsBuild = host.build;
-    const inputs = packages(values);
+    const inputs = hosted ? ciPackages(path.join(ROOT, '.artifacts/woa-ci-input/device-input'), report.commit)
+      : packages(values);
     report.packages = inputs.map(({version, sha256}) => ({version, sha256}));
-    report.go = checkTools(offlineEnvironment(process.env.TEMP));
+    // Only the physical device's WHPX failure fixture invokes Go.
+    if (!hosted) report.go = checkTools(offlineEnvironment(process.env.TEMP));
     if (values.run) {
       fs.mkdirSync(base, {recursive: true});
       if (fs.existsSync(lock)) fail('device_busy');
       fs.writeFileSync(lock, report.id, {flag: 'wx'});
       locked = true;
       work = fs.mkdtempSync(path.join(base, 'woa-device-'));
-      report.work = path.basename(work);
-      console.log('Workspace: ' + path.relative(ROOT, work));
+      if (!hosted) {
+        report.work = path.basename(work);
+        console.log('Workspace: ' + path.relative(ROOT, work));
+      }
       // A power loss must not leave a green result or an unidentified install.
       fs.writeFileSync(output, JSON.stringify({...report, status: 'running', passed: false}, null, 2) + '\n', {flag: 'wx'});
       fs.mkdirSync(path.join(work, 'scratch'));
@@ -329,4 +400,4 @@ if (require.main === module) {
   try { process.exitCode = main(process.argv.slice(2)); }
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
-module.exports = {packages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment};
+module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment};

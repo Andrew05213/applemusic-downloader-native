@@ -221,7 +221,7 @@ function main(args) {
     assemble(path.join(work, 'device-input'), preview, baseline);
     console.log('Rechecking the contents of the offline upgrade ZIP');
     const result = pack(seven, work, 'WoA-offline-TEST-ONLY-' + lower + '-to-' + VERSION + '-' + commit.slice(0, 7) + '.zip');
-    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'zip=' + result.zip + '\n');
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'zip=' + result.zip + '\nsha256=' + result.sha256 + '\n');
     console.log(JSON.stringify(result));
   } finally {
     fs.rmSync(work, {recursive: true, force: true, maxRetries: 5, retryDelay: 300});

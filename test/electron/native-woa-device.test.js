@@ -8,7 +8,7 @@ const path = require('node:path');
 const {hash} = require('../../electron/native-package');
 const {VERSION} = require('../../electron/native-version');
 const {productName} = require('../../electron-builder.native.cjs');
-const {packages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment} =
+const {packages, hostedContext, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment} =
   require('../native/woa-device.cjs');
 
 function temporary(t) {
@@ -102,6 +102,8 @@ function simulated(t, options = {}) {
   const report = {launches: [], upgrade: options.one ? 'missing_baseline' : 'pending'};
   const calls = [];
   const inputs = (options.one ? ['new'] : ['old','new']).map(version => ({version}));
+  if (options.ci) Object.assign(report,{mode:'ci-tcg',packages:inputs,
+    acceleration:{tcg:'not_run',whpx:'not_run',fallback:'not_run'}});
   const ops = {
     install(pkg) {
       calls.push('install ' + pkg.version);
@@ -117,6 +119,9 @@ function simulated(t, options = {}) {
       if (options.fail) throw Error('private path not for evidence');
       fs.mkdirSync(path.dirname(disk), {recursive:true});
       if (!fs.existsSync(disk)) fs.writeFileSync(disk, 'blank');
+      if (options.ci) return {accelerator:'tcg', acceleratorFallback:null, runtimePhase:'ready',
+        guestMachine:'aarch64',sessionState:'needs_login',realAccountsUsed:0,mediaRequestsAttempted:0,
+        ...options.override?.[version]};
       return {accelerator:options.tcg ? 'tcg' : 'whpx', sessionState:'needs_login'};
     },
     accelerators() {
@@ -155,4 +160,41 @@ test('failure cleanup targets only a confirmed installation and exports no raw e
   const conflict = simulated(t,{conflict:true});
   assert.equal(conflict.status,'failed');
   assert.deepEqual(conflict.calls,['install old']);
+});
+
+test('CI requires an explicit hosted ARM64 job and pinned input, independent of physical device mode', () => {
+  const env = {GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted', RUNNER_OS:'Windows',
+    RUNNER_ARCH:'ARM64', GITHUB_JOB:'woa-tcg', GITHUB_SHA:'a'.repeat(40), WOA_KIT_SHA256:'b'.repeat(64)};
+  assert.deepEqual(hostedContext(env), {commit:env.GITHUB_SHA,kitSHA256:env.WOA_KIT_SHA256});
+  for (const key of Object.keys(env)) assert.throws(() => hostedContext({...env,[key]:undefined}), /hosted_arm64_required/);
+  for (const change of [{RUNNER_ENVIRONMENT:'self-hosted'}, {RUNNER_ARCH:'X64'}, {GITHUB_JOB:'installer'}]) {
+    assert.throws(() => hostedContext({...env,...change}), /hosted_arm64_required/);
+  }
+});
+
+test('CI requires both installed versions to boot directly under TCG without a WHPX fixture', t => {
+  const {status,report,calls} = simulated(t,{ci:true});
+  assert.equal(status,'passed');
+  assert.deepEqual(calls,['install old','launch old','recheck','install new','launch new','uninstall new']);
+  assert.deepEqual(report.acceleration,{whpx:'not_run',fallback:'not_run',tcg:'passed'});
+  assert.equal(report.profilePreserved,true);
+  assert.equal(outcome({...report,mode:'offline'}),'failed');
+  assert.equal(outcome({...report,packages:report.packages.slice().reverse()}),'failed');
+  for (const problem of [{one:true},{residual:true},{conflict:true},{replaceDisk:true},{fail:true}]) {
+    assert.equal(simulated(t,{ci:true,...problem}).status,'failed');
+  }
+});
+
+test('CI never counts fallback, WHPX, an unready guest or account activity as a direct TCG boot', t => {
+  for (const version of ['old','new']) {
+    for (const change of [{accelerator:'whpx'},{acceleratorFallback:'native_guest_not_ready'},
+      {runtimePhase:'starting'},{guestMachine:'x86_64'},{sessionState:'authenticated'},
+      {realAccountsUsed:1},{mediaRequestsAttempted:1}]) {
+      const {status,report,calls} = simulated(t,{ci:true,override:{[version]:change}});
+      assert.equal(status,'failed');
+      assert.equal(report.failure,'woa_direct_tcg_required');
+      assert.equal(calls.at(-1),'uninstall ' + version);
+      assert.ok(!calls.includes('accelerators'));
+    }
+  }
 });

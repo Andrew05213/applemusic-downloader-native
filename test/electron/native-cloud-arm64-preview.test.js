@@ -128,8 +128,8 @@ test('ARM64 beta preview workflow is branch-scoped, least privilege and uploads 
   assert.match(workflow, /cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|workflow_run:|branches: \[(?:main|master)\]/);
   assert.match(workflow, /permissions:\r?\n  contents: read/);
-  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'windows-11-arm']);
-  for (const job of ['verify', 'verify-arm64', 'guest', 'installer']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
+  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'windows-11-arm', 'windows-11-arm']);
+  for (const job of ['verify', 'verify-arm64', 'guest', 'installer', 'woa-tcg']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify\.yml/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify-arm64\.yml/);
   assert.match(workflow, /needs: \[verify, verify-arm64, guest\]/);
@@ -166,4 +166,25 @@ test('ARM64 beta preview is exposed only through its branch-scoped artifact work
   const cloud = read('.github/workflows/release-cloud.yml');
   assert.deepEqual([...cloud.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'windows-2025']);
   assert.match(cloud, /windows-2025/);
+});
+
+test('a fresh ARM64 job verifies the same-run kit and runs both full installers before exporting one report', () => {
+  const workflow = read('.github/workflows/preview-arm64.yml');
+  const [build, job] = workflow.split('\n  woa-tcg:');
+  assert.ok(build.includes('upgrade_id: ${{ steps.upload-upgrade.outputs.artifact-id }}'));
+  assert.ok(build.includes('upgrade_sha256: ${{ steps.upgrade.outputs.sha256 }}'));
+  assert.ok(read('scripts/woa-upgrade.js').includes("sha256=' + result.sha256"));
+  assert.match(job, /needs: installer\s+runs-on: windows-11-arm/);
+  assert.ok(job.includes('artifact-ids: ${{ needs.installer.outputs.upgrade_id }}'));
+  assert.ok(job.includes('WOA_KIT_SHA256: ${{ needs.installer.outputs.upgrade_sha256 }}'));
+  const sequence = ['Get-FileHash', '$sha -cne $env:WOA_KIT_SHA256', 'Expand-Archive',
+    'node test/native/woa-device.cjs --ci-tcg --run', 'actions/upload-artifact@'];
+  let index = -1;
+  for (const item of sequence) {
+    const next = job.indexOf(item);
+    assert.ok(next > index,item);
+    index = next;
+  }
+  assert.match(job, /name: native-arm64-installer-tcg-evidence\s+path: \.artifacts\/woa-ci-tcg\.json\s+retention-days: 7/);
+  assert.doesNotMatch(job, /continue-on-error|AMDL_WHPX_TEST_BUNDLE|synthetic-electron|--prepare|\.log/);
 });

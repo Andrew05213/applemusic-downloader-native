@@ -93,7 +93,22 @@ node test/native/synthetic-electron-installer-lifecycle.cjs --run --offline --ar
 
 构建证据 `native-arm64-preview-evidence.json` 记录实际 `nodeVersion`、`nodeArchitecture`、`goVersion`、runner/处理器架构、源码提交、guest 回执、runtime manifest 与安装包哈希，以及只含验收结果的 `packagedSmoke`。`native-arm64-beta-preview` 仅含安装器、`.sha256` 和该证据。另一个产物 `native-arm64-offline-upgrade` 提供[跨版本离线验收 ZIP](woa-device.md) 和 SHA-256。两者保留 7 天，均不包含原始日志或未打包目录。工作流不创建标签、草稿或 Release。
 
-Linux 阶段只负责交叉编译 guest。Windows 11 ARM64 runner 负责组装、审计和离线启动。预览会记录实际使用的加速器，仍需在 ARM64 实机单独验证 WHPX 和完整应用的安装、升级及卸载。离线检查不覆盖真实登录、播放、下载或发行验收。
+### 完整安装器与 TCG 验收
+
+Beta Preview 上传升级包后，`woa-tcg` 在独立的 `windows-11-arm` 托管运行器上按同次运行的产物 ID 下载 ZIP，并将实际摘要与构建任务输出、校验文件逐一比对。依赖准备和产物传输需要网络。测试应用使用隔离的 Guest 和临时用户资料，停在未登录界面，不使用账号或请求媒体。工作流不会关闭运行器的网络或修改 Windows 虚拟化功能。
+
+任务依次安装低版本完整 NSIS 包、从安装目录启动、原地升级到当前版、再次启动并卸载。两次启动均检查真实 ARM64 应用、ASAR 摘要、运行时清单和 AArch64 Guest。升级前后与卸载后会核对测试标记及数据盘的文件标识和大小。发现已有安装、错误的卸载路径、非预期加速器、数据丢失或卸载残留时，验收失败。
+
+查看 `native-arm64-installer-tcg-evidence` 中的 `woa-ci-tcg.json`，保留 7 天。安装测试开始后即使失败也会尝试上传报告。验收包上传发生在测试之前，需单独核对本任务的结论。
+
+| 字段 | 托管任务通过条件 |
+| --- | --- |
+| `mode`、`status` | 分别为 `ci-tcg`、`passed` |
+| `launches` | 两个版本均为 `tcg`、无回退、`ready`、`needs_login`，账号和媒体请求计数为零 |
+| `upgrade`、`profilePreserved`、`uninstall` | 分别为 `passed`、`true`、`removed` |
+| `acceleration` | `tcg` 为 `passed`，`whpx` 和 `fallback` 均为 `not_run` |
+
+物理 ARM64 设备仍需验证 WHPX 启动和 WHPX 失败后自动回退到 TCG。若托管运行器的加速能力发生变化，实际启动走 WHPX 或发生回退都会使直接 TCG 验收失败。
 
 ## Windows ARM64 实机离线验收
 
