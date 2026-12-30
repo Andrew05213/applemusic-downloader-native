@@ -85,8 +85,8 @@ jobs:
         with:
           name: windows-glass-installer
           path: |
-            .artifacts/installers/**/AppleMusicDownloader-1.1.0-beta.2-Setup.exe
-            .artifacts/installers/**/AppleMusicDownloader-1.1.0-beta.2-Setup.exe.sha256
+            .artifacts/installers/**/AppleMusicDownloader-1.1.0-beta.3-Setup.exe
+            .artifacts/installers/**/AppleMusicDownloader-1.1.0-beta.3-Setup.exe.sha256
             .artifacts/cloud-release-result.json
           retention-days: 7
           if-no-files-found: error
