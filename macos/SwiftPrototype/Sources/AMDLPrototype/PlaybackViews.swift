@@ -1,15 +1,15 @@
 import SwiftUI
 
 extension View {
-    @ViewBuilder func nativeGlass(clear: Bool = false) -> some View {
+    @ViewBuilder func nativeGlass() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            self.glassEffect(clear ? .clear : .regular, in: Capsule())
+            self.glassEffect(.regular, in: Capsule())
         } else {
-            self.background(clear ? Material.ultraThin : Material.regular, in: Capsule())
+            self.background(.regularMaterial, in: Capsule())
         }
         #else
-        self.background(clear ? Material.ultraThin : Material.regular, in: Capsule())
+        self.background(.regularMaterial, in: Capsule())
         #endif
     }
 }
@@ -261,7 +261,7 @@ struct NowPlaying: View {
                 }.padding(.leading, proxy.size.width * 0.09)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 Button { library.expanded = false } label: {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36).nativeGlass(clear: true)
+                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36).contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(.leading, 24).padding(.top, 46).help("收起")
                     .keyboardShortcut(.escape, modifiers: [])
             }
