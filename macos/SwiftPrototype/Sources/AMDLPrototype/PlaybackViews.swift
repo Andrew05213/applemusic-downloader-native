@@ -40,33 +40,47 @@ private struct PlaybackKeys: View {
     }
 }
 
+// Only the line is drawn. The entire 28 pt strip accepts clicks and drags.
+private struct PlaybackLine: View {
+    let fraction: Double
+    var expandedProgress = false
+    @Environment(\.colorScheme) private var scheme
+
+    static func fraction(at x: CGFloat, width: CGFloat) -> Double {
+        min(1, max(0, Double(x / max(1, width))))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let ink: Color = scheme == .dark ? .white : .black
+            ink.opacity(expandedProgress ? 0.26 : 0.22)
+                .overlay(alignment: .leading) {
+                    LinearGradient(colors: [ink.opacity(expandedProgress ? 0.75 : 1), ink],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: proxy.size.width * CGFloat(min(1, max(0, fraction))))
+                }
+                .frame(height: expandedProgress ? 6 : 4)
+                .clipShape(Capsule())
+                .frame(width: proxy.size.width, height: 28)
+                .contentShape(Rectangle())
+        }.frame(height: 28)
+    }
+}
+
 private struct Timeline: View {
     @ObservedObject var player: Player
-    @State private var drag: Double?
     let large: Bool
     @GestureState private var scrub: Double? = nil
 
     private var elapsed: Double { scrub ?? player.position }
 
-    // The expanded player has a 6 pt track, with a full-height pointer target and no thumb.
-    private var lyricProgress: some View {
+    private var progress: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
             let duration = player.duration
-            let fraction = duration > 0 ? min(1, max(0, elapsed / duration)) : 0
             let timeAt: (CGFloat) -> Double = { x in
-                min(1, max(0, Double(x / max(1, width)))) * duration
+                PlaybackLine.fraction(at: x, width: geometry.size.width) * duration
             }
-            Color.white.opacity(0.26)
-                .overlay(alignment: .leading) {
-                    LinearGradient(colors: [.white.opacity(0.75), .white],
-                                   startPoint: .leading, endPoint: .trailing)
-                        .frame(width: width * CGFloat(fraction))
-                }
-                .frame(height: 6)
-                .clipShape(Capsule())
-                .frame(width: width, height: 28)
-                .contentShape(Rectangle())
+            PlaybackLine(fraction: duration > 0 ? elapsed / duration : 0, expandedProgress: large)
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($scrub) { event, value, _ in value = timeAt(event.location.x) }
                     .onEnded { event in player.seek(to: timeAt(event.location.x)) })
@@ -84,26 +98,17 @@ private struct Timeline: View {
         .disabled(!player.ready || player.duration <= 0)
     }
 
-    private var slider: some View {
-        Slider(value: Binding(get: { drag ?? player.position }, set: { drag = $0 }),
-               in: 0...max(1, player.duration), onEditingChanged: { editing in
-            if !editing, let value = drag { player.seek(to: value); drag = nil }
-        }).disabled(!player.ready).accessibilityLabel("播放进度")
-            .onChange(of: player.ready) { _, _ in drag = nil }
-            .controlSize(.small)
-    }
-
     var body: some View {
         Group {
             if large {
                 VStack(spacing: 0) {
-                    lyricProgress
+                    progress
                     HStack { Text(clockText(elapsed)); Spacer(); Text(clockText(player.duration)) }
                 }
             } else {
                 HStack(spacing: 6) {
-                    Text(clockText(drag ?? player.position))
-                    slider
+                    Text(clockText(elapsed))
+                    progress
                     Text(clockText(player.duration))
                 }
             }
@@ -114,6 +119,11 @@ private struct Timeline: View {
 private struct Volume: View {
     @ObservedObject var player: Player
     @State private var previousVolume = 0.25
+
+    private func adjust(_ amount: Double) {
+        player.volume = min(1, max(0, player.volume + amount))
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             Button {
@@ -123,7 +133,22 @@ private struct Volume: View {
                 Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .frame(width: 22, height: 25)
             }.buttonStyle(.plain).help("静音或恢复音量")
-            Slider(value: $player.volume, in: 0...1).controlSize(.small).accessibilityLabel("音量")
+            GeometryReader { geometry in
+                PlaybackLine(fraction: player.volume)
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                        player.volume = PlaybackLine.fraction(at: event.location.x, width: geometry.size.width)
+                    })
+            }
+            .frame(height: 28)
+            .focusable()
+            .onKeyPress(.leftArrow) { adjust(-0.05); return .handled }
+            .onKeyPress(.rightArrow) { adjust(0.05); return .handled }
+            .accessibilityElement()
+            .accessibilityLabel("音量")
+            .accessibilityValue(Text(player.volume, format: .percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { direction in
+                adjust(direction == .increment ? 0.05 : -0.05)
+            }
         }
     }
 }
