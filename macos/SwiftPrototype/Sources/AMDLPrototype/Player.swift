@@ -21,8 +21,44 @@ final class Player: ObservableObject {
     private var playbackToken = UUID()
     private var fullAttempted = false
     private var audio = AVPlayer()
+    static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    static func rateLabel(_ rate: Float) -> String {
+        String(format: "%g×", Double(rate))
+    }
+
+    @Published private(set) var speed: Float = 1
+    var effectiveSpeed: Float { audio.rate }
+    private var previousVolume = 0.25
     @Published var volume: Double = 0.25 {
-        didSet { audio.volume = Float(volume) }
+        didSet {
+            if volume > 0 { previousVolume = volume }
+            audio.volume = Float(volume)
+        }
+    }
+
+    func toggleMute() { volume = volume > 0 ? 0 : previousVolume }
+
+    func setSpeed(_ value: Float) {
+        guard Self.speeds.contains(value) else { return }
+        speed = value
+        let active = audio.rate > 0
+        audio.defaultRate = value
+        if active { audio.rate = value }
+    }
+
+    private func beginPlayback() {
+        audio.defaultRate = speed
+        audio.play()
+    }
+
+    func stop() {
+        close()
+        position = 0
+        duration = 0
+        ended = false
+        failure = nil
+        state = "已停止"
+        mode = "本地"
     }
     private var loop: Task<Void, Never>?
     private var endNote: AnyCancellable?
@@ -81,7 +117,7 @@ final class Player: ObservableObject {
                             }
                             if !ready {
                                 ready = true
-                                if autoplay { audio.play() }
+                                if autoplay { beginPlayback() }
                             }
                             let seconds = audio.currentTime().seconds
                             if seconds.isFinite { position = max(0, min(seconds, duration)) }
@@ -166,7 +202,7 @@ final class Player: ObservableObject {
                         if item.status == .readyToPlay {
                             if !self.ready {
                                 self.ready = true
-                                if autoplay { self.audio.play() }
+                                if autoplay { self.beginPlayback() }
                             }
                             let seconds = self.audio.currentTime().seconds
                             if seconds.isFinite { self.position = max(0, min(seconds, self.duration)) }
@@ -192,7 +228,7 @@ final class Player: ObservableObject {
     func play() {
         guard ready else { return }
         if ended { seek(to: 0) }
-        audio.play()
+        beginPlayback()
     }
 
     func pause() { audio.pause() }

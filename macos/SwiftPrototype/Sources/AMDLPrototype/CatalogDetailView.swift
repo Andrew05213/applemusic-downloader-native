@@ -143,7 +143,7 @@ struct CatalogDetailView: View {
     }
 
     private func isCurrent(_ item: CatalogItem) -> Bool {
-        library.current.catalogID == item.id &&
+        library.hasSelection && library.current.catalogID == item.id &&
             (library.current.authorizedTrack?.region ?? library.current.catalogRegion) == destination.region
     }
 

@@ -128,7 +128,7 @@ struct CollectionView: View {
     }
 
     private func row(_ index: Int, _ song: Song, _ list: [Song], showCredits: Bool) -> some View {
-        let active = song.id == library.current.id
+        let active = library.hasSelection && song.id == library.current.id
         let hovered = hover == song.id
         return HStack(spacing: 10) {
             Button {

@@ -174,12 +174,14 @@ final class Library: ObservableObject {
     }
     @Published var repeatOne = false
     @Published var importNotice = ""
-    @Published private(set) var queue = [Song]()
+    @Published var transportPanel: TransportPanel?
+    @Published private(set) var order: PlaybackOrder
+    var queue: [Song] { order.entries.map(\.song) }
+    var hasSelection: Bool { order.currentID != nil }
     private let player: Player
     private let silent: Bool
     private var catalogAPI: DesktopAPI?
     private var allowAuthorizedPlayback = false
-    private var queuePosition = 0
 
     init(player: Player, folder: URL, silent: Bool) {
         let songs = Song.studies(at: folder)
@@ -187,8 +189,7 @@ final class Library: ObservableObject {
         self.silent = silent
         tracks = songs
         current = songs[0]
-        queue = songs
-        queuePosition = 0
+        order = PlaybackOrder(songs)
     }
 
     var visible: [Song] {
@@ -232,27 +233,29 @@ final class Library: ObservableObject {
     func playNext(_ song: Song, api: DesktopAPI, allowFullPlayback: Bool) {
         catalogAPI = api
         allowAuthorizedPlayback = allowFullPlayback
-        guard !queue.isEmpty else {
-            queue = [song]
-            queuePosition = 0
-            return
-        }
-        queue.insert(song, at: min(queue.count, queuePosition + 1))
+        enqueue(song, next: true)
     }
 
     func appendToQueue(_ song: Song, api: DesktopAPI, allowFullPlayback: Bool) {
         catalogAPI = api
         allowAuthorizedPlayback = allowFullPlayback
-        queue.append(song)
+        enqueue(song, next: false)
     }
 
-    private func loadSelection(_ song: Song, list: [Song], play: Bool, at position: Int) {
+    private func enqueue(_ song: Song, next: Bool) {
+        if hasSelection { order.insert(song, next: next) }
+        else { loadSelection(song, list: [song], play: false, at: 0) }
+    }
+
+    private func loadSelection(_ song: Song, list: [Song]? = nil, play: Bool, at position: Int = 0) {
         if song.authorizedTrack == nil, song.isPreview {
             guard CatalogItem.checked(song.id.absoluteString, as: .preview) != nil else { return }
         }
         current = song
-        queue = list
-        queuePosition = max(0, min(position, max(0, list.count - 1)))
+        if let list {
+            order = list.indices.contains(position) && list[position] == song
+                ? PlaybackOrder(list, at: position) : PlaybackOrder([song])
+        }
         if let track = song.authorizedTrack {
             player.loadCatalog(id: track.id, region: track.region, preview: track.preview,
                                api: allowAuthorizedPlayback ? catalogAPI : nil, silent: silent, autoplay: play)
@@ -262,12 +265,15 @@ final class Library: ObservableObject {
     }
 
     func resume(in list: [Song]) {
-        queue = list
+        if list != queue, let index = list.firstIndex(of: current) {
+            order = PlaybackOrder(list, at: index)
+        }
         player.play()
     }
 
     func toggle() {
-        if player.failure != nil { loadSelection(current, list: queue, play: true, at: queuePosition) }
+        guard hasSelection else { return }
+        if player.failure != nil { loadSelection(current, play: true) }
         else if player.playing { player.pause() }
         else { player.play() }
     }
@@ -279,12 +285,31 @@ final class Library: ObservableObject {
     }
 
     func move(_ direction: Int, automatic: Bool = false) {
+        guard hasSelection else { return }
         if automatic && repeatOne { player.play(); return }
-        guard !queue.isEmpty else { return }
-        let next = min(queue.count - 1, max(0, queuePosition))
-        if automatic && next == queue.count - 1 { return }
-        let destination = (next + direction + queue.count) % queue.count
-        loadSelection(queue[destination], list: queue, play: true, at: destination)
+        let target = order.position + direction
+        guard order.entries.indices.contains(target) else { return }
+        playEntry(order.entries[target].id)
+    }
+
+    func playEntry(_ id: UUID) {
+        if id == order.currentID { toggle(); return }
+        guard let song = order.select(id) else { return }
+        loadSelection(song, play: true)
+    }
+
+    func moveUpNext(_ id: UUID) { order.promote(id) }
+    func removeEntry(_ id: UUID) { order.remove(id) }
+    func clearUpcoming() { order.clearUpcoming() }
+    func reorder(_ offsets: IndexSet, to destination: Int) { order.move(offsets, to: destination) }
+
+    func stopPlayback() {
+        transportPanel = nil
+        expanded = false
+        player.stop()
+        order = PlaybackOrder()
+        catalogAPI = nil
+        allowAuthorizedPlayback = false
     }
 
     func openFiles() {

@@ -57,11 +57,14 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue"]
           assert all(report['online']['catalogDetails'][kind] > 0 for kind in ('albums', 'artists', 'playlists'))
           browse = report['online']['browse']
           assert browse['home'] > 0 and browse['discover'] > 0 and browse['best'] > 0
           assert browse['categories'] >= 3 and browse['song'] == 1
+          transport = report['transport']
+          assert all(transport[s] for s in ['editing', 'pausedStayedPaused', 'stopped', 'reloaded'])
+          assert transport['activeRate'] == 1.25 and transport['resumedRate'] == transport['nextRate'] == 0.75
           assert report['settings'] == {'roundTrip': True, 'restored': True, 'reset': True}
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
           assert report['online']['creation'] == {'validation': 'passed', 'anonymousBlocked': True}
@@ -115,6 +118,9 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/favorites.png
             macos/SwiftPrototype/.build/probe.*/history.png
             macos/SwiftPrototype/.build/probe.*/queue.png
+            macos/SwiftPrototype/.build/probe.*/player-queue.png
+            macos/SwiftPrototype/.build/probe.*/player-speed.png
+            macos/SwiftPrototype/.build/probe.*/player-expanded-queue.png
             macos/SwiftPrototype/.build/probe.*/settings-general.png
             macos/SwiftPrototype/.build/probe.*/settings-download.png
             macos/SwiftPrototype/.build/probe.*/settings-regions.png

@@ -191,7 +191,7 @@ struct PlaylistLibraryView: View {
 
     private func preview(_ rows: [CatalogItem], at index: Int) {
         guard let song = rows[index].previewSong(index: index) else { return }
-        if song.id == library.current.id { library.toggle(); return }
+        if library.hasSelection && song.id == library.current.id { library.toggle(); return }
         library.select(song, list: rows.enumerated().compactMap { $0.element.previewSong(index: $0.offset) })
     }
 

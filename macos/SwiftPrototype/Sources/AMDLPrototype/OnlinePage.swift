@@ -192,7 +192,7 @@ private struct SearchView: View {
     }
 
     private func result(_ item: CatalogItem, _ index: Int) -> some View {
-        let active = library.current.catalogID == item.id &&
+        let active = library.hasSelection && library.current.catalogID == item.id &&
             (library.current.authorizedTrack?.region ?? library.current.catalogRegion) == online.region
         let playable = CatalogActionPolicy.canPlay(item, sessionState: online.session.state)
         let downloadable = online.canStartCatalogDownload(item)

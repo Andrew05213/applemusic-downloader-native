@@ -66,7 +66,7 @@ private struct Dashboard: View {
                     VStack(spacing: 0) {
                         Chrome(library: library, service: service)
                         content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Transport(library: library, player: player)
+                        if library.hasSelection { Transport(library: library, player: player) }
                     }
                 }
             }
@@ -82,6 +82,12 @@ private struct Dashboard: View {
         .onChange(of: service.online == nil) { _, offline in
             if offline { library.forgetPlaylists() }
         }
+        .overlay {
+            TransportOverlay(library: library, player: player)
+                .environment(\.colorScheme, library.expanded || (library.dark ?? (system == .dark)) ? .dark : .light)
+        }
+        .onChange(of: library.location) { _, _ in library.transportPanel = nil }
+        .onChange(of: library.expanded) { _, _ in library.transportPanel = nil }
         .environmentObject(service.settings)
         .ignoresSafeArea()
         .tint(Color.rose)
@@ -100,6 +106,7 @@ private struct Dashboard: View {
 
     @ViewBuilder private var content: some View {
         switch library.page {
+        case .queue: QueueEditor(library: library, player: player)
         case .service: SettingsPane(service: service, player: player, library: library, settings: service.settings)
         case .home, .discover, .account, .search, .playlists, .downloads:
             if let online = service.online {

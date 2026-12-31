@@ -80,6 +80,65 @@ enum Smoke {
         try await Capture.save("service", in: folder)
     }
 
+    private static func transportCheck(_ library: Library, _ player: Player, _ folder: URL) async throws -> [String: Any] {
+        let songs = library.tracks
+        guard songs.count == 6 else { throw ProbeError("缺少队列验收曲目") }
+        library.page = .music
+        library.dark = false
+        library.select(songs[2], list: songs)
+        try await wait(20, "队列起播") { player.playing && player.position > 0.5 }
+        player.seek(to: 10)
+        try await wait(10, "队列定位") { player.position > 9 }
+        let current = library.order.currentID
+        let promoted = library.order.entries[5].id
+        let start = player.position
+        library.moveUpNext(promoted)
+        player.setSpeed(1.25)
+        try await wait(6, "播放中切换倍速") { player.effectiveSpeed == 1.25 && player.position > start }
+        library.transportPanel = .queue
+        try await Capture.save("player-queue", in: folder)
+        guard current == library.order.currentID, library.order.entries[3].id == promoted,
+              player.playing && player.position > start else { throw ProbeError("编辑队列中断了当前播放") }
+        library.transportPanel = .speed
+        try await Capture.save("player-speed", in: folder)
+        library.transportPanel = nil
+        player.pause()
+        try await wait(4, "倍速暂停") { !player.playing }
+        player.setSpeed(0.75)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        guard player.effectiveSpeed == 0 && !player.playing else { throw ProbeError("调整倍速意外起播") }
+        player.play()
+        try await wait(5, "倍速恢复") { player.playing && player.effectiveSpeed == 0.75 }
+        library.expanded = true
+        try await Task.sleep(nanoseconds: 400_000_000)
+        library.transportPanel = .queue
+        try await Capture.save("player-expanded-queue", in: folder)
+        library.transportPanel = nil
+        library.expanded = false
+        library.removeEntry(library.order.entries[0].id)
+        guard library.order.position == 1 && current == library.order.currentID else {
+            throw ProbeError("移除之前的曲目导致队列定位错误")
+        }
+        library.move(1)
+        try await wait(20, "切歌保留倍速") {
+            library.order.currentID == promoted && player.playing && player.effectiveSpeed == 0.75
+        }
+        library.clearUpcoming()
+        guard library.queue.count == 3 && !library.order.hasNext && player.playing else {
+            throw ProbeError("清空待播失败")
+        }
+        library.stopPlayback()
+        guard !library.hasSelection && !player.playing && !player.ready && player.position == 0 else {
+            throw ProbeError("未能停止播放")
+        }
+        player.setSpeed(1)
+        library.select(songs[2], list: songs, play: false)
+        try await wait(20, "停止后重新载入") { player.ready && !player.playing }
+        library.page = .service
+        return ["editing": true, "activeRate": 1.25, "resumedRate": 0.75, "nextRate": 0.75,
+                "pausedStayedPaused": true, "stopped": true, "reloaded": true]
+    }
+
     private static func settingsCheck(_ service: Service, _ library: Library, _ folder: URL) async throws {
         let store = service.settings
         guard let api = service.online?.api else { throw ProbeError("设置服务不可用") }
@@ -404,6 +463,7 @@ enum Smoke {
                     if attempt == 1, let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
                         try await preview(library, player, URL(fileURLWithPath: output, isDirectory: true))
                         let folder = URL(fileURLWithPath: output, isDirectory: true)
+                        report["transport"] = try await transportCheck(library, player, folder)
                         try await settingsCheck(service, library, folder)
                         report["online"] = try await onlineCheck(service, library, player, folder)
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
@@ -413,7 +473,8 @@ enum Smoke {
                                                  "catalog-results", "catalog-album", "catalog-album-actions", "catalog-album-download",
                                                  "catalog-artist", "catalog-artist-actions", "catalog-artist-download",
                                                  "catalog-playlist", "catalog-playlist-actions", "catalog-playlist-download",
-                                                 "catalog-home", "catalog-all", "catalog-song"]
+                                                 "catalog-home", "catalog-all", "catalog-song",
+                                                 "player-queue", "player-speed", "player-expanded-queue"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]
