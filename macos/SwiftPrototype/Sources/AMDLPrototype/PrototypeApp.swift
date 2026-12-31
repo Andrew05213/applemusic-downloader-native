@@ -76,73 +76,100 @@ private struct Dashboard: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var compact = false
     @State private var wasVisible = true
-    private var transition: AnyTransition {
+    private var pageTransition: AnyTransition {
         guard !reduced else { return .identity }
         let distance: CGFloat = library.goingBack ? -24 : 24
         return .asymmetric(insertion: .offset(x: distance).combined(with: .opacity),
                            removal: .offset(x: -distance).combined(with: .opacity))
     }
 
-    var body: some View {
-        Group {
-            if library.expanded {
-                NowPlaying(library: library, player: player, api: service.snapshot?.session.state == "authenticated" ? service.online?.api : nil)
-            } else {
-                HStack(spacing: 0) {
-                    if library.sidebar { Sidebar(library: library, service: service) }
-                    VStack(spacing: 0) {
-                        Chrome(library: library, service: service)
-                        ZStack {
-                            content.id(library.location).transition(transition)
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped().animation(reduced ? nil : .easeOut(duration: 0.18), value: library.location)
-                        if library.hasSelection { Transport(library: library, player: player) }
-                    }
+    private var pageBody: some View {
+        ZStack {
+            content.id(library.location).transition(pageTransition)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .animation(reduced ? nil : Animation.easeOut(duration: 0.18), value: library.location)
+    }
+
+    private var browser: some View {
+        HStack(spacing: 0) {
+            if library.sidebar { Sidebar(library: library, service: service) }
+            VStack(spacing: 0) {
+                Chrome(library: library, service: service)
+                pageBody
+                if library.hasSelection { Transport(library: library, player: player) }
+            }
+        }
+    }
+
+    private var darkAppearance: Bool { library.dark ?? (system == .dark) }
+
+    @ViewBuilder private var layout: some View {
+        if library.expanded {
+            let api: DesktopAPI? = service.snapshot?.session.state == "authenticated" ? service.online?.api : nil
+            NowPlaying(library: library, player: player, api: api)
+        } else {
+            browser
+        }
+    }
+
+    private func resizeSidebar(_ narrow: Bool) {
+        guard compact != narrow else { return }
+        if narrow { wasVisible = library.sidebar }
+        library.sidebar = narrow ? false : wasVisible
+        compact = narrow
+    }
+
+    private var workspace: some View {
+        layout
+            .frame(minWidth: 850, minHeight: 630)
+            .environment(\.browseService, service.online?.api)
+            .onGeometryChange(for: Bool.self, of: { proxy in proxy.size.width < 965 },
+                              action: { narrow in resizeSidebar(narrow) })
+            .animation(reduced ? nil : Animation.easeInOut(duration: 0.2), value: library.sidebar)
+            .animation(reduced ? nil : Animation.easeInOut(duration: 0.22), value: library.expanded)
+            .background(darkAppearance ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
+    }
+
+    private var windowContent: some View {
+        workspace
+            .background {
+                if let online = service.online {
+                    PlaylistSync(online: online, library: library, store: online.playlists)
+                        .id(ObjectIdentifier(online))
+                        .task { await online.monitor() }
                 }
             }
-        }
-        .frame(minWidth: 850, minHeight: 630)
-        .environment(\.browseService, service.online?.api)
-        .onGeometryChange(for: Bool.self) { $0.size.width < 965 } action: { narrow in
-            if narrow && !compact { wasVisible = library.sidebar; library.sidebar = false }
-            if !narrow && compact { library.sidebar = wasVisible }
-            compact = narrow
-        }
-        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: library.sidebar)
-        .animation(reduced ? nil : .easeInOut(duration: 0.22), value: library.expanded)
-        .background((library.dark ?? (system == .dark)) ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
-        .background {
-            if let online = service.online {
-                PlaylistSync(online: online, library: library, store: online.playlists)
-                    .id(ObjectIdentifier(online))
-                    .task { await online.monitor() }
+            .onChange(of: service.online == nil) { _, offline in
+                if offline { library.forgetPlaylists() }
             }
-        }
-        .onChange(of: service.online == nil) { _, offline in
-            if offline { library.forgetPlaylists() }
-        }
-        .overlay {
-            TransportOverlay(library: library, player: player)
-                .environment(\.colorScheme, library.expanded || (library.dark ?? (system == .dark)) ? .dark : .light)
-        }
-        .onChange(of: library.location) { _, _ in library.transportPanel = nil }
-        .onChange(of: library.expanded) { _, _ in library.transportPanel = nil }
-        .environmentObject(service.settings)
-        .ignoresSafeArea()
-        .tint(Color.rose)
-        .preferredColorScheme(library.dark.map { $0 ? .dark : .light })
-        .onChange(of: player.speed) { _, _ in library.scheduleSave() }
-        .onChange(of: player.volume) { _, _ in library.scheduleSave() }
-        .onChange(of: player.playing) { _, playing in
-            if playing && !player.ended { library.recordPlay() }
-        }
-        .onChange(of: player.ended) { _, ended in
-            if ended && !CommandLine.arguments.contains("--smoke") { library.move(1, automatic: true) }
-        }
-        .alert("本地音乐", isPresented: Binding(get: { !library.importNotice.isEmpty },
-                                               set: { if !$0 { library.importNotice = "" } })) {
-            Button("好") { library.importNotice = "" }
-        } message: { Text(library.importNotice) }
+            .overlay {
+                TransportOverlay(library: library, player: player)
+                    .environment(\.colorScheme, (library.expanded || darkAppearance) ? ColorScheme.dark : ColorScheme.light)
+            }
+            .onChange(of: library.location) { _, _ in library.transportPanel = nil }
+            .onChange(of: library.expanded) { _, _ in library.transportPanel = nil }
+            .environmentObject(service.settings)
+            .ignoresSafeArea()
+            .tint(Color.rose)
+            .preferredColorScheme(library.dark.map { $0 ? .dark : .light })
+    }
+
+    var body: some View {
+        windowContent
+            .onChange(of: player.speed) { _, _ in library.scheduleSave() }
+            .onChange(of: player.volume) { _, _ in library.scheduleSave() }
+            .onChange(of: player.playing) { _, playing in
+                if playing && !player.ended { library.recordPlay() }
+            }
+            .onChange(of: player.ended) { _, ended in
+                if ended && !CommandLine.arguments.contains("--smoke") { library.move(1, automatic: true) }
+            }
+            .alert("本地音乐", isPresented: Binding(get: { !library.importNotice.isEmpty },
+                                                   set: { if !$0 { library.importNotice = "" } })) {
+                Button("好") { library.importNotice = "" }
+            } message: { Text(library.importNotice) }
     }
 
     @ViewBuilder private var content: some View {
