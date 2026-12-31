@@ -1,0 +1,180 @@
+import AppKit
+import SwiftUI
+
+struct CacheControls: View {
+    @State private var limit = 500
+    @State private var amount = "500"
+    @State private var used = 0
+    @State private var notice = ""
+    @State private var clearing = false
+    @State private var busy = false
+
+    var body: some View {
+        Section {
+            LabeledContent("曲库与封面", value: ByteCountFormatter.string(fromByteCount: Int64(used), countStyle: .file))
+            LabeledContent("缓存上限") {
+                TextField("容量", text: $amount).labelsHidden().textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing).frame(width: 95)
+                Text("MB")
+                Button("应用") { update() }.disabled(amount == String(limit))
+            }.help("0–10240 MB，设为 0 关闭并清空缓存")
+            LabeledContent("本地缓存") {
+                if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
+                Button("清理缓存…") { clearing = true }
+            }
+        }
+        .disabled(busy)
+        .task {
+            limit = await BrowseCache.shared.limit
+            amount = String(limit)
+            do { used = try await BrowseCache.shared.prune() } catch { notice = "缓存不可用" }
+        }
+        .confirmationDialog("清理曲库和封面缓存？", isPresented: $clearing) {
+            Button("清理缓存", role: .destructive) { update(clear: true) }
+        } message: { Text("不影响下载文件和登录状态。") }
+    }
+
+    private func update(clear: Bool = false) {
+        guard let mb = Int(clear ? String(limit) : amount), (0...10240).contains(mb) else {
+            notice = "请输入 0 到 10240 MB"; return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                if clear {
+                    used = try await BrowseCache.shared.prune(clear: true)
+                    notice = "已清理"
+                } else {
+                    used = try await BrowseCache.shared.configure(mb)
+                    if !PreferencesStore.smoke { UserDefaults.standard.set(mb, forKey: BrowseCache.key) }
+                    limit = mb
+                    amount = String(mb)
+                    notice = mb == 0 ? "已关闭" : "已调整"
+                }
+            } catch { notice = "缓存不可用" }
+        }
+    }
+}
+
+enum AppVersion {
+    static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.5" }
+    static let project = "Andrew05213/applemusic-downloader-native"
+    struct Release: Decodable {
+        let tag_name: String
+        let draft, prerelease: Bool
+    }
+
+    static func parse(_ text: String) -> [Int]? {
+        let parts = text.components(separatedBy: "-beta.")
+        guard parts.count <= 2 else { return nil }
+        let core = parts[0].components(separatedBy: ".")
+        guard core.count == 3 else { return nil }
+        var values: [Int] = []
+        for number in core + Array(parts.dropFirst()) {
+            guard number.count <= 9, let n = Int(number), n >= 0, String(n) == number else { return nil }
+            values.append(n)
+        }
+        if values.count == 3 { values.append(Int.max) }
+        return values[3] == 0 ? nil : values
+    }
+
+    static func newest(_ releases: [Release], current: String) throws -> String? {
+        guard let local = parse(current) else { throw ProbeError("版本号无效") }
+        var best: (String, [Int])?
+        for release in releases where !release.draft && release.tag_name.hasPrefix("v") {
+            let version = String(release.tag_name.dropFirst())
+            guard let parts = parse(version), release.prerelease == (parts[3] != Int.max),
+                  !release.prerelease || local[3] != Int.max else { continue }
+            if best == nil || best!.1.lexicographicallyPrecedes(parts) { best = (version, parts) }
+        }
+        guard let best else { throw ProbeError("未找到适用版本") }
+        return local.lexicographicallyPrecedes(best.1) ? best.0 : nil
+    }
+
+    static func check() async throws -> String? {
+        let beta = current.contains("-beta.")
+        let suffix = beta ? "?per_page=30" : "/latest"
+        let url = URL(string: "https://api.github.com/repos/\(project)/releases\(suffix)")!
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("AMDL-SwiftUI", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw ProbeError("检查失败") }
+        if [403, 429].contains(http.statusCode) { throw ProbeError("请求过于频繁，请稍后重试") }
+        guard http.statusCode == 200, data.count <= 8 << 20 else { throw ProbeError("暂时无法检查更新") }
+        let decoder = JSONDecoder()
+        let releases = beta ? try decoder.decode([Release].self, from: data) : [try decoder.decode(Release.self, from: data)]
+        return try newest(releases, current: current)
+    }
+}
+
+struct AboutControls: View {
+    @State private var result = ""
+    @State private var available: String?
+    @State private var checking = false
+    var body: some View {
+        Section {
+            HStack(spacing: 16) {
+                Image(systemName: "music.note").font(.system(size: 30, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 58, height: 58).background(Color.rose.gradient, in: RoundedRectangle(cornerRadius: 15))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Apple Music Downloader Native").font(.system(size: 18, weight: .semibold))
+                    Text("SwiftUI · \(AppVersion.current)").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(checking ? "正在检查…" : "检查更新") {
+                    checking = true
+                    available = nil
+                    result = ""
+                    Task {
+                        defer { checking = false }
+                        do {
+                            available = try await AppVersion.check()
+                            result = available.map { "发现新版本 \($0)" } ?? "已是最新版本"
+                        } catch { result = (error as? ProbeError)?.message ?? "暂时无法检查更新" }
+                    }
+                }.disabled(checking)
+            }.padding(.vertical, 8)
+            if !result.isEmpty {
+                HStack {
+                    Text(result)
+                    Spacer()
+                    if let version = available,
+                       let url = URL(string: "https://github.com/\(AppVersion.project)/releases/tag/v\(version)") {
+                        Link("查看发布页", destination: url)
+                    }
+                }
+            }
+        }
+        Section {
+            LabeledContent("交流 QQ 群") {
+                Text(verbatim: "1131277036").textSelection(.enabled)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("1131277036", forType: .string)
+                } label: { Label("复制群号", systemImage: "doc.on.doc").labelStyle(.iconOnly) }
+                .help("复制群号")
+            }
+        }
+    }
+}
+
+extension Service {
+    // Export an allowlisted snapshot, never the raw service response, paths or account fields.
+    func diagnostics() throws -> Data {
+        var info: [String: Any] = ["version": AppVersion.current,
+                                   "os": ProcessInfo.processInfo.operatingSystemVersionString,
+                                   "running": running, "ready": online != nil, "failed": failure != nil]
+        if let readyMS { info["readyMS"] = readyMS }
+        if let exitCode { info["exitCode"] = Int(exitCode) }
+        if let runtime = snapshot?.runtime {
+            info["architecture"] = runtime.guestMachine == "aarch64" ? "aarch64" : "unknown"
+            info["accelerator"] = ["hvf", "tcg"].contains(runtime.accelerator ?? "") ? runtime.accelerator : "unknown"
+            info["fallback"] = runtime.acceleratorFallback != nil
+        }
+        return try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
+    }
+}

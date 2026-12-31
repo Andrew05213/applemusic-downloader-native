@@ -25,10 +25,11 @@ struct Snapshot: Decodable {
     }
     struct Session: Decodable { let state: String; let region, code: String? }
     let runtime: Runtime
+    let downloadDirectory: String?
     let session: Session
 }
 
-private final class LocalOnly: NSObject, URLSessionTaskDelegate {
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
@@ -57,6 +58,7 @@ private func sparePort() throws -> UInt16 {
 
 @MainActor
 final class Service: ObservableObject {
+    let settings = PreferencesStore()
     @Published private(set) var status = "未启动"
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var readyMS: Int?
@@ -103,7 +105,7 @@ final class Service: ObservableObject {
         proc.executableURL = bin.appendingPathComponent("amdl-service")
         proc.arguments = ["__native-desktop", "--manifest", manifest.path,
                           "--data-dir", root.appendingPathComponent("data").path,
-                          "--output-dir", root.appendingPathComponent("output").path,
+                          "--output-dir", (PreferencesStore.smoke ? root.appendingPathComponent("output") : settings.defaultDirectory).path,
                           "--guest-port", String(try sparePort())]
         proc.currentDirectoryURL = root
         proc.environment = ["HOME": root.path, "TMPDIR": fm.temporaryDirectory.path, "PATH": bin.path]
@@ -155,7 +157,7 @@ final class Service: ObservableObject {
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.connectionProxyDictionary = [:]
-        let client = URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
+        let client = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         session = client
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/native/state")!,
                                  timeoutInterval: 10)
@@ -170,21 +172,23 @@ final class Service: ObservableObject {
             snapshot = info
             let runtime = info.runtime
             if runtime.phase == "failed" { throw ProbeError(runtime.code ?? "Guest 启动失败") }
-            if runtime.phase != "ready" { online = nil }
+            if runtime.phase != "ready" { online = nil; settings.detach() }
             if runtime.phase == "ready" {
                 guard runtime.guestMachine == "aarch64",
                       ["hvf", "tcg"].contains(runtime.accelerator ?? "") else {
                     throw ProbeError("Guest 架构或加速器不匹配")
                 }
-                if readyMS == nil {
-                    deadline?.cancel()
-                    readyMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
-                }
                 if online == nil {
                     let api = DesktopAPI(session: client, port: port, key: key)
+                    try await settings.attach(api)
+                    try Task.checkCancellation()
                     online = Online(api: api, session: info.session)
                 } else {
                     online?.observe(info.session)
+                }
+                if readyMS == nil {
+                    deadline?.cancel()
+                    readyMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 }
                 status = "已就绪"
             }
@@ -220,6 +224,7 @@ final class Service: ObservableObject {
     private func cancelRequests() {
         deadline?.cancel()
         monitor?.cancel()
+        settings.detach()
         online?.close()
         online = nil
         session?.invalidateAndCancel()

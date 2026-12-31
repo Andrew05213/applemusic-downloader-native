@@ -25,7 +25,7 @@ struct CatalogItem: Decodable, Identifiable {
     func previewSong(index: Int) -> Song? {
         guard let clip else { return nil }
         return Song(id: clip, title: title, style: "试听", cover: index % 5, local: false,
-                    duration: 0, artist: artist, image: image)
+                    duration: 0, artist: artist, image: image, catalogID: id, catalogRegion: link?.pathComponents.dropFirst().first)
     }
 }
 
@@ -142,7 +142,7 @@ final class DesktopAPI {
     }
 
     private func send<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
-                                    body: Data? = nil) async throws -> T {
+                                    body: Data? = nil, method: String? = nil, cacheKey: String? = nil) async throws -> T {
         var parts = URLComponents()
         parts.scheme = "http"
         parts.host = "127.0.0.1"
@@ -155,11 +155,13 @@ final class DesktopAPI {
         guard let url = parts.url else { throw ProbeError("请求格式无效") }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         if let body {
-            request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
+        if let cacheKey, let cached = await BrowseCache.shared.read(cacheKey, age: 300),
+           let value = try? JSONDecoder().decode(T.self, from: cached) { return value }
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard data.count <= 8 << 20, let http = response as? HTTPURLResponse else {
@@ -177,7 +179,9 @@ final class DesktopAPI {
             }
             throw ProbeError("请求未完成（HTTP \(http.statusCode)），请刷新后重试")
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        let result = try JSONDecoder().decode(T.self, from: data)
+        if let cacheKey { await BrowseCache.shared.insert(data, for: cacheKey) }
+        return result
     }
 
     private struct Failure: Decodable {
@@ -197,7 +201,7 @@ final class DesktopAPI {
     }
     func prompt() async throws -> PromptResult { try await send("/api/native/interaction") }
 
-    func search(_ term: String, region: String, offset: Int = 0) async throws -> CatalogResult {
+    func search(_ term: String, region: String, offset: Int = 0, publicCache: Bool = false) async throws -> CatalogResult {
         let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.unicodeScalars.count <= 200, offset >= 0 else {
             throw ProbeError("请输入 1 至 200 个字符")
@@ -205,7 +209,36 @@ final class DesktopAPI {
         return try await send("/api/v1/catalog/search", query: [
             URLQueryItem(name: "region", value: region), URLQueryItem(name: "type", value: "songs"),
             URLQueryItem(name: "term", value: text), URLQueryItem(name: "offset", value: String(offset))
-        ])
+        ], cacheKey: publicCache ? "songs/\(region)/\(offset)/\(text)" : nil)
+    }
+
+    func preferences(_ options: DownloadOptions? = nil, reset: Bool = false) async throws -> PreferencesReply {
+        try await send("/api/v1/settings/download", body: try options.map { try JSONEncoder().encode($0) },
+                       method: reset ? "DELETE" : (options == nil ? "GET" : "PUT"))
+    }
+
+    func concurrency(_ count: Int? = nil, reset: Bool = false) async throws -> ConcurrencyReply {
+        try await send("/api/v1/settings/download-concurrency",
+                       body: try count.map { try JSONEncoder().encode(["downloadConcurrency": $0]) },
+                       method: reset ? "DELETE" : (count == nil ? "GET" : "PUT"))
+    }
+
+    func directory(_ path: String) async throws -> DirectoryReply {
+        try await send("/api/native/download-directory",
+                       body: JSONEncoder().encode(["directory": path]), method: "PUT")
+    }
+
+    func motionCover(region: String, id: String) async throws -> Data {
+        guard region.range(of: "^[a-z]{2}$", options: .regularExpression) != nil,
+              id.range(of: "^[0-9]{1,20}$", options: .regularExpression) != nil,
+              let url = URL(string: "http://127.0.0.1:\(port)/api/native/motion-cover/\(region)/songs/\(id)")
+        else { throw ProbeError("封面不可用") }
+        var request = URLRequest(url: url, timeoutInterval: 18)
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType == "video/mp4",
+              !data.isEmpty, data.count <= 24 << 20 else { throw ProbeError("无动态封面") }
+        return data
     }
 
     func jobs() async throws -> QueueResult { try await send("/api/v1/jobs") }

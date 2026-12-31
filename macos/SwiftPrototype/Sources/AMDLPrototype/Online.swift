@@ -99,7 +99,7 @@ final class Online: ObservableObject {
         catalogTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await api.search(query, region: storefront, offset: offset)
+                let result = try await api.search(query, region: storefront, offset: offset, publicCache: session.state == "needs_login")
                 guard !Task.isCancelled else { return }
                 var ids = Set(songs.map(\.id))
                 songs += result.songs.filter { ids.insert($0.id).inserted }

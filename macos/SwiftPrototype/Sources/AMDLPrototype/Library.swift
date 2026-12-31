@@ -31,6 +31,8 @@ struct Song: Identifiable, Equatable {
     let duration: Double
     var artist: String? = nil
     var image: URL? = nil
+    var catalogID: String? = nil
+    var catalogRegion: String? = nil
     var isPreview: Bool { !id.isFileURL }
     var credit: String { isPreview ? (artist ?? "") + " · 试听" : (local ? "本地文件" : "林间回声") }
 
@@ -83,7 +85,11 @@ final class Library: ObservableObject {
     @Published var current: Song
     @Published var favorites = Set<URL>()
     @Published var history = [Song]()
-    @Published var dark: Bool?
+    @Published var dark: Bool? = CommandLine.arguments.contains("--smoke") ? nil : UserDefaults.standard.object(forKey: "dark") as? Bool {
+        didSet {
+            if !silent { UserDefaults.standard.set(dark, forKey: "dark") }
+        }
+    }
     @Published var repeatOne = false
     @Published var importNotice = ""
     @Published private(set) var queue = [Song]()

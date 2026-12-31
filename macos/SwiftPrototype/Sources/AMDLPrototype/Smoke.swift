@@ -80,6 +80,70 @@ enum Smoke {
         try await Capture.save("service", in: folder)
     }
 
+    private static func settingsCheck(_ service: Service, _ library: Library, _ folder: URL) async throws {
+        let store = service.settings
+        guard let api = service.online?.api else { throw ProbeError("设置服务不可用") }
+        let views: [(SettingsPage, Bool, String)] = [
+            (.general, false, "settings-general"), (.download, false, "settings-download"),
+            (.download, true, "settings-regions"), (.artwork, false, "settings-lyrics"),
+            (.artwork, true, "settings-artwork"), (.naming, false, "settings-naming"),
+            (.cache, false, "settings-cache"), (.account, false, "settings-account"),
+            (.about, false, "settings-about")
+        ]
+        for (page, secondary, name) in views {
+            store.page = page
+            store.secondary = secondary
+            try await Capture.save(name, in: folder)
+        }
+        store.page = nil
+        library.dark = true
+        try await Capture.save("settings-dark", in: folder)
+        library.dark = false
+        let testOutput = folder.appendingPathComponent("Test Output", isDirectory: true)
+        try FileManager.default.createDirectory(at: testOutput, withIntermediateDirectories: true)
+        store.draft.directory = testOutput.path
+        store.draft.preferences.songFileFormat = "{tracknum:02d} - {title}"
+        store.draft.preferences.folderFormat = "{year} - {album}"
+        store.draft.preferences.embedCover = false
+        store.draft.preferences.lyricsFormat = "ttml"
+        store.draft.preferences.metadataRegion = "jp"
+        store.draft.concurrency = 5
+        store.draft.quality = "flac"
+        store.draft.existing = "fail"
+        let expected = store.draft
+        await store.save()
+        let fetched = try await api.preferences()
+        let counts = try await api.concurrency()
+        guard store.problem == nil, store.saved.preferences == expected.preferences,
+              fetched.settings == expected.preferences, counts.downloadConcurrency == 5,
+              store.saved.directory == testOutput.resolvingSymlinksInPath().path,
+              store.saved.quality == "flac", store.saved.existing == "fail"
+        else { throw ProbeError("下载设置回读失败") }
+        try await wait(8, "设置目录") {
+            service.snapshot?.downloadDirectory == store.saved.directory
+        }
+        let summary = try service.diagnostics()
+        guard !String(decoding: summary, as: UTF8.self).contains(testOutput.path) else {
+            throw ProbeError("诊断包含下载位置")
+        }
+    }
+
+    private static func checkRestoredSettings(_ service: Service) async throws {
+        guard let api = service.online?.api else { throw ProbeError("设置服务不可用") }
+        let restored = try await api.preferences()
+        let count = try await api.concurrency()
+        guard restored.settings == service.settings.saved.preferences, count.downloadConcurrency == 5,
+              restored.settings.folderFormat == "{year} - {album}" else { throw ProbeError("设置恢复失败") }
+        await service.settings.save(reset: true)
+        let reset = try await api.preferences()
+        let resetCount = try await api.concurrency()
+        guard service.settings.problem == nil, !reset.overridden, !resetCount.overridden,
+              reset.settings == reset.defaults, resetCount.downloadConcurrency == resetCount.defaultDownloadConcurrency,
+              service.settings.saved.quality == "alac", service.settings.saved.existing == "skip" else {
+            throw ProbeError("重置失败")
+        }
+    }
+
     private static func onlineCheck(_ service: Service, _ library: Library, _ player: Player,
                                     _ folder: URL) async throws -> [String: Any] {
         guard let online = service.online, online.session.state == "needs_login"
@@ -156,10 +220,15 @@ enum Smoke {
                     if attempt == 1, let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
                         try await preview(library, player, URL(fileURLWithPath: output, isDirectory: true))
                         let folder = URL(fileURLWithPath: output, isDirectory: true)
+                        try await settingsCheck(service, library, folder)
                         report["online"] = try await onlineCheck(service, library, player, folder)
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
                                                  "downloads", "discover", "search", "lyrics",
-                                                 "playlists", "favorites", "history", "queue"]
+                                                 "playlists", "favorites", "history", "queue",
+                                                 "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark"]
+                    } else if attempt == 2 {
+                        try await checkRestoredSettings(service)
+                        report["settings"] = ["roundTrip": true, "restored": true, "reset": true]
                     }
                 }
                 cycles.append(evidence)
@@ -170,6 +239,7 @@ enum Smoke {
             try? await wait(70, "清理") { !service.running }
         }
         player.close()
+        _ = try? await BrowseCache.shared.prune(clear: true)
         report["serviceCycles"] = cycles
         report["errors"] = errors
         report["passed"] = errors.isEmpty

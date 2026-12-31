@@ -1,0 +1,1165 @@
+diff --git a/apple-music-downloader/folder.go b/apple-music-downloader/folder.go
+new file mode 100644
+index 0000000..e519c30
+--- /dev/null
++++ b/apple-music-downloader/folder.go
+@@ -0,0 +1,83 @@
++package main
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++
++	appconfig "github.com/Andrew05213/applemusic_downloader/internal/config"
++)
++
++// Download root and artist hierarchy remain independent of the leaf template.
++func collectionParent(name string) string {
++	if Config.FolderFormat != "" && Config.ArtistFolderFormat != "" {
++		name = appconfig.SafeArtistFolder(name)
++	}
++	return filepath.Join(collectionRoot(), forbiddenNames.ReplaceAllString(name, "_"))
++}
++
++func collectionRoot() string {
++	if dl_aac {
++		return Config.AacSaveFolder
++	}
++	if dl_atmos {
++		return Config.AtmosSaveFolder
++	}
++	return Config.AlacSaveFolder
++}
++
++// Do not let a pre-existing artist/collection symlink (including a Windows
++// junction) redirect a custom template. Check the root prepared by the job
++// and each child with Lstat before descending to create the next component.
++func ensureCollectionDirectory(path string) error {
++	if Config.FolderFormat == "" {
++		return os.MkdirAll(path, os.ModePerm)
++	}
++	current := filepath.Clean(collectionRoot())
++	relative, err := filepath.Rel(current, path)
++	if err != nil || !filepath.IsLocal(relative) || relative == "." {
++		return errors.New("invalid collection directory")
++	}
++	plainDirectory := func(name string) error {
++		info, err := os.Lstat(name)
++		if err != nil {
++			return err
++		}
++		if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
++			return errors.New("collection path is not a plain directory")
++		}
++		return nil
++	}
++	if err := plainDirectory(current); err != nil {
++		return err
++	}
++	for _, component := range strings.Split(relative, string(filepath.Separator)) {
++		current = filepath.Join(current, component)
++		if err := os.Mkdir(current, os.ModePerm); err != nil && !errors.Is(err, os.ErrExist) {
++			return err
++		}
++		if err := plainDirectory(current); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func releaseYear(date string) string {
++	if len(date) >= 4 && strings.Trim(date[:4], "0123456789") == "" {
++		return date[:4]
++	}
++	return ""
++}
++
++func collectionFolderName(legacy, artist, title, date, id, codec string) string {
++	if Config.FolderFormat != "" {
++		return appconfig.RenderCollectionFolder(Config.FolderFormat, artist, title, releaseYear(date), id, codec)
++	}
++	// Preserve the established output spelling when no override is selected.
++	if strings.HasSuffix(legacy, ".") {
++		legacy = strings.ReplaceAll(legacy, ".", "")
++	}
++	return strings.TrimSpace(legacy)
++}
+diff --git a/apple-music-downloader/folder_test.go b/apple-music-downloader/folder_test.go
+new file mode 100644
+index 0000000..40cc025
+--- /dev/null
++++ b/apple-music-downloader/folder_test.go
+@@ -0,0 +1,116 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"io"
++	"net/http"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++
++	appconfig "github.com/Andrew05213/applemusic_downloader/internal/config"
++	"github.com/Andrew05213/applemusic_downloader/utils/structs"
++)
++
++// Drive the same path used by the isolated child. Only fixture catalog and
++// cover responses can be read; no music, credentials or external API needed.
++func TestCollectionOutputForAlbumSingleAndPlaylist(t *testing.T) {
++	oldConfig, oldTransport, oldRetry, oldSong := Config, http.DefaultTransport, legacyRetrySourceIDs, dl_song
++	oldAAC, oldAtmos, oldSelect, oldDebug, oldCounter, oldDone := dl_aac, dl_atmos, dl_select, debug_mode, counter, okDict
++	t.Cleanup(func() {
++		Config, http.DefaultTransport, legacyRetrySourceIDs, dl_song = oldConfig, oldTransport, oldRetry, oldSong
++		dl_aac, dl_atmos, dl_select, debug_mode, counter, okDict = oldAAC, oldAtmos, oldSelect, oldDebug, oldCounter, oldDone
++	})
++	dl_aac, dl_atmos, dl_select, debug_mode, counter, okDict = false, false, false, false, structs.Counter{}, map[string][]int{}
++	legacyRetrySourceIDs = map[string]struct{}{"not-in-fixture": {}}
++	const collection = `{"data":[{"id":"123","attributes":{"name":"合/集","artistName":"艺人","releaseDate":"2025-02-01","artwork":{"url":"https://fixture.invalid/cover.jpg"}},"relationships":{"tracks":{"data":[{"id":"456","type":"songs","attributes":{"extendedAssetUrls":{"enhancedHls":"unused"}}}]}}}]}`
++	http.DefaultTransport = catalogEquivalentTransport(func(r *http.Request) (*http.Response, error) {
++		var body string
++		switch r.URL.Path {
++		case "/v1/catalog/us/songs/456":
++			body = `{"data":[{"id":"456","relationships":{"albums":{"data":[{"id":"123"}]}}}]}`
++		case "/v1/catalog/us/albums/123", "/v1/catalog/us/playlists/pl.example":
++			body = collection
++		case "/cover.jpg":
++			body = "fixture artwork"
++		default:
++			return nil, fmt.Errorf("unexpected fixture request: %s", r.URL.Path)
++		}
++		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
++	})
++	ctx := context.Background()
++	for _, tc := range []struct{ kind, template, artist, folder string }{
++		{"album", "", "艺人", "合_集"},
++		{"album", "{album} [{id}]", "艺人", "合_集 [123]"},
++		{"song", "{year} {artist} - {album}", "艺人", "2025 艺人 - 合_集"},
++		{"playlist", "{artist} - {album} [{id}]", "Apple Music", "Apple Music - 合_集 [pl.example]"},
++	} {
++		t.Run(tc.kind+"/"+tc.template, func(t *testing.T) {
++			Config = appconfig.Defaults()
++			configureJobOutputDirectories(t.TempDir())
++			Config.FolderFormat = tc.template
++			dl_song = false
++			var err error
++			switch tc.kind {
++			case "album":
++				err = ripAlbumContext(ctx, "123", "fixture", "us", "", "")
++			case "song":
++				err = ripSongContext(ctx, "456", "fixture", "us", "")
++			case "playlist":
++				err = ripPlaylistContext(ctx, "pl.example", "fixture", "us", "")
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			path := filepath.Join(Config.AlacSaveFolder, tc.artist, tc.folder, "cover.jpg")
++			content, err := os.ReadFile(path)
++			if err != nil || string(content) != "fixture artwork" {
++				t.Fatalf("wrong collection output at %q: %v", path, err)
++			}
++		})
++	}
++}
++
++func TestCustomFolderRejectsRedirectedDirectory(t *testing.T) {
++	oldAAC, oldAtmos := dl_aac, dl_atmos
++	t.Cleanup(func() { dl_aac, dl_atmos = oldAAC, oldAtmos })
++	dl_aac, dl_atmos = false, false
++	oldConfig := Config
++	t.Cleanup(func() { Config = oldConfig })
++	Config = appconfig.Defaults()
++	Config.FolderFormat = "{album}"
++	for _, linkAt := range []string{"root", "artist", "collection"} {
++		t.Run(linkAt, func(t *testing.T) {
++			base, outside := t.TempDir(), t.TempDir()
++			Config.AlacSaveFolder = filepath.Join(base, "root")
++			parent := collectionParent("artist")
++			leaf := filepath.Join(parent, "album")
++			link := map[string]string{"root": Config.AlacSaveFolder, "artist": parent, "collection": leaf}[linkAt]
++			if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
++				t.Fatal(err)
++			}
++			if runtime.GOOS == "windows" {
++				// Creating a junction does not require Developer Mode/admin rights.
++				cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
++					"$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:AMDL_TEST_LINK -Target $env:AMDL_TEST_TARGET | Out-Null")
++				cmd.Env = append(os.Environ(), "AMDL_TEST_LINK="+link, "AMDL_TEST_TARGET="+outside)
++				if output, err := cmd.CombinedOutput(); err != nil {
++					t.Fatalf("create test junction: %s (%v)", output, err)
++				}
++			} else if err := os.Symlink(outside, link); err != nil {
++				t.Skipf("directory symlinks unavailable: %v", err)
++			}
++			if err := ensureCollectionDirectory(leaf); err == nil {
++				t.Fatal("followed a redirected output directory")
++			}
++			entries, err := os.ReadDir(outside)
++			if err != nil || len(entries) != 0 {
++				t.Fatalf("outside directory changed: %v, %v", entries, err)
++			}
++		})
++	}
++}
+diff --git a/apple-music-downloader/internal/config/filename.go b/apple-music-downloader/internal/config/filename.go
+index 005856e..2f152f1 100644
+--- a/apple-music-downloader/internal/config/filename.go
++++ b/apple-music-downloader/internal/config/filename.go
+@@ -51,6 +51,21 @@ func RenderSongFilename(template string, values map[string]string) string {
+ 		}
+ 		return value
+ 	})
++	name = boundedPathComponent(name)
++	if name == "" {
++		name = "track"
++		if values["song_id"] != "" {
++			name += "-" + values["song_id"]
++		}
++	}
++	base := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
++	if base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || regexp.MustCompile(`^(COM|LPT)[1-9]$`).MatchString(base) {
++		name = "_" + name
++	}
++	return name
++}
++
++func boundedPathComponent(name string) string {
+ 	name = strings.Map(func(r rune) rune {
+ 		if unicode.IsControl(r) || strings.ContainsRune(`/\<>:"|?*`, r) {
+ 			return '_'
+@@ -71,16 +86,5 @@ func RenderSongFilename(template string, values map[string]string) string {
+ 		out.WriteRune(r)
+ 		units += n
+ 	}
+-	name = strings.TrimRight(strings.TrimSpace(out.String()), ". ")
+-	if name == "" {
+-		name = "track"
+-		if values["song_id"] != "" {
+-			name += "-" + values["song_id"]
+-		}
+-	}
+-	base := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
+-	if base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || regexp.MustCompile(`^(COM|LPT)[1-9]$`).MatchString(base) {
+-		name = "_" + name
+-	}
+-	return name
++	return strings.TrimRight(strings.TrimSpace(out.String()), ". ")
+ }
+diff --git a/apple-music-downloader/internal/config/folder.go b/apple-music-downloader/internal/config/folder.go
+new file mode 100644
+index 0000000..82275c1
+--- /dev/null
++++ b/apple-music-downloader/internal/config/folder.go
+@@ -0,0 +1,47 @@
++package config
++
++import (
++	"regexp"
++	"strings"
++	"unicode"
++)
++
++var folderToken = regexp.MustCompile(`\{(artist|album|year|id|codec)\}`)
++var folderDevice = regexp.MustCompile(`(?i)^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³])$`)
++
++// Empty selects the existing layout. Otherwise this is exactly one folder
++// component underneath the artist directory, never a path or a track name.
++func ValidateFolderTemplate(template string) bool {
++	if template == "" {
++		return true
++	}
++	if len(template) > 256 || strings.Trim(strings.TrimSpace(template), ". ") == "" ||
++		strings.ContainsAny(template, `/\<>:"|?*`) || strings.IndexFunc(template, unicode.IsControl) >= 0 {
++		return false
++	}
++	return !strings.ContainsAny(folderToken.ReplaceAllString(template, ""), "{}")
++}
++
++// Metadata, including any fallback, is untrusted even when the template has
++// been validated. Windows device names are reserved even with an extension.
++func safeFolderComponent(candidates ...string) string {
++	for _, raw := range candidates {
++		name := boundedPathComponent(raw)
++		if name != "" {
++			if folderDevice.MatchString(strings.TrimRight(strings.SplitN(name, ".", 2)[0], " ")) {
++				return boundedPathComponent("_" + name)
++			}
++			return name
++		}
++	}
++	return "collection"
++}
++
++func RenderCollectionFolder(template, artist, album, year, id, codec string) string {
++	name := strings.NewReplacer("{artist}", artist, "{album}", album, "{year}", year, "{id}", id, "{codec}", codec).Replace(template)
++	return safeFolderComponent(name, album, "collection-"+id)
++}
++
++func SafeArtistFolder(name string) string {
++	return safeFolderComponent(name, "artist")
++}
+diff --git a/apple-music-downloader/internal/config/folder_test.go b/apple-music-downloader/internal/config/folder_test.go
+new file mode 100644
+index 0000000..3fd4883
+--- /dev/null
++++ b/apple-music-downloader/internal/config/folder_test.go
+@@ -0,0 +1,60 @@
++package config
++
++import (
++	"encoding/json"
++	"strings"
++	"testing"
++	"unicode/utf8"
++)
++
++func TestFolderTemplateContract(t *testing.T) {
++	for _, template := range []string{"", "{artist} - {album}", "[{year}] {album} [{id} {codec}]", "My Music"} {
++		if !ValidateFolderTemplate(template) {
++			t.Errorf("rejected %q", template)
++		}
++	}
++	for _, template := range []string{".. ", " . ", `..\{album}`, "/{album}", "{artist}/{album}", "C:{album}", "{title}", "{year:04d}", "a\nb", "{album", strings.Repeat("歌", 86)} {
++		if ValidateFolderTemplate(template) {
++			t.Errorf("accepted %q", template)
++		}
++	}
++	for _, tc := range []struct{ format, title, id, want string }{
++		{"{artist} - {album} {year} {codec} {id}", "专:辑", "123", "歌_手 - 专_辑 2025 FLAC 123"},
++		{"{album}", "NUL .txt", "123", "_NUL .txt"},
++		{"{album}", "LPT¹", "123", "_LPT¹"},
++		{"{album}", "{id}/x\x00", "123", "{id}_x_"},
++		{"{album}", ".. ", "../x", "collection-.._x"},
++	} {
++		if got := RenderCollectionFolder(tc.format, "歌/手", tc.title, "2025", tc.id, "FLAC"); got != tc.want {
++			t.Errorf("got %q want %q", got, tc.want)
++		}
++	}
++	if got := RenderCollectionFolder("{year}", "", "Mix", "", "123", ""); got != "Mix" {
++		t.Fatalf("missing metadata lost collection title: %q", got)
++	}
++	if got := RenderCollectionFolder("{album}", "", strings.Repeat("歌🎵", 200), "", "", ""); len(got) > 220 || !utf8.ValidString(got) {
++		t.Fatal("long folder is not bounded/valid UTF-8")
++	}
++}
++
++func TestFolderPreferenceAcceptsOlderDocument(t *testing.T) {
++	cfg := Defaults()
++	p := PreferencesFromConfig(cfg)
++	p.DownloadRegion, p.SongFileFormat = "cn", "{title}"
++	data, _ := json.Marshal(p)
++	var fields map[string]json.RawMessage
++	_ = json.Unmarshal(data, &fields)
++	delete(fields, "folderFormat")
++	legacy, _ := json.Marshal(fields)
++	got, err := ParseDownloadPreferences(string(legacy))
++	if err != nil || got != p || got.FolderFormat != "" {
++		t.Fatalf("older settings lost: %+v, %v", got, err)
++	}
++	for _, raw := range []string{"null", "123", `"../../{album}"`, `"{token}"`} {
++		fields["folderFormat"] = json.RawMessage(raw)
++		data, _ = json.Marshal(fields)
++		if _, err := ParseDownloadPreferences(string(data)); err == nil {
++			t.Errorf("accepted invalid folderFormat %s", raw)
++		}
++	}
++}
+diff --git a/apple-music-downloader/internal/config/preferences.go b/apple-music-downloader/internal/config/preferences.go
+index 306fe80..dfb4d46 100644
+--- a/apple-music-downloader/internal/config/preferences.go
++++ b/apple-music-downloader/internal/config/preferences.go
+@@ -33,6 +33,7 @@ type DownloadPreferences struct {
+ 	AlacMax                int    `json:"alacMax"`
+ 	MVMax                  int    `json:"mvMax"`
+ 	SongFileFormat         string `json:"songFileFormat"`
++	FolderFormat           string `json:"folderFormat,omitempty"`
+ }
+
+ var preferenceRegion = regexp.MustCompile(`^[a-z]{2}$`)
+@@ -72,12 +73,12 @@ func PreferencesFromConfig(c structs.ConfigSet) DownloadPreferences {
+ 		EmbedCover: c.EmbedCover, CoverFormat: c.CoverFormat, CoverSize: c.CoverSize,
+ 		SaveArtistCover: c.SaveArtistCover, SaveAnimatedArtwork: c.SaveAnimatedArtwork,
+ 		UseSongInfoForPlaylist: c.UseSongInfoForPlaylist, AlacMax: c.AlacMax, MVMax: c.MVMax,
+-		SongFileFormat: c.SongFileFormat,
++		SongFileFormat: c.SongFileFormat, FolderFormat: c.FolderFormat,
+ 	}
+ }
+
+ func (p DownloadPreferences) Validate() error {
+-	if !ValidateSongFilenameTemplate(p.SongFileFormat) {
++	if !ValidateSongFilenameTemplate(p.SongFileFormat) || !ValidateFolderTemplate(p.FolderFormat) {
+ 		return ErrDownloadPreferences
+ 	}
+ 	for _, region := range []string{p.DownloadRegion, p.MetadataRegion, p.LyricsRegion} {
+@@ -108,8 +109,8 @@ func (p DownloadPreferences) Validate() error {
+
+ // Require a complete exact-key object, rejecting omitted/null/unknown values.
+ func ParseDownloadPreferences(raw string) (DownloadPreferences, error) {
+-	// Old persisted preference documents predate filename settings. Keep their
+-	// existing choices and supply only the newly introduced default.
++	// Naming options were added after the initial preference schema. Supply
++	// their defaults without discarding the rest of an older saved document.
+ 	p := DownloadPreferences{SongFileFormat: Defaults().SongFileFormat}
+ 	if len(raw) > 4096 {
+ 		return p, ErrDownloadPreferences
+@@ -145,8 +146,12 @@ func ParseDownloadPreferences(raw string) (DownloadPreferences, error) {
+ 	expected, _ := json.Marshal(p)
+ 	var keys map[string]json.RawMessage
+ 	_ = json.Unmarshal(expected, &keys)
+-	if _, present := fields["songFileFormat"]; !present {
+-		delete(keys, "songFileFormat")
++	// The empty default is omitted on the wire, but the field is still allowed.
++	keys["folderFormat"] = nil
++	for _, key := range []string{"songFileFormat", "folderFormat"} {
++		if _, present := fields[key]; !present {
++			delete(keys, key)
++		}
+ 	}
+ 	if len(fields) != len(keys) {
+ 		return p, ErrDownloadPreferences
+@@ -175,4 +180,5 @@ func (p DownloadPreferences) Apply(c *structs.ConfigSet) {
+ 	c.SaveArtistCover, c.SaveAnimatedArtwork, c.UseSongInfoForPlaylist = p.SaveArtistCover, p.SaveAnimatedArtwork, p.UseSongInfoForPlaylist
+ 	c.AlacMax, c.MVMax = p.AlacMax, p.MVMax
+ 	c.SongFileFormat = p.SongFileFormat
++	c.FolderFormat = p.FolderFormat
+ }
+diff --git a/apple-music-downloader/jobs_preferences.go b/apple-music-downloader/jobs_preferences.go
+index c7755d2..b7e4dc3 100644
+--- a/apple-music-downloader/jobs_preferences.go
++++ b/apple-music-downloader/jobs_preferences.go
+@@ -42,6 +42,12 @@ func (m *JobManager) DownloadPreferences(ctx context.Context) (DownloadPreferenc
+ 	return m.downloadPreferencesLocked(ctx)
+ }
+ func (m *JobManager) SetDownloadPreferences(ctx context.Context, p runtimeconfig.DownloadPreferences) error {
++	m.mutationMu.Lock()
++	defer m.mutationMu.Unlock()
++	return m.setDownloadPreferencesLocked(ctx, p)
++}
++
++func (m *JobManager) setDownloadPreferencesLocked(ctx context.Context, p runtimeconfig.DownloadPreferences) error {
+ 	if err := p.Validate(); err != nil {
+ 		return err
+ 	}
+@@ -49,8 +55,6 @@ func (m *JobManager) SetDownloadPreferences(ctx context.Context, p runtimeconfig
+ 	if err != nil {
+ 		return err
+ 	}
+-	m.mutationMu.Lock()
+-	defer m.mutationMu.Unlock()
+ 	return m.store.SetServiceSetting(ctx, downloadPreferencesKey, string(raw))
+ }
+ func (m *JobManager) ClearDownloadPreferences(ctx context.Context) error {
+@@ -59,6 +63,28 @@ func (m *JobManager) ClearDownloadPreferences(ctx context.Context) error {
+ 	return m.store.DeleteServiceSetting(ctx, downloadPreferencesKey)
+ }
+
++// The frozen Web UI expects an exact set of preference keys and submits them
++// as a whole object. Keep its wire schema stable without dropping native-only
++// choices on an unrelated Web save.
++type legacyWebJobSettings struct{ *JobManager }
++
++func (s legacyWebJobSettings) DownloadPreferences(ctx context.Context) (DownloadPreferencesSetting, error) {
++	result, err := s.JobManager.DownloadPreferences(ctx)
++	result.Settings.FolderFormat, result.Defaults.FolderFormat = "", ""
++	return result, err
++}
++
++func (s legacyWebJobSettings) SetDownloadPreferences(ctx context.Context, p runtimeconfig.DownloadPreferences) error {
++	s.mutationMu.Lock()
++	defer s.mutationMu.Unlock()
++	current, err := s.downloadPreferencesLocked(ctx)
++	if err != nil {
++		return err
++	}
++	p.FolderFormat = current.Settings.FolderFormat
++	return s.setDownloadPreferencesLocked(ctx, p)
++}
++
+ func (a *JobAPI) handleDownloadPreferences(w http.ResponseWriter, r *http.Request) {
+ 	switch r.Method {
+ 	case http.MethodPut:
+diff --git a/apple-music-downloader/jobs_preferences_test.go b/apple-music-downloader/jobs_preferences_test.go
+index d8172f4..f6a4fd6 100644
+--- a/apple-music-downloader/jobs_preferences_test.go
++++ b/apple-music-downloader/jobs_preferences_test.go
+@@ -48,6 +48,7 @@ func TestDownloadPreferencesPersistResetAndStrictAPI(t *testing.T) {
+ 	p.MetadataRegion = "us"
+ 	p.SaveLyrics = false
+ 	p.SongFileFormat = "{artist} - {title}"
++	p.FolderFormat = "{artist} - {album}"
+ 	body, _ := json.Marshal(p)
+ 	api := NewJobAPI(manager, JobAPIDependencies{OutputDir: t.TempDir()})
+ 	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/download", bytes.NewReader(body))
+@@ -104,6 +105,7 @@ func TestPreferencesSnapshotDoesNotChangeRunningJob(t *testing.T) {
+ 	p := runtimeconfig.PreferencesFromConfig(runtimeconfig.Defaults())
+ 	p.DownloadRegion = "cn"
+ 	p.SongFileFormat = "{tracknum:02d}. {title}"
++	p.FolderFormat = "{album}"
+ 	if err = manager.SetDownloadPreferences(context.Background(), p); err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -125,16 +127,17 @@ func TestPreferencesSnapshotDoesNotChangeRunningJob(t *testing.T) {
+ 	}
+ 	p.DownloadRegion = "jp"
+ 	p.SongFileFormat = "{artist} - {title}"
++	p.FolderFormat = "{artist} - {year}"
+ 	if err = manager.SetDownloadPreferences(ctx, p); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if first.DownloadRegion != "cn" || first.SongFileFormat != "{tracknum:02d}. {title}" {
++	if first.DownloadRegion != "cn" || first.SongFileFormat != "{tracknum:02d}. {title}" || first.FolderFormat != "{album}" {
+ 		t.Fatal("running snapshot changed")
+ 	}
+ 	recorder.release <- struct{}{}
+ 	select {
+ 	case second := <-recorder.seen:
+-		if second.DownloadRegion != "jp" || second.SongFileFormat != "{artist} - {title}" {
++		if second.DownloadRegion != "jp" || second.SongFileFormat != "{artist} - {title}" || second.FolderFormat != p.FolderFormat {
+ 			t.Fatal("next job used stale settings")
+ 		}
+ 	case <-time.After(3 * time.Second):
+diff --git a/apple-music-downloader/legacy_web_folder_preferences_test.go b/apple-music-downloader/legacy_web_folder_preferences_test.go
+new file mode 100644
+index 0000000..b41f561
+--- /dev/null
++++ b/apple-music-downloader/legacy_web_folder_preferences_test.go
+@@ -0,0 +1,63 @@
++package main
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"path/filepath"
++	"testing"
++)
++
++func TestNativeFolderPreferenceRoundTripPreservesLegacyWebContract(t *testing.T) {
++	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer store.Close()
++	manager, err := NewJobManager(store, completedJobExecutor{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	deps := JobAPIDependencies{OutputDir: t.TempDir()}
++	native, web := NewJobAPI(manager, deps), NewJobAPI(manager, deps)
++	web.settings = legacyWebJobSettings{manager}
++	call := func(api *JobAPI, method string, values map[string]any) map[string]any {
++		t.Helper()
++		raw, err := json.Marshal(values)
++		if err != nil {
++			t.Fatal(err)
++		}
++		req := httptest.NewRequest(method, "/api/v1/settings/download", bytes.NewReader(raw))
++		req.Header.Set("Content-Type", "application/json")
++		res := httptest.NewRecorder()
++		api.handleDownloadPreferences(res, req)
++		var reply DownloadPreferencesSetting
++		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &reply) != nil {
++			t.Fatalf("unexpected settings receipt: %d %s", res.Code, res.Body.String())
++		}
++		var receipt struct{ Settings, Defaults map[string]any }
++		if err := json.Unmarshal(res.Body.Bytes(), &receipt); err != nil {
++			t.Fatal(err)
++		}
++		if api == web {
++			for _, fields := range []map[string]any{receipt.Settings, receipt.Defaults} {
++				if _, present := fields["folderFormat"]; present {
++					t.Fatal("legacy Web cannot accept the native folder template key")
++				}
++			}
++		}
++		return receipt.Settings
++	}
++	initial := call(native, http.MethodGet, nil)
++	initial["folderFormat"] = "{artist} - {album}"
++	call(native, http.MethodPut, initial)
++
++	webSave := call(web, http.MethodGet, nil)
++	webSave["downloadRegion"] = "cn"
++	call(web, http.MethodPut, webSave)
++	saved := call(native, http.MethodGet, nil)
++	if saved["folderFormat"] != "{artist} - {album}" || saved["downloadRegion"] != "cn" {
++		t.Fatal("Web changed a native-only preference or failed to save its supported field")
++	}
++}
+diff --git a/apple-music-downloader/main.go b/apple-music-downloader/main.go
+index d236c74..2ec8ea5 100644
+--- a/apple-music-downloader/main.go
++++ b/apple-music-downloader/main.go
+@@ -1666,20 +1666,13 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
+ 		singerFoldername = strings.TrimSpace(singerFoldername)
+ 		fmt.Println(singerFoldername)
+ 	}
+-	singerFolder := filepath.Join(Config.AlacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
+-	if dl_atmos {
+-		singerFolder = filepath.Join(Config.AtmosSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
+-	}
+-	if dl_aac {
+-		singerFolder = filepath.Join(Config.AacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
+-	}
++	singerFolder := collectionParent(singerFoldername)
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+-	os.MkdirAll(singerFolder, os.ModePerm)
+ 	album.SaveDir = singerFolder
+ 	var Quality string
+-	if strings.Contains(Config.AlbumFolderFormat, "Quality") {
++	if Config.FolderFormat == "" && strings.Contains(Config.AlbumFolderFormat, "Quality") {
+ 		if dl_atmos {
+ 			Quality = fmt.Sprintf("%dKbps", Config.AtmosMax-2000)
+ 		} else if dl_aac && Config.AacType == "aac-lc" {
+@@ -1745,7 +1738,7 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
+ 	Codec, Quality = exportLabels(ctx, Codec, Quality)
+ 	albumFolderName = strings.NewReplacer(
+ 		"{ReleaseDate}", meta.Data[0].Attributes.ReleaseDate,
+-		"{ReleaseYear}", meta.Data[0].Attributes.ReleaseDate[:4],
++		"{ReleaseYear}", releaseYear(meta.Data[0].Attributes.ReleaseDate),
+ 		"{ArtistName}", LimitString(meta.Data[0].Attributes.ArtistName),
+ 		"{AlbumName}", LimitString(meta.Data[0].Attributes.Name),
+ 		"{UPC}", meta.Data[0].Attributes.Upc,
+@@ -1757,15 +1750,14 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
+ 		"{Tag}", Tag_string,
+ 	).Replace(Config.AlbumFolderFormat)
+
+-	if strings.HasSuffix(albumFolderName, ".") {
+-		albumFolderName = strings.ReplaceAll(albumFolderName, ".", "")
+-	}
+-	albumFolderName = strings.TrimSpace(albumFolderName)
++	albumFolderName = collectionFolderName(albumFolderName, meta.Data[0].Attributes.ArtistName, meta.Data[0].Attributes.Name, meta.Data[0].Attributes.ReleaseDate, albumId, Codec)
+ 	albumFolderPath := filepath.Join(singerFolder, forbiddenNames.ReplaceAllString(albumFolderName, "_"))
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+-	os.MkdirAll(albumFolderPath, os.ModePerm)
++	if err := ensureCollectionDirectory(albumFolderPath); err != nil {
++		return err
++	}
+ 	album.SaveName = albumFolderName
+ 	fmt.Println(albumFolderName)
+ 	if Config.SaveArtistCover {
+@@ -1991,21 +1983,14 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
+ 		singerFoldername = strings.TrimSpace(singerFoldername)
+ 		fmt.Println(singerFoldername)
+ 	}
+-	singerFolder := filepath.Join(Config.AlacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
+-	if dl_atmos {
+-		singerFolder = filepath.Join(Config.AtmosSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
+-	}
+-	if dl_aac {
+-		singerFolder = filepath.Join(Config.AacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
+-	}
++	singerFolder := collectionParent(singerFoldername)
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+-	os.MkdirAll(singerFolder, os.ModePerm)
+ 	playlist.SaveDir = singerFolder
+
+ 	var Quality string
+-	if strings.Contains(Config.AlbumFolderFormat, "Quality") {
++	if Config.FolderFormat == "" && strings.Contains(Config.AlbumFolderFormat, "Quality") {
+ 		if dl_atmos {
+ 			Quality = fmt.Sprintf("%dKbps", Config.AtmosMax-2000)
+ 		} else if dl_aac && Config.AacType == "aac-lc" {
+@@ -2076,15 +2061,14 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
+ 		"{Codec}", Codec,
+ 		"{Tag}", Tag_string,
+ 	).Replace(Config.PlaylistFolderFormat)
+-	if strings.HasSuffix(playlistFolder, ".") {
+-		playlistFolder = strings.ReplaceAll(playlistFolder, ".", "")
+-	}
+-	playlistFolder = strings.TrimSpace(playlistFolder)
++	playlistFolder = collectionFolderName(playlistFolder, meta.Data[0].Attributes.ArtistName, meta.Data[0].Attributes.Name, meta.Data[0].Attributes.ReleaseDate, playlistId, Codec)
+ 	playlistFolderPath := filepath.Join(singerFolder, forbiddenNames.ReplaceAllString(playlistFolder, "_"))
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+-	os.MkdirAll(playlistFolderPath, os.ModePerm)
++	if err := ensureCollectionDirectory(playlistFolderPath); err != nil {
++		return err
++	}
+ 	playlist.SaveName = playlistFolder
+ 	fmt.Println(playlistFolder)
+ 	covPath, err := writeCoverContext(ctx, playlistFolderPath, "cover", meta.Data[0].Attributes.Artwork.URL)
+diff --git a/apple-music-downloader/native_download_directory_test.go b/apple-music-downloader/native_download_directory_test.go
+index f868289..0e9a772 100644
+--- a/apple-music-downloader/native_download_directory_test.go
++++ b/apple-music-downloader/native_download_directory_test.go
+@@ -263,3 +263,56 @@ func TestNativeDirectoryMigrationBindsExistingJobsBeforeFirstSwitch(t *testing.T
+ 		t.Fatal("private local path leaked to public job JSON")
+ 	}
+ }
++
++func TestFolderTemplateChangeKeepsHistoricalJobLocationAndDeletion(t *testing.T) {
++	n, store, router, root, _ := directoryFixture(t)
++	ctx := context.Background()
++	jobs, err := n.manager.Create(ctx, CreateJobsRequest{URLs: []string{"https://music.apple.com/us/album/300"}, Quality: QualityALAC})
++	if err != nil {
++		t.Fatal(err)
++	}
++	historic := "Artist/Album/01.m4a"
++	other := "Artist/2026 - Album/01.m4a"
++	for _, rel := range []string{historic, other} {
++		path := filepath.Join(root, filepath.FromSlash(rel))
++		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	id := jobs[0].ID
++	if _, err := store.RegisterOutput(ctx, id, JobFileInput{RelativePath: historic, Size: 7}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := store.Complete(ctx, id, JobStatusSucceeded, JobResult{Total: 1, Succeeded: 1}, "", ""); err != nil {
++		t.Fatal(err)
++	}
++	settings, err := n.manager.DownloadPreferences(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	settings.Settings.FolderFormat = "{year} - {album}"
++	if err := n.manager.SetDownloadPreferences(ctx, settings.Settings); err != nil {
++		t.Fatal(err)
++	}
++
++	res := httptest.NewRecorder()
++	router.ServeHTTP(res, httptest.NewRequest("GET", "/api/native/jobs/"+id+"/location", nil))
++	var location struct{ File string }
++	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &location) != nil || location.File != filepath.Join(root, filepath.FromSlash(historic)) {
++		t.Fatalf("location after template edit: %d %s", res.Code, res.Body.String())
++	}
++	res = httptest.NewRecorder()
++	router.ServeHTTP(res, httptest.NewRequest("DELETE", "/api/v1/jobs/"+id, nil))
++	if res.Code != 204 {
++		t.Fatalf("delete: %d %s", res.Code, res.Body.String())
++	}
++	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(historic))); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("historical output not removed: %v", err)
++	}
++	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(other))); err != nil {
++		t.Fatalf("file in new layout was affected: %v", err)
++	}
++}
+diff --git a/apple-music-downloader/server.go b/apple-music-downloader/server.go
+index cbc889c..9dc5bb6 100644
+--- a/apple-music-downloader/server.go
++++ b/apple-music-downloader/server.go
+@@ -124,6 +124,7 @@ func runServer(ctx context.Context, port string, staticDir string) error {
+ 		},
+ 		Submit2FA: wrapperManager.Submit2FA,
+ 	})
++	jobAPI.settings = legacyWebJobSettings{manager}
+ 	RegisterJobRoutes(r, jobAPI)
+ 	RegisterCatalogRoutes(r, NewCatalogAPI(CatalogAPIDependencies{
+ 		DownloadRegion: func(ctx context.Context) (string, error) {
+diff --git a/apple-music-downloader/utils/structs/structs.go b/apple-music-downloader/utils/structs/structs.go
+index ffbd229..faf5c35 100644
+--- a/apple-music-downloader/utils/structs/structs.go
++++ b/apple-music-downloader/utils/structs/structs.go
+@@ -24,6 +24,7 @@ type ConfigSet struct {
+ 	AlbumFolderFormat       string `yaml:"album-folder-format"`
+ 	PlaylistFolderFormat    string `yaml:"playlist-folder-format"`
+ 	ArtistFolderFormat      string `yaml:"artist-folder-format"`
++	FolderFormat            string `yaml:"-"` // Job preference; CLI keeps its existing folder formats.
+ 	SongFileFormat          string `yaml:"song-file-format"`
+ 	ExplicitChoice          string `yaml:"explicit-choice"`
+ 	CleanChoice             string `yaml:"clean-choice"`
+diff --git a/apple-music-downloader/internal/motionartwork/download.go b/apple-music-downloader/internal/motionartwork/download.go
+index c7e1f5b..074203e 100644
+--- a/apple-music-downloader/internal/motionartwork/download.go
++++ b/apple-music-downloader/internal/motionartwork/download.go
+@@ -45,12 +45,17 @@ type resource struct {
+ type downloader struct {
+ 	client   *http.Client
+ 	received int64
++	limit    int64
+ }
+
+ // Download writes a complete MP4 to a private seekable work file. The caller
+ // owns validation/publication and removes the work file on any failure.
+ // client retains the caller's transport, including the installed egress policy.
+ func Download(ctx context.Context, client *http.Client, source string, maxHeight int, output io.WriteSeeker) (err error) {
++	return download(ctx, client, source, maxHeight, output, maxTotal)
++}
++
++func download(ctx context.Context, client *http.Client, source string, maxHeight int, output io.WriteSeeker, limit int64) (err error) {
+ 	// mp4ff parses untrusted media and some malformed boxes can panic. Never
+ 	// publish that input or let an optional artwork crash the audio job.
+ 	defer func() {
+@@ -83,7 +88,7 @@ func Download(ctx context.Context, client *http.Client, source string, maxHeight
+ 		}
+ 		return nil
+ 	}
+-	d := downloader{client: &copy}
++	d := downloader{client: &copy, limit: limit}
+ 	playlist, base, err := d.playlist(ctx, source, maxHeight)
+ 	if err != nil {
+ 		return err
+@@ -127,6 +132,12 @@ func allowedURL(u *url.URL) bool {
+ }
+
+ func (d *downloader) read(ctx context.Context, part resource, maximum int64) ([]byte, *url.URL, error) {
++	if d.limit > 0 {
++		maximum = min(maximum, d.limit-d.received)
++		if maximum <= 0 || part.length > maximum {
++			return nil, nil, ErrTooLarge
++		}
++	}
+ 	u, err := url.Parse(part.url)
+ 	if err != nil || !allowedURL(u) {
+ 		return nil, nil, ErrURL
+@@ -208,7 +219,7 @@ func (d *downloader) playlist(ctx context.Context, source string, maxHeight int)
+ 		if kind != m3u8.MASTER {
+ 			return nil, nil, ErrPlaylist
+ 		}
+-		source, err = selectVariant(p.(*m3u8.MasterPlaylist), base, maxHeight)
++		source, err = selectVariant(p.(*m3u8.MasterPlaylist), base, maxHeight, d.limit == maxPreview)
+ 		if err != nil {
+ 			return nil, nil, err
+ 		}
+@@ -216,7 +227,7 @@ func (d *downloader) playlist(ctx context.Context, source string, maxHeight int)
+ 	return nil, nil, ErrPlaylist
+ }
+
+-func selectVariant(master *m3u8.MasterPlaylist, base *url.URL, maxHeight int) (string, error) {
++func selectVariant(master *m3u8.MasterPlaylist, base *url.URL, maxHeight int, preview bool) (string, error) {
+ 	var variants []*m3u8.Variant
+ 	for _, v := range master.Variants {
+ 		if v == nil || v.Iframe || v.URI == "" {
+@@ -244,7 +255,17 @@ func selectVariant(master *m3u8.MasterPlaylist, base *url.URL, maxHeight int) (s
+ 		}
+ 		return v.Bandwidth
+ 	}
+-	sort.SliceStable(variants, func(i, j int) bool { return bandwidth(variants[i]) > bandwidth(variants[j]) })
++	// Electron can lack an HEVC decoder. Keep the export ranking unchanged.
++	isAVC := func(v *m3u8.Variant) bool {
++		codecs := strings.ToLower(v.Codecs)
++		return strings.Contains(codecs, "avc1") || strings.Contains(codecs, "avc3")
++	}
++	sort.SliceStable(variants, func(i, j int) bool {
++		if preview && isAVC(variants[i]) != isAVC(variants[j]) {
++			return isAVC(variants[i])
++		}
++		return bandwidth(variants[i]) > bandwidth(variants[j])
++	})
+ 	if len(variants) == 0 {
+ 		return "", errors.New("animated_artwork_quality_unavailable")
+ 	}
+diff --git a/apple-music-downloader/internal/motionartwork/download_test.go b/apple-music-downloader/internal/motionartwork/download_test.go
+index 1e72116..bf2342e 100644
+--- a/apple-music-downloader/internal/motionartwork/download_test.go
++++ b/apple-music-downloader/internal/motionartwork/download_test.go
+@@ -105,6 +105,14 @@ func TestDownloadRangedFMP4PreservesEverySampleAndTimeline(t *testing.T) {
+ 	if requests != 6 {
+ 		t.Fatalf("requests=%d, want two manifests and four ranges", requests)
+ 	}
++	preview, err := Preview(context.Background(), client, "https://video.music.apple.com/art/master.m3u8")
++	if err != nil {
++		t.Fatal(err)
++	}
++	export, err := os.ReadFile(output.Name())
++	if err != nil || !bytes.Equal(preview, export) {
++		t.Fatal("preview and exported video differ")
++	}
+ 	if _, err := output.Seek(0, 0); err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -148,7 +156,7 @@ func TestVariantSelectionUsesMetadataAndBandwidthFallback(t *testing.T) {
+ 			if err != nil {
+ 				t.Fatal(err)
+ 			}
+-			got, err := selectVariant(p.(*m3u8.MasterPlaylist), base, 1080)
++			got, err := selectVariant(p.(*m3u8.MasterPlaylist), base, 1080, false)
+ 			if err != nil || got != base.ResolveReference(&url.URL{Path: test.want}).String() {
+ 				t.Fatalf("selection=%q,%v", got, err)
+ 			}
+@@ -156,6 +164,21 @@ func TestVariantSelectionUsesMetadataAndBandwidthFallback(t *testing.T) {
+ 	}
+ }
+
++func TestPreviewPrefersAVCWithoutChangingExport(t *testing.T) {
++	base, _ := url.Parse("https://video.music.apple.com/art/master.m3u8")
++	raw := "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20,RESOLUTION=1080x1080,CODECS=\"hvc1\"\nhevc.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=720x720,CODECS=\"avc1\"\navc.m3u8\n"
++	p, _, err := m3u8.DecodeFrom(strings.NewReader(raw), true)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for preview, want := range map[bool]string{true: "avc.m3u8", false: "hevc.m3u8"} {
++		got, err := selectVariant(p.(*m3u8.MasterPlaylist), base, 1080, preview)
++		if err != nil || !strings.HasSuffix(got, "/"+want) {
++			t.Fatalf("preview=%t: %q, %v", preview, got, err)
++		}
++	}
++}
++
+ func TestDownloadRejectsUnsupportedAndIncompleteInputs(t *testing.T) {
+ 	init, fragments := fixture(t)
+ 	valid := "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1,\nsegment.m4s\n#EXT-X-ENDLIST\n"
+@@ -328,6 +351,20 @@ func TestDownloadRebasesAppleTimelineAndRemuxesAbsoluteOffsets(t *testing.T) {
+ 	}
+ }
+
++func TestPreviewLimits(t *testing.T) {
++	d := downloader{limit: maxPreview, received: maxPreview - 1}
++	if _, _, err := d.read(context.Background(), resource{url: "https://video.music.apple.com/clip", length: 2}, maxSegment); !errors.Is(err, ErrTooLarge) {
++		t.Fatal(err)
++	}
++	var b previewBuffer
++	if _, err := b.Seek(1, io.SeekStart); !errors.Is(err, ErrUnsupported) {
++		t.Fatal(err)
++	}
++	if _, err := b.Write(make([]byte, maxPreview+1)); !errors.Is(err, ErrTooLarge) {
++		t.Fatal(err)
++	}
++}
++
+ func TestRangeResponsesAndTotalBudgetAreChecked(t *testing.T) {
+ 	for _, test := range []struct {
+ 		name         string
+diff --git a/apple-music-downloader/internal/motionartwork/preview.go b/apple-music-downloader/internal/motionartwork/preview.go
+new file mode 100644
+index 0000000..edf5628
+--- /dev/null
++++ b/apple-music-downloader/internal/motionartwork/preview.go
+@@ -0,0 +1,52 @@
++package motionartwork
++
++import (
++	"context"
++	"io"
++	"net/http"
++)
++
++const maxPreview = 12 << 20
++
++// Preview is a bounded, silent video for the desktop UI, independent of the
++// user's export resolution and destination. No temporary files are created.
++func Preview(ctx context.Context, client *http.Client, source string) ([]byte, error) {
++	var out previewBuffer
++	if err := download(ctx, client, source, 1080, &out, maxPreview); err != nil {
++		return nil, err
++	}
++	return out.data, nil
++}
++
++// The muxer rewrites its fixed-size header before seeking to the end.
++type previewBuffer struct {
++	data []byte
++	pos  int
++}
++
++func (b *previewBuffer) Seek(offset int64, whence int) (int64, error) {
++	switch whence {
++	case io.SeekStart:
++	case io.SeekCurrent:
++		offset += int64(b.pos)
++	case io.SeekEnd:
++		offset += int64(len(b.data))
++	default:
++		return 0, ErrUnsupported
++	}
++	if offset < 0 || offset > int64(len(b.data)) {
++		return 0, ErrUnsupported
++	}
++	b.pos = int(offset)
++	return offset, nil
++}
++
++func (b *previewBuffer) Write(p []byte) (int, error) {
++	if len(p) > maxPreview-b.pos {
++		return 0, ErrTooLarge
++	}
++	n := copy(b.data[b.pos:], p)
++	b.data = append(b.data, p[n:]...)
++	b.pos += len(p)
++	return len(p), nil
++}
+diff --git a/apple-music-downloader/native_desktop.go b/apple-music-downloader/native_desktop.go
+index 339d843..defbaa3 100644
+--- a/apple-music-downloader/native_desktop.go
++++ b/apple-music-downloader/native_desktop.go
+@@ -175,6 +175,8 @@ func (n *nativeDesktop) routes(capability string) *mux.Router {
+ 		},
+ 	})
+ 	RegisterCatalogRoutes(router, catalog)
++	router.HandleFunc("/api/native/motion-cover/{region:[a-z]{2}}/{kind:albums|playlists|songs}/{id:[A-Za-z0-9._-]+}",
++		n.motionCoverHandler(catalog)).Methods(http.MethodGet)
+ 	n.playback.open = func(ctx context.Context, id, region string) (playbackSource, error) {
+ 		ctx = guestclient.WithPlaybackPriority(ctx)
+ 		credentials, err := n.credentials(ctx)
+diff --git a/apple-music-downloader/native_motion_cover.go b/apple-music-downloader/native_motion_cover.go
+new file mode 100644
+index 0000000..5d94cca
+--- /dev/null
++++ b/apple-music-downloader/native_motion_cover.go
+@@ -0,0 +1,58 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"strconv"
++	"time"
++
++	"github.com/Andrew05213/applemusic_downloader/internal/motionartwork"
++	"github.com/Andrew05213/applemusic_downloader/utils/ampapi"
++	"github.com/gorilla/mux"
++)
++
++// Optional artwork has its own small budget. Never accept an arbitrary URL
++// or attach service/catalog credentials to a CDN request.
++func (n *nativeDesktop) motionCoverHandler(catalog *CatalogAPI) http.HandlerFunc {
++	slots := make(chan struct{}, 2)
++	return func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Cache-Control", "no-store")
++		params := mux.Vars(r)
++		if n.isolated || n.control.Snapshot().Phase != "ready" || r.URL.RawQuery != "" || len(params["id"]) > 128 {
++			w.WriteHeader(http.StatusNotFound)
++			return
++		}
++		select {
++		case slots <- struct{}{}:
++			defer func() { <-slots }()
++		default:
++			w.WriteHeader(http.StatusTooManyRequests)
++			return
++		}
++		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
++		defer cancel()
++		token, err := catalog.tokens.get(ctx)
++		if err != nil {
++			w.WriteHeader(http.StatusServiceUnavailable)
++			return
++		}
++		source, err := catalog.deps.Client.BrowseMotionSource(ctx, token, params["region"], params["kind"], params["id"])
++		if errors.Is(err, ampapi.ErrBrowseMissing) {
++			w.WriteHeader(http.StatusNoContent)
++			return
++		}
++		if err != nil {
++			w.WriteHeader(http.StatusBadGateway)
++			return
++		}
++		raw, err := motionartwork.Preview(ctx, legacyNetworkHTTPClient, source)
++		if err != nil {
++			w.WriteHeader(http.StatusBadGateway)
++			return
++		}
++		w.Header().Set("Content-Type", "video/mp4")
++		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
++		_, _ = w.Write(raw)
++	}
++}
+diff --git a/apple-music-downloader/utils/ampapi/editorial_video.go b/apple-music-downloader/utils/ampapi/editorial_video.go
+index be0867f..578db95 100644
+--- a/apple-music-downloader/utils/ampapi/editorial_video.go
++++ b/apple-music-downloader/utils/ampapi/editorial_video.go
+@@ -1,6 +1,73 @@
+ package ampapi
+
+-import "strings"
++import (
++	"context"
++	"net/http"
++	"strings"
++)
++
++// BrowseMotionSource resolves only a public catalog identifier. The CDN URL
++// stays inside the service; it is not part of a cached BrowseResource.
++func (c *Client) BrowseMotionSource(ctx context.Context, developer, region, kind, id string) (string, error) {
++	if !ValidCatalogStorefront(region) || (kind != BrowseKindAlbums && kind != BrowseKindPlaylists && kind != BrowseKindSongs) || !browseID(kind, id) || developer == "" {
++		return "", ErrBrowseSchema
++	}
++	client := c.catalogClient()
++	req, err := client.newAPIRequest(ctx, http.MethodGet, "v1/catalog/"+region+"/"+kind+"/"+id, nil)
++	if err != nil {
++		return "", ErrBrowseUnavailable
++	}
++	query := req.URL.Query()
++	if kind == BrowseKindSongs {
++		query.Set("include", "albums")
++		query.Set("extend[albums]", "editorialVideo")
++	} else {
++		query.Set("extend", "editorialVideo")
++	}
++	req.URL.RawQuery = query.Encode()
++	setDeveloperHeaders(req, developer)
++	req = withCredentialRedirectScope(req, credentialRedirectScope{
++		scheme: req.URL.Scheme, host: canonicalRedirectHost(req.URL), allowedPaths: []string{req.URL.EscapedPath()},
++	})
++	type entry struct {
++		ID         string `json:"id"`
++		Type       string `json:"type"`
++		Attributes struct {
++			Video EditorialVideo `json:"editorialVideo"`
++		} `json:"attributes"`
++	}
++	var response struct {
++		Data []struct {
++			entry
++			Relationships struct {
++				Albums struct {
++					Data []entry `json:"data"`
++				} `json:"albums"`
++			} `json:"relationships"`
++		} `json:"data"`
++	}
++	if err := client.decodeJSON(req, &response); err != nil {
++		return "", browseSafeError(ctx, err)
++	}
++	if len(response.Data) != 1 || response.Data[0].ID != id || response.Data[0].Type != kind {
++		return "", ErrBrowseMissing
++	}
++	video := response.Data[0].Attributes.Video
++	if kind == BrowseKindSongs {
++		albums := response.Data[0].Relationships.Albums.Data
++		if len(albums) == 0 || albums[0].Type != BrowseKindAlbums || !ValidCatalogNumericID(albums[0].ID) {
++			return "", ErrBrowseMissing
++		}
++		video = albums[0].Attributes.Video
++	}
++	if source := video.SquareURL(); source != "" {
++		return source, nil
++	}
++	if source := video.TallURL(); source != "" {
++		return source, nil
++	}
++	return "", ErrBrowseMissing
++}
+
+ type EditorialVideo struct {
+ 	MotionTall struct {
+diff --git a/apple-music-downloader/filename_test.go b/apple-music-downloader/filename_test.go
+--- a/apple-music-downloader/filename_test.go
++++ b/apple-music-downloader/filename_test.go
+@@ -8,2 +8,5 @@
+ func TestTrackCustomFilename(t *testing.T) {
++	previous := Config.LimitMax
++	Config.LimitMax = 200
++	t.Cleanup(func() { Config.LimitMax = previous })
+ 	track := &task.Track{ID: "123", TaskNum: 7, Codec: "ALAC"}
+diff --git a/apple-music-downloader/internal/config/config.go b/apple-music-downloader/internal/config/config.go
+--- a/apple-music-downloader/internal/config/config.go
++++ b/apple-music-downloader/internal/config/config.go
+@@ -97,3 +97,3 @@
+ 		LimitMax:                200,
+-		UseSongInfoForPlaylist:  false,
++		UseSongInfoForPlaylist:  true,
+ 		DlAlbumcoverForPlaylist: false,

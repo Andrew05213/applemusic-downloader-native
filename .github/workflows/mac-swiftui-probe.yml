@@ -57,7 +57,8 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ['library-light', 'library-dark', 'service', 'account', 'downloads', 'discover', 'search', 'lyrics', 'playlists', 'favorites', 'history', 'queue']
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark"]
+          assert report['settings'] == {'roundTrip': True, 'restored': True, 'reset': True}
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
           print('Anonymous catalog and preview', report['online'])
           if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
@@ -101,6 +102,16 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/favorites.png
             macos/SwiftPrototype/.build/probe.*/history.png
             macos/SwiftPrototype/.build/probe.*/queue.png
+            macos/SwiftPrototype/.build/probe.*/settings-general.png
+            macos/SwiftPrototype/.build/probe.*/settings-download.png
+            macos/SwiftPrototype/.build/probe.*/settings-regions.png
+            macos/SwiftPrototype/.build/probe.*/settings-lyrics.png
+            macos/SwiftPrototype/.build/probe.*/settings-artwork.png
+            macos/SwiftPrototype/.build/probe.*/settings-naming.png
+            macos/SwiftPrototype/.build/probe.*/settings-cache.png
+            macos/SwiftPrototype/.build/probe.*/settings-account.png
+            macos/SwiftPrototype/.build/probe.*/settings-about.png
+            macos/SwiftPrototype/.build/probe.*/settings-dark.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

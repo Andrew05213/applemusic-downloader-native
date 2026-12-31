@@ -28,6 +28,14 @@ swift test
 swift build --product AMDLPrototype
 binary="$(swift build --show-bin-path)/AMDLPrototype"
 work="$(mktemp -d "$here/.build/probe.XXXXXXXX")"
+# Guest 4.4 predates the mainline folder and motion-cover options. Apply only
+# those changes in an isolated source copy; leave the signed source app intact.
+root="$(git -C "$here" rev-parse --show-toplevel)"
+stage="macos/SwiftPrototype/.build/$(basename "$work")"
+git -C "$root" archive HEAD apple-music-downloader | tar -xf - -C "$work"
+git -C "$root" apply --directory="$stage" "$here/SettingsSupport.patch"
+module="$work/apple-music-downloader"
+go -C "$module" test -mod=readonly -run 'Folder|DownloadPreferences|Filename|Preview' ./internal/config ./internal/motionartwork .
 app="$work/AMDL Prototype.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS"
@@ -35,6 +43,10 @@ cp "$binary" "$app/Contents/MacOS/AMDLPrototype"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 ditto "$fixture" "$resources/AudioFixture"
 ditto "$assets/bin" "$resources/bin"
+go -C "$module" build -mod=readonly -trimpath -buildvcs=false \
+    -ldflags="-s -w -X github.com/Andrew05213/applemusic_downloader/internal/buildinfo.Version=1.0.5" \
+    -o "$resources/bin/amdl-service" .
+codesign --force --sign - "$resources/bin/amdl-service"
 ditto "$assets/native-runtime" "$resources/native-runtime"
 ditto "$assets/third-party-licenses" "$resources/third-party-licenses"
 for notice in LICENSE NOTICE NATIVE-LOCAL-NOTICE.md native-release-policy.json release-policy.json; do

@@ -47,18 +47,19 @@ struct OnlinePage: View {
 
 struct Artwork: View {
     let url: URL?
+    @State private var thumbnail: NSImage?
+
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(colors: [Color(rgb: 0x503871), Color(rgb: 0xe55c7a)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "music.note").foregroundStyle(.white)
-                }
-            }
-        }.clipped()
+        ZStack {
+            LinearGradient(colors: [Color(rgb: 0x503871), Color(rgb: 0xe55c7a)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let thumbnail { Image(nsImage: thumbnail).resizable().scaledToFill() }
+            else { Image(systemName: "music.note").foregroundStyle(.white) }
+        }.clipped().task(id: url) {
+            thumbnail = nil
+            guard let url, let data = try? await BrowseCache.image(url), !Task.isCancelled else { return }
+            thumbnail = NSImage(data: data)
+        }
     }
 }
 
@@ -124,7 +125,9 @@ private struct SearchView: View {
     private func result(_ item: CatalogItem, _ index: Int) -> some View {
         let active = item.clip == library.current.id
         return HStack(spacing: 12) {
-            Artwork(url: item.image).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
+            Artwork(url: item.image).frame(width: 44, height: 44)
+                .overlay { MotionCover(region: online.region, songID: item.id, hoverOnly: true) }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.title).font(.system(size: 16, weight: .medium))
                     .foregroundStyle(active ? Color.rose : Color.primary)

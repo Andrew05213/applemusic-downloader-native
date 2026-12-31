@@ -214,6 +214,10 @@ struct NowPlaying: View {
                 HStack(spacing: proxy.size.width * 0.095) {
                     VStack(alignment: .leading, spacing: 13) {
                         Cover(song: library.current).frame(width: width, height: width)
+                            .overlay {
+                                MotionCover(region: library.current.catalogRegion ?? library.storefront,
+                                            songID: library.current.catalogID)
+                            }
                             .clipShape(RoundedRectangle(cornerRadius: 17))
                             .shadow(color: .black.opacity(0.32), radius: 24, y: 13)
                         HStack {
