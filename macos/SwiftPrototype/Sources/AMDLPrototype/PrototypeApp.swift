@@ -144,7 +144,7 @@ private struct Chrome: View {
                         if let online = service.online {
                             online.region = code
                             online.clearSearch()
-                            if library.page == .search { online.search() }
+                            if library.page == .search { online.search(kind: online.scope) }
                         }
                     } label: {
                         if code == library.storefront { Label(regions[code] ?? code, systemImage: "checkmark") }
@@ -200,6 +200,7 @@ private struct Sidebar: View {
                     }
                 if !library.searchTerm.isEmpty {
                     Button {
+                        if library.location.detail != nil { library.page = .search }
                         library.searchTerm = ""
                         service.online?.term = ""
                         service.online?.clearSearch()

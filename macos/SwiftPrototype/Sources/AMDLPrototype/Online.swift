@@ -10,7 +10,10 @@ final class Online: ObservableObject {
     @Published var prompt: AuthPrompt?
     @Published var term = ""
     @Published var region = "us"
-    @Published private(set) var songs = [CatalogItem]()
+    let reader = CatalogReader()
+    @Published private(set) var scope: CatalogKind = .songs
+    @Published private(set) var matches = [CatalogItem]()
+    var songs: [CatalogItem] { scope == .songs ? matches : [] }
     @Published private(set) var searched = ""
     @Published private(set) var searchError = ""
     @Published private(set) var searching = false
@@ -101,18 +104,20 @@ final class Online: ObservableObject {
 
     func clearSearch() {
         catalogTask?.cancel()
-        songs = []
+        matches = []
         more = nil
         searched = ""
         searchError = ""
         searching = false
     }
 
-    func search(next: Bool = false) {
+    func search(next: Bool = false, kind: CatalogKind? = nil) {
         guard !closed else { return }
         let query = next ? searched : term.trimmingCharacters(in: .whitespacesAndNewlines)
         let storefront = next ? lastRegion : region
         let offset = next ? (more ?? 0) : 0
+        if !next { scope = kind ?? .songs }
+        let selected = scope
         if !next { clearSearch() }
         guard !query.isEmpty, !searching else { return }
         searching = true
@@ -122,11 +127,12 @@ final class Online: ObservableObject {
         catalogTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await api.search(query, region: storefront, offset: offset, publicCache: session.state == "needs_login")
+                let result = try await api.search(query, region: storefront, offset: offset, publicCache: session.state == "needs_login", kind: selected)
                 guard !Task.isCancelled else { return }
-                var ids = Set(songs.map(\.id))
-                songs += result.songs.filter { ids.insert($0.id).inserted }
-                more = result.more.flatMap { $0 > offset ? $0 : nil }
+                var ids = Set(matches.map(\.id))
+                matches += result.items(selected).filter { ids.insert($0.id).inserted }
+                let cursor = result.nextOffset ?? result.groups?.first(where: { $0.type == selected.rawValue })?.nextOffset
+                more = cursor.flatMap { $0 > offset && $0 <= 100000 ? $0 : nil }
             } catch {
                 guard !Task.isCancelled else { return }
                 searchError = (error as? ProbeError)?.message ?? "无法连接在线曲库，请稍后再试"

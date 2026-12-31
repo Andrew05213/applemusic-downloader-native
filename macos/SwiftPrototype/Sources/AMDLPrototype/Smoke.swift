@@ -199,9 +199,57 @@ enum Smoke {
             } else { result["preview"] = "failed" }
         }
         try await Capture.save("search", in: folder)
+        player.pause()
+        result["catalogDetails"] = try await catalogCheck(online, library, folder)
         guard online.session.state == "needs_login" else { throw ProbeError("登录状态变化") }
         player.close()
         return result
+    }
+
+    private static func catalogCheck(_ online: Online, _ library: Library, _ folder: URL) async throws -> [String: Int] {
+        let checks: [(CatalogKind, String, [String])] = [
+            (.albums, "catalog-album", ["Random Access Memories", "Parachutes Coldplay"]),
+            (.artists, "catalog-artist", ["Daft Punk", "Coldplay"]),
+            (.playlists, "catalog-playlist", ["Daft Punk Essentials", "Coldplay Essentials"])
+        ]
+        var counts = [String: Int]()
+        for (kind, filename, queries) in checks {
+            library.dark = kind == .playlists
+            for query in queries {
+                library.searchTerm = query
+                online.term = query
+                online.search(kind: kind)
+                try await wait(32, kind.title + "搜索") { !online.searching }
+                guard let match = online.matches.first else { continue }
+                if kind == .albums {
+                    try await Task.sleep(nanoseconds: 1_200_000_000)
+                    try await Capture.save("catalog-results", in: folder)
+                }
+                library.openCatalog(kind, id: match.id)
+                guard let target = library.location.detail else { throw ProbeError("详情导航失败") }
+                let reader = online.reader
+                try await wait(40, kind.title + "详情") {
+                    reader.target == target && !reader.loading && (reader.page?.destination == target || !reader.issue.isEmpty)
+                }
+                if let page = reader.page, page.destination == target {
+                    let count = kind == .artists ? page.albums.count : page.tracks.count
+                    if count > 0 && (kind != .artists || !page.hits.isEmpty) {
+                        counts[kind.rawValue] = count
+                        try await Task.sleep(nanoseconds: 1_800_000_000)
+                        try await Capture.save(filename, in: folder)
+                    }
+                }
+                library.navigate(true)
+                guard library.location.detail == nil, library.page == .search, online.matches.first?.id == match.id,
+                      online.scope == kind else { throw ProbeError("返回搜索结果失败") }
+                if counts[kind.rawValue] != nil { break }
+            }
+            guard counts[kind.rawValue] != nil else {
+                throw ProbeError(kind.title + "未返回可展示的作品：" + online.searchError + online.reader.issue)
+            }
+        }
+        library.dark = false
+        return counts
     }
 
     private static func detailFixture() throws -> (job: QueueEntry, items: [JobItem]) {
@@ -290,7 +338,8 @@ enum Smoke {
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
                                                  "downloads", "job-detail", "discover", "search", "lyrics",
                                                  "playlists", "favorites", "history", "queue",
-                                                 "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark"]
+                                                 "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark",
+                                                 "catalog-results", "catalog-album", "catalog-artist", "catalog-playlist"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

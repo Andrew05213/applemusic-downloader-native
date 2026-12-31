@@ -4,6 +4,11 @@ struct CatalogItem: Decodable, Identifiable {
     let id, type, title, artist: String
     let albumTitle, artwork, previewUrl, url: String?
     let duration: Int?
+    struct Credit: Decodable, Identifiable { let id, name: String }
+    let artists: [Credit]?
+    let artistId, relatedArtist, description, releaseDate, copyright, recordLabel: String?
+    let audioVariants, genres: [String]?
+    let trackCount, trackNumber, discNumber: Int?
 
     enum Asset { case preview, artwork, music }
     static func checked(_ raw: String?, as kind: Asset) -> URL? {
@@ -37,6 +42,17 @@ struct CatalogResult: Decodable {
     }
     let groups: [Group]?
     let nextOffset: Int?
+    struct ArtistHome: Decodable {
+        let latestRelease: CatalogItem?
+        let topSongs: [CatalogItem]?
+    }
+    let artistHome: ArtistHome?
+    let resource: CatalogItem?
+    let tracks: [CatalogItem]?
+    func items(_ kind: CatalogKind) -> [CatalogItem] {
+        (groups ?? []).filter { $0.type == kind.rawValue }.flatMap { $0.items ?? [] }
+            .filter { $0.type == kind.rawValue && kind.accepts($0.id) }
+    }
     var songs: [CatalogItem] {
         (groups ?? []).flatMap { $0.items ?? [] }.filter { $0.type == "songs" && !$0.id.isEmpty }
     }
@@ -444,15 +460,28 @@ final class DesktopAPI {
     }
     func prompt() async throws -> PromptResult { try await send("/api/native/interaction") }
 
-    func search(_ term: String, region: String, offset: Int = 0, publicCache: Bool = false) async throws -> CatalogResult {
+    func search(_ term: String, region: String, offset: Int = 0, publicCache: Bool = false,
+                kind: CatalogKind = .songs) async throws -> CatalogResult {
         let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.unicodeScalars.count <= 200, offset >= 0 else {
             throw ProbeError("请输入 1 至 200 个字符")
         }
         return try await send("/api/v1/catalog/search", query: [
-            URLQueryItem(name: "region", value: region), URLQueryItem(name: "type", value: "songs"),
+            URLQueryItem(name: "region", value: region), URLQueryItem(name: "type", value: kind.rawValue),
             URLQueryItem(name: "term", value: text), URLQueryItem(name: "offset", value: String(offset))
-        ], cacheKey: publicCache ? "songs/\(region)/\(offset)/\(text)" : nil)
+        ], cacheKey: publicCache ? "\(kind.rawValue)/\(region)/\(offset)/\(text)" : nil)
+    }
+
+    func catalogDetail(_ destination: CatalogDestination, offset: Int = 0, cached: Bool = true) async throws -> CatalogResult {
+        let kind = destination.kind
+        guard kind != .songs, kind.accepts(destination.id), destination.region.range(of: "^[a-z]{2}$", options: .regularExpression) != nil,
+              (0...100000).contains(offset) else { throw ProbeError("无效的曲库条目") }
+        return try await send("/api/v1/catalog/detail", query: [
+            URLQueryItem(name: "region", value: destination.region),
+            URLQueryItem(name: "type", value: kind.rawValue),
+            URLQueryItem(name: "id", value: destination.id),
+            URLQueryItem(name: "offset", value: String(offset))
+        ], cacheKey: cached ? "detail/\(destination.region)/\(kind.rawValue)/\(destination.id)/\(offset)" : nil)
     }
 
     func preferences(_ options: DownloadOptions? = nil, reset: Bool = false) async throws -> PreferencesReply {
@@ -471,10 +500,10 @@ final class DesktopAPI {
                        body: JSONEncoder().encode(["directory": path]), method: "PUT")
     }
 
-    func motionCover(region: String, id: String) async throws -> Data {
+    func motionCover(region: String, id: String, kind: CatalogKind = .songs) async throws -> Data {
         guard region.range(of: "^[a-z]{2}$", options: .regularExpression) != nil,
-              id.range(of: "^[0-9]{1,20}$", options: .regularExpression) != nil,
-              let url = URL(string: "http://127.0.0.1:\(port)/api/native/motion-cover/\(region)/songs/\(id)")
+              kind != .artists, kind.accepts(id), id.utf8.count <= 128,
+              let url = URL(string: "http://127.0.0.1:\(port)/api/native/motion-cover/\(region)/\(kind.rawValue)/\(id)")
         else { throw ProbeError("封面不可用") }
         var request = URLRequest(url: url, timeoutInterval: 18)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")

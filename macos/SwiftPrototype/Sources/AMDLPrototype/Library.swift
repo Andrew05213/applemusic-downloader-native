@@ -50,35 +50,54 @@ struct Song: Identifiable, Equatable {
 
 @MainActor
 final class Library: ObservableObject {
-    @Published var page: SectionID = .music {
-        didSet {
-            if page != oldValue {
-                query = ""
-                if !traversing {
-                    back.append(oldValue)
-                    forward.removeAll()
-                }
-            }
-        }
+    struct Visit: Equatable {
+        let page: SectionID
+        var detail: CatalogDestination? = nil
     }
-    private var traversing = false
-    @Published private(set) var back = [SectionID]()
-    @Published private(set) var forward = [SectionID]()
+    @Published private(set) var location = Visit(page: .music)
+    @Published private(set) var back = [Visit]()
+    @Published private(set) var forward = [Visit]()
+    var page: SectionID {
+        get { location.page }
+        set { visit(Visit(page: newValue)) }
+    }
+
+    private func visit(_ next: Visit) {
+        guard location != next else { return }
+        back.append(location)
+        forward.removeAll()
+        location = next
+        query = ""
+    }
+
+    func openCatalog(_ kind: CatalogKind, id: String) {
+        guard kind != .songs, kind.accepts(id) else { return }
+        visit(Visit(page: .search, detail: CatalogDestination(kind: kind, id: id, region: storefront)))
+    }
+
     @Published var expanded = false
     @Published var sidebar = true
     @Published var searchTerm = ""
-    @Published var storefront = "us"
+    @Published var storefront = "us" {
+        didSet {
+            guard oldValue != storefront else { return }
+            if let current = location.detail {
+                location.detail = CatalogDestination(kind: current.kind, id: current.id, region: storefront)
+            }
+            back.removeAll { $0.detail != nil }
+            forward.removeAll { $0.detail != nil }
+        }
+    }
 
     func navigate(_ previous: Bool) {
-        traversing = true
-        defer { traversing = false }
         if previous, let dest = back.popLast() {
-            forward.append(page)
-            page = dest
+            forward.append(location)
+            location = dest
         } else if !previous, let dest = forward.popLast() {
-            back.append(page)
-            page = dest
-        }
+            back.append(location)
+            location = dest
+        } else { return }
+        query = ""
     }
     @Published var query = ""
     @Published var tracks: [Song]

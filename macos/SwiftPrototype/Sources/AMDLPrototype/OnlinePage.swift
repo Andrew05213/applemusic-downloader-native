@@ -8,7 +8,7 @@ struct OnlinePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if library.page != .account && !(library.page == .downloads && online.selectedJobID != nil) {
+            if library.location.detail == nil && library.page != .account && !(library.page == .downloads && online.selectedJobID != nil) {
                 HStack(spacing: 12) {
                     if library.page == .search && !online.searched.isEmpty {
                         Text(online.searched).lineLimit(1).help(online.searched)
@@ -27,7 +27,14 @@ struct OnlinePage: View {
             }
             switch library.page {
             case .account: AccountView(online: online)
-            case .search: SearchView(online: online, library: library, player: player)
+            case .search:
+                if let destination = library.location.detail {
+                    CatalogDetailView(destination: destination, reader: online.reader,
+                                      library: library, player: player, api: online.api)
+                        .id(destination)
+                } else {
+                    SearchView(online: online, library: library, player: player)
+                }
             case .downloads: QueueView(online: online)
             default: EmptyView()
             }
@@ -36,7 +43,7 @@ struct OnlinePage: View {
         .padding(.horizontal, 26).padding(.top, 15)
         .onAppear {
             online.region = library.storefront
-            if library.page == .search && !library.searchTerm.isEmpty && online.searched.isEmpty {
+            if library.page == .search && library.location.detail == nil && !library.searchTerm.isEmpty && online.searched.isEmpty {
                 online.term = library.searchTerm
                 online.search()
             }
@@ -78,27 +85,37 @@ private struct SearchView: View {
             if online.searched.isEmpty {
                 suggestionsView
             } else {
+                Picker("搜索分类", selection: Binding(get: { online.scope }, set: { kind in
+                    online.term = online.searched
+                    online.search(kind: kind)
+                })) {
+                    ForEach(CatalogKind.allCases, id: \.self) { kind in Text(kind.title).tag(kind) }
+                }.pickerStyle(.segmented).controlSize(.large).labelsHidden().fixedSize()
                 if !online.searchError.isEmpty {
                     Label(online.searchError, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                 }
-                if online.songs.isEmpty && !online.searching {
+                if online.matches.isEmpty && !online.searching {
                     if online.searchError.isEmpty {
-                        ContentUnavailableView("没有匹配的歌曲", systemImage: "music.note",
+                        ContentUnavailableView("没有匹配的\(online.scope.title)", systemImage: "magnifyingglass",
                                                description: Text("尝试其他搜索词或切换地区。"))
                     } else { suggestionsView }
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(online.songs.enumerated()), id: \.element.id) { index, item in
-                                result(item, index)
+                            if online.scope == .songs {
+                                ForEach(Array(online.songs.enumerated()), id: \.element.id) { index, item in
+                                    result(item, index)
+                                }
+                            } else {
+                                CatalogGrid(items: online.matches, kind: online.scope, library: library)
                             }
                             if online.more != nil {
                                 Button("载入更多") { online.search(next: true) }
                                     .padding(.vertical, 12).disabled(online.searching)
                             }
                         }
-                    }.id(online.searched)
+                    }.id(online.scope.rawValue + online.searched)
                 }
             }
         }.frame(maxHeight: .infinity, alignment: .top)
