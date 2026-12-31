@@ -8,6 +8,7 @@ struct CatalogItem: Decodable, Identifiable {
     let artists: [Credit]?
     let artistId, relatedArtist, description, releaseDate, copyright, recordLabel: String?
     let contentRating, editorialLabel, playlistType: String?
+    let coverPlaylistId: String?
     let audioVariants, genres: [String]?
     let trackCount, trackNumber, discNumber: Int?
 
@@ -432,6 +433,9 @@ final class DesktopAPI {
                 switch failure.error.code {
                 case "native_runtime_isolated": throw ProbeError("当前运行包仅支持离线模式")
                 case "job_active": throw ProbeError("请先完成或取消下载任务")
+                case "catalog_auth_required", "catalog_auth_invalid":
+                    throw ProbeError("资料库暂时无法访问，请在账号与服务中重新验证")
+                case "catalog_resource_missing": throw ProbeError("这张歌单已不可用，请刷新列表")
                 case "catalog_timeout": throw ProbeError("曲库请求超时，请稍后重试")
                 case "native_interaction_rejected": throw ProbeError("验证请求已过期，请重新确认")
                 case "invalid_request":
@@ -486,6 +490,18 @@ final class DesktopAPI {
         if let recommendation { query.append(URLQueryItem(name: "id", value: recommendation)) }
         let route = recommendation == nil ? source.rawValue : "recommendation"
         return try await send("/api/v1/catalog/" + route, query: query)
+    }
+
+    func libraryPlaylists(region: String, playlist: String? = nil, offset: Int = 0) async throws -> CatalogResult {
+        guard region.range(of: #"^[a-z]{2}\z"#, options: .regularExpression) != nil,
+              (0...100000).contains(offset) else { throw ProbeError("资料库参数无效") }
+        var query = [URLQueryItem(name: "region", value: region), URLQueryItem(name: "offset", value: String(offset))]
+        if let playlist {
+            guard PlaylistStore.validID(playlist) else { throw ProbeError("歌单编号无效") }
+            query.append(URLQueryItem(name: "id", value: playlist))
+        }
+        return try await send(playlist == nil ? "/api/v1/catalog/library" : "/api/v1/catalog/library-detail",
+                              query: query)
     }
 
     func artistAlbums(region: String, id: String) async throws -> CatalogResult {

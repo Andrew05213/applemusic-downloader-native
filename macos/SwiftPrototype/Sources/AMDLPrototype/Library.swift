@@ -55,6 +55,7 @@ final class Library: ObservableObject {
     struct Visit: Equatable {
         let page: SectionID
         var detail: CatalogDestination? = nil
+        var playlistID: String? = nil
     }
     @Published private(set) var location = Visit(page: .home)
     @Published private(set) var back = [Visit]()
@@ -72,9 +73,20 @@ final class Library: ObservableObject {
         query = ""
     }
 
+    func openPlaylist(_ id: String) {
+        guard PlaylistStore.validID(id) else { return }
+        visit(Visit(page: .playlists, playlistID: id))
+    }
+
+    func forgetPlaylists() {
+        if location.playlistID != nil { location = Visit(page: .playlists) }
+        back.removeAll { $0.playlistID != nil }
+        forward.removeAll { $0.playlistID != nil }
+    }
+
     func openCatalog(_ kind: CatalogKind, id: String, region: String? = nil) {
         guard kind.accepts(id) else { return }
-        let source: SectionID = page == .home || page == .discover ? page : .search
+        let source: SectionID = [.home, .discover, .playlists].contains(page) ? page : .search
         visit(Visit(page: source, detail: CatalogDestination(kind: kind, id: id,
                     region: region ?? location.detail?.region ?? storefront)))
     }

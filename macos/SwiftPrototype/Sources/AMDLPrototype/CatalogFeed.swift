@@ -47,18 +47,26 @@ struct FeedShelf: Identifiable {
     let id = UUID()
     let title: String
     let layout: String
-    let items: [CatalogItem]
+    var items: [CatalogItem]
+    let type: String
     let recommendation: String?
     var next: Int?
 
     init?(_ group: CatalogResult.Group, offset: Int) {
-        items = (group.items ?? []).filter { $0.kind != nil }
-        recommendation = group.recommendationId
+        type = group.type
+        let valid = (group.items ?? []).filter { $0.kind != nil }
+        items = valid
+        recommendation = group.recommendationId.flatMap {
+            $0.range(of: #"^[A-Za-z0-9_-]{1,256}\z"#, options: .regularExpression) == nil ? nil : $0
+        }
         next = group.nextOffset.flatMap { $0 > offset && $0 <= 100000 ? $0 : nil }
         guard !items.isEmpty || (recommendation != nil && next != nil) else { return nil }
-        layout = group.layout ?? (group.type == "songs" ? "tracks" : "shelf")
-        let heading = group.title ?? ""
-        if group.type == "playlists" && !items.isEmpty && items.allSatisfy({ $0.playlistType == "personal-mix" }) {
+        let heading = (group.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let mixTitles = ["playlists made for you", "made for you", "专属推荐歌单", "專屬推薦歌單", "为你打造的歌单", "為你打造的播放列表"]
+        let isMix = group.type == "playlists" && !valid.isEmpty &&
+            (valid.allSatisfy { $0.playlistType == "personal-mix" } || mixTitles.contains(heading.lowercased()))
+        layout = isMix ? "mix" : (group.layout ?? (group.type == "songs" ? "tracks" : "shelf"))
+        if isMix {
             title = "专属推荐歌单"
         } else if heading == "热门推荐", let kind = CatalogKind(rawValue: group.type) {
             title = "热门" + kind.title
@@ -82,6 +90,7 @@ final class CatalogFeed: ObservableObject {
     @Published private(set) var next: Int?
     @Published private(set) var key: Key?
     private(set) var storefront = ""
+    var mixPositions = [UUID: String]()
     private(set) var ready = false
     private var generation = UUID()
     private var failedShelf: UUID?
@@ -93,19 +102,31 @@ final class CatalogFeed: ObservableObject {
         loading = false
         ready = false
         shelves = []
+        mixPositions = [:]
         next = nil
         errorText = ""
     }
 
+    func installPreview(_ result: CatalogResult, for key: Key) {
+        guard CommandLine.arguments.contains("--smoke") else { return }
+        reset()
+        self.key = key
+        storefront = key.region
+        shelves = (result.groups ?? []).compactMap { FeedShelf($0, offset: 0) }
+        ready = true
+    }
+
     func load(_ key: Key, api: DesktopAPI, refresh: Bool = false,
               offset: Int = 0, shelf: UUID? = nil) async {
+        if offset > 0 && self.key != key { return }
         if self.key != key || refresh {
             reset()
             self.key = key
         } else if offset == 0 && ready { return }
         let group = shelves.first(where: { $0.id == shelf })
         if offset > 0 {
-            guard !loading, (shelf == nil ? next : group?.next) == offset else { return }
+            guard !loading, (shelf == nil ? next : group?.next) == offset,
+                  shelf == nil || group?.recommendation != nil else { return }
         }
         let token = UUID()
         generation = token
@@ -120,7 +141,15 @@ final class CatalogFeed: ObservableObject {
             storefront = result.storefront ?? key.region
             if let shelf, let index = shelves.firstIndex(where: { $0.id == shelf }) {
                 shelves[index].next = nil
-                shelves.insert(contentsOf: batch, at: index + 1)
+                var additions = [FeedShelf]()
+                for part in batch {
+                    if part.recommendation == shelves[index].recommendation && part.type == shelves[index].type {
+                        var seen = Set(shelves[index].items.map(\.catalogKey))
+                        shelves[index].items += part.items.filter { seen.insert($0.catalogKey).inserted }
+                        shelves[index].next = part.next
+                    } else { additions.append(part) }
+                }
+                shelves.insert(contentsOf: additions, at: index + 1)
             } else {
                 shelves.append(contentsOf: batch)
                 next = result.nextOffset.flatMap { $0 > offset && $0 <= 100000 ? $0 : nil }

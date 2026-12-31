@@ -74,14 +74,14 @@ actor BrowseCache {
         return URLSession(configuration: config)
     }()
 
-    static func image(_ url: URL) async throws -> Data {
+    static func image(_ url: URL, cache: Bool = true) async throws -> Data {
         let key = "cover/" + url.absoluteString
-        if let hit = await shared.read(key, age: 7 * 86400) { return hit }
+        if cache, let hit = await shared.read(key, age: 7 * 86400) { return hit }
         let (data, response) = try await imageSession.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.mimeType?.hasPrefix("image/") == true, data.count <= 8 << 20 else { throw ProbeError("无法读取封面") }
         try Task.checkCancellation()
-        await shared.insert(data, for: key)
+        if cache { await shared.insert(data, for: key) }
         return data
     }
 }

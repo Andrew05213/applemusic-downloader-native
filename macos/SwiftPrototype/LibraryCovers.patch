@@ -1,0 +1,49 @@
+diff --git a/apple-music-downloader/utils/ampapi/catalog_browser.go b/apple-music-downloader/utils/ampapi/catalog_browser.go
+index 097212b..33b67d3 100644
+--- a/apple-music-downloader/utils/ampapi/catalog_browser.go
++++ b/apple-music-downloader/utils/ampapi/catalog_browser.go
+@@ -26,6 +26,7 @@ type BrowseRequest struct {
+ }
+ 
+ type BrowseResource struct {
++	CoverPlaylistID   string                  `json:"coverPlaylistId,omitempty"`
+ 	ID                string                  `json:"id"`
+ 	Type              string                  `json:"type"`
+ 	Title             string                  `json:"title"`
+diff --git a/apple-music-downloader/utils/ampapi/catalog_personal.go b/apple-music-downloader/utils/ampapi/catalog_personal.go
+index 0b954b0..07774b4 100644
+--- a/apple-music-downloader/utils/ampapi/catalog_personal.go
++++ b/apple-music-downloader/utils/ampapi/catalog_personal.go
+@@ -12,7 +12,21 @@ func normalizeLibraryPlaylist(region string, raw browseRawResource) (BrowseResou
+ 	if raw.Type != "library-playlists" || !isPlaylistIDForKind(PlaylistSourceLibrary, raw.ID) {
+ 		return BrowseResource{}, ErrBrowseSchema
+ 	}
+-	return BrowseResource{ID: raw.ID, Type: raw.Type, Title: browseText(raw.Attributes.Name, 512), Artist: browseText(raw.Attributes.CuratorName, 512), Artwork: browseArtwork(raw.Attributes.Artwork.URL), URL: "https://music.apple.com/" + region + "/library/playlist/" + raw.ID, Downloadable: true, TrackCount: raw.Attributes.TrackCount}, nil
++	item := BrowseResource{ID: raw.ID, Type: raw.Type, Title: browseText(raw.Attributes.Name, 512), Artist: browseText(raw.Attributes.CuratorName, 512), Artwork: browseArtwork(raw.Attributes.Artwork.URL), URL: "https://music.apple.com/" + region + "/library/playlist/" + raw.ID, Downloadable: true, TrackCount: raw.Attributes.TrackCount}
++	// Keep library navigation and downloads on the private identifier. Only
++	// use an explicit public relationship for artwork, never a title match.
++	for _, ref := range raw.Relationships.Catalog.Data {
++		if ref.Type == BrowseKindPlaylists && browseID(ref.Type, ref.ID) {
++			item.CoverPlaylistID = ref.ID
++			break
++		}
++	}
++	for _, id := range []string{raw.Attributes.PlayParams.GlobalID, raw.Attributes.PlayParams.CatalogID} {
++		if item.CoverPlaylistID == "" && browseID(BrowseKindPlaylists, id) {
++			item.CoverPlaylistID = id
++		}
++	}
++	return item, nil
+ }
+ 
+ func normalizeLibraryBrowseTrack(region string, raw browseRawResource) (BrowseResource, error) {
+diff --git a/apple-music-downloader/utils/ampapi/track.go b/apple-music-downloader/utils/ampapi/track.go
+--- a/apple-music-downloader/utils/ampapi/track.go
++++ b/apple-music-downloader/utils/ampapi/track.go
+@@ -7,5 +7,6 @@ type TrackPlayParams struct {
+ 	ID        string `json:"id"`
+ 	Kind      string `json:"kind,omitempty"`
+ 	CatalogID string `json:"catalogId,omitempty"`
++	GlobalID string `json:"globalId,omitempty"`
+ 	IsLibrary bool   `json:"isLibrary,omitempty"`
+ }

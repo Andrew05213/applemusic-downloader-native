@@ -29,8 +29,12 @@ struct FeedView: View {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         ForEach(feed.shelves) { shelf in
                             if !shelf.items.isEmpty {
-                                CatalogShelf(items: shelf.items, title: shelf.title, layout: shelf.layout,
-                                             region: feed.storefront, library: library)
+                                if source == .home && shelf.layout == "mix" {
+                                    PersonalMixShelf(shelf: shelf, region: feed.storefront, online: online, library: library)
+                                } else {
+                                    CatalogShelf(items: shelf.items, title: shelf.title, layout: shelf.layout,
+                                                 region: feed.storefront, library: library)
+                                }
                             }
                             if let offset = shelf.next, shelf.recommendation != nil {
                                 Button("载入更多推荐") {

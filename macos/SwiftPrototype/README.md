@@ -10,6 +10,12 @@
 
 自动验收通过本机服务匿名查询公开曲库，保存 catalog-home.png、discover.png、catalog-all.png、catalog-song.png、 catalog-results.png、catalog-album.png、catalog-artist.png、catalog-playlist.png。每类最多尝试两组关键词。详情无内容或返回搜索结果失败会使本项检查失败。smoke.json 的 online.catalogDetails 记录首批专辑曲目、歌手专辑和歌单曲目数量。
 
+## 我的歌单与个性化推荐
+
+服务确认登录后，侧栏与“我的歌单”共用资料库列表。侧栏显示前 25 张歌单，可折叠。列表和详情分别分页，保留重复曲目和没有公开曲库关联的条目。私人列表、详情和私人歌单封面不写入公共磁盘缓存。停止服务或退出后会清除资料库视图。动态封面只使用服务明确返回的公开歌单关联。LibraryCovers.patch 将 main 的该字段支持应用到临时服务副本。
+
+主页按服务返回的分组显示专属推荐。点封面进入歌单，点播放图标试听可用片段。未登录时保留公开主页。自动截图在匿名验收后临时注入模拟分组和歌单，使用本轮公开曲库的部分封面与曲目。personal-home.png、my-playlists.png、my-playlist-detail.png 顶栏标明模拟资料库。不会改变服务登录状态。
+
 ## 运行
 
 需要 Apple Silicon、macOS 15 或更高版本、Xcode 16 或更高版本、Python 3.9+ 和 Go 1.25。请使用可信的 AppleMusicDownloader-1.0.5-macOS-arm64-guest-4.4.dmg，核对 SHA-256 后挂载。进入本目录，在已登录的桌面运行以下命令。

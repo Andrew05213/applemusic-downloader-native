@@ -70,7 +70,6 @@ struct CollectionView: View {
                                     .textFieldStyle(.roundedBorder).controlSize(.large)
                             }
                         }.padding(.bottom, 20)
-                        if library.page == .playlists { playlists.padding(.bottom, 17) }
                     }
                     if list.isEmpty {
                         ContentUnavailableView(library.query.isEmpty ? "暂无歌曲" : "没有匹配的歌曲",
@@ -85,25 +84,6 @@ struct CollectionView: View {
                 }.font(.system(size: 15)).padding(.horizontal, 26).padding(.top, 15).padding(.bottom, 12)
             }.scrollBounceBehavior(.basedOnSize)
         }
-    }
-
-    private var playlists: some View {
-        HStack(spacing: 14) {
-            shelf(.favorites, "heart.fill", library.favorites.count, 0xd54b6c)
-            shelf(.history, "clock.fill", library.history.count, 0x8865b6)
-            shelf(.queue, "music.note.list", library.queue.count, 0x497e93)
-        }
-    }
-
-    private func shelf(_ page: SectionID, _ symbol: String, _ count: Int, _ tint: Int) -> some View {
-        Button { library.page = page } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(.white)
-                    .frame(width: 48, height: 48).background(Color(rgb: tint).gradient, in: RoundedRectangle(cornerRadius: 10))
-                Text(page.rawValue).fontWeight(.semibold)
-                Spacer(minLength: 0)
-            }.padding(11).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
-        }.buttonStyle(.plain).help("\(page.rawValue) · \(count) 首").accessibilityValue(Text("\(count) 首"))
     }
 
     private func album(_ side: CGFloat, _ songs: [Song]) -> some View {

@@ -197,6 +197,7 @@ enum Smoke {
         try await Capture.save("search", in: folder)
         player.pause()
         result["catalogDetails"] = try await catalogCheck(online, library, folder)
+        result["personalPreview"] = try await PersonalPreview.capture(online, library, folder: folder)
         guard online.session.state == "needs_login" else { throw ProbeError("登录状态变化") }
         player.close()
         return result
@@ -212,7 +213,7 @@ enum Smoke {
                 feed.key?.source == source && !feed.loading && (feed.ready || !feed.errorText.isEmpty)
             }
             if feed.shelves.isEmpty, let key = feed.key {
-                try await feed.load(key, api: online.api, refresh: true)
+                await feed.load(key, api: online.api, refresh: true)
             }
             guard !feed.shelves.isEmpty else {
                 throw ProbeError(source.rawValue + " 没有返回曲库内容 " + feed.errorText)

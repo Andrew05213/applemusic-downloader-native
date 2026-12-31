@@ -73,6 +73,15 @@ private struct Dashboard: View {
         }
         .frame(minWidth: 900, minHeight: 630)
         .background((library.dark ?? (system == .dark)) ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
+        .background {
+            if let online = service.online {
+                PlaylistSync(online: online, library: library, store: online.playlists)
+                    .id(ObjectIdentifier(online))
+            }
+        }
+        .onChange(of: service.online == nil) { _, offline in
+            if offline { library.forgetPlaylists() }
+        }
         .environmentObject(service.settings)
         .ignoresSafeArea()
         .tint(Color.rose)
@@ -92,7 +101,7 @@ private struct Dashboard: View {
     @ViewBuilder private var content: some View {
         switch library.page {
         case .service: SettingsPane(service: service, player: player, library: library, settings: service.settings)
-        case .home, .discover, .account, .search, .downloads:
+        case .home, .discover, .account, .search, .playlists, .downloads:
             if let online = service.online {
                 OnlinePage(online: online, library: library, player: player)
                     .id(ObjectIdentifier(online))
@@ -134,6 +143,7 @@ private struct Chrome: View {
                 }.disabled(library.forward.isEmpty).help("前进")
             }.padding(.horizontal, 3).nativeGlass()
             Spacer()
+            if let online = service.online { PlaylistPreviewBadge(store: online.playlists) }
             Button { library.page = .downloads } label: {
                 Label("下载任务", systemImage: "arrow.down.to.line").labelStyle(.iconOnly)
                     .frame(width: 30, height: 30).contentShape(Rectangle())
@@ -221,6 +231,9 @@ private struct Sidebar: View {
                     sectionDivider
                     nav(.downloads)
                     nav(.service).keyboardShortcut(",", modifiers: .command)
+                    if let online = service.online {
+                        PlaylistSidebar(store: online.playlists, library: library)
+                    }
                     sectionDivider
                     nav(.music)
                     nav(.favorites)
@@ -267,7 +280,7 @@ private struct Sidebar: View {
     }
 
     private func nav(_ page: SectionID) -> some View {
-        let active = library.page == page
+        let active = library.page == page && library.location.playlistID == nil
         return Button {
             if page == .service { service.settings.page = nil }
             library.page = page

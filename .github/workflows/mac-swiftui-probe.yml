@@ -69,7 +69,9 @@ jobs:
           print('Anonymous catalog and preview', report['online'])
           if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
               print('::warning::Live catalog or preview not verified. See smoke.json.')
-          for stem in report['screenshots']:
+          sample = report['online']['personalPreview']
+          assert sample['playlists'] == 8 and sample['tracks'] > 0 and sample['mixes'] == 4
+          for stem in report['screenshots'] + ['my-playlists', 'my-playlist-detail', 'personal-home']:
               png = (path.parent / (stem + '.png')).read_bytes()
               assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png) > 15000
               print(stem, len(png), 'bytes')
@@ -103,6 +105,9 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/downloads.png
             macos/SwiftPrototype/.build/probe.*/job-detail.png
             macos/SwiftPrototype/.build/probe.*/discover.png
+            macos/SwiftPrototype/.build/probe.*/my-playlists.png
+            macos/SwiftPrototype/.build/probe.*/my-playlist-detail.png
+            macos/SwiftPrototype/.build/probe.*/personal-home.png
             macos/SwiftPrototype/.build/probe.*/search.png
             macos/SwiftPrototype/.build/probe.*/lyrics.png
             macos/SwiftPrototype/.build/probe.*/playlists.png

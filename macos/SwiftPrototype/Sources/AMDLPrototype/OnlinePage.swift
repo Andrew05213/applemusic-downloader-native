@@ -8,7 +8,7 @@ struct OnlinePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if library.location.detail == nil && library.page != .account && !(library.page == .downloads && online.selectedJobID != nil) {
+            if library.location.detail == nil && library.location.playlistID == nil && library.page != .account && !(library.page == .downloads && online.selectedJobID != nil) {
                 HStack(spacing: 12) {
                     if library.page == .search && !online.searched.isEmpty {
                         Text(online.searched).lineLimit(1).help(online.searched)
@@ -17,6 +17,9 @@ struct OnlinePage: View {
                         Text(library.page.rawValue)
                     }
                     Spacer()
+                    if library.page == .playlists {
+                        PlaylistRefresh(online: online, library: library, store: online.playlists)
+                    }
                     if [.home, .discover, .search].contains(library.page) {
                         Button {
                             if library.page == .search {
@@ -40,11 +43,13 @@ struct OnlinePage: View {
             }
             switch library.page {
             case .account: AccountView(online: online)
-            case .home, .discover, .search:
+            case .home, .discover, .search, .playlists:
                 if let destination = library.location.detail {
                     CatalogDetailView(destination: destination, reader: online.reader,
                                       library: library, player: player, api: online.api)
                         .id(destination)
+                } else if library.page == .playlists {
+                    PlaylistLibraryView(online: online, library: library, store: online.playlists, player: player)
                 } else if library.page != .search {
                     FeedView(source: library.page == .home ? .home : .discover,
                              feed: library.page == .home ? online.home : online.discovery,
@@ -71,6 +76,7 @@ struct OnlinePage: View {
 
 struct Artwork: View {
     let url: URL?
+    var cache = true
     @State private var thumbnail: NSImage?
 
     var body: some View {
@@ -81,7 +87,7 @@ struct Artwork: View {
             else { Image(systemName: "music.note").foregroundStyle(.white) }
         }.clipped().task(id: url) {
             thumbnail = nil
-            guard let url, let data = try? await BrowseCache.image(url), !Task.isCancelled else { return }
+            guard let url, let data = try? await BrowseCache.image(url, cache: cache), !Task.isCancelled else { return }
             thumbnail = NSImage(data: data)
         }
     }

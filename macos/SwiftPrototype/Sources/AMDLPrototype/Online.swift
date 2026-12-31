@@ -6,7 +6,10 @@ final class Online: ObservableObject {
     let api: DesktopAPI
     @Published private(set) var session: Snapshot.Session {
         didSet {
-            if oldValue.state != session.state || oldValue.region != session.region { home.reset() }
+            if oldValue.state != session.state || oldValue.region != session.region {
+                home.reset()
+                playlists.reset()
+            }
         }
     }
     @Published private(set) var signing = false
@@ -17,6 +20,7 @@ final class Online: ObservableObject {
     let reader = CatalogReader()
     let home = CatalogFeed()
     let discovery = CatalogFeed()
+    let playlists = PlaylistStore()
     @Published private(set) var scope: CatalogKind?
     @Published private(set) var results = SearchIndex()
     var matches: [CatalogItem] { results.groups[scope ?? .songs] ?? [] }
@@ -67,6 +71,7 @@ final class Online: ObservableObject {
         closed = true
         home.reset()
         discovery.reset()
+        playlists.reset()
         catalogTask?.cancel()
         interactionTask?.cancel()
         prompt = nil
