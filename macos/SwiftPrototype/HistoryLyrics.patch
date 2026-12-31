@@ -1,0 +1,1496 @@
+diff --git a/apple-music-downloader/job_api_ports.go b/apple-music-downloader/job_api_ports.go
+index 4aea51d..888c2ba 100644
+--- a/apple-music-downloader/job_api_ports.go
++++ b/apple-music-downloader/job_api_ports.go
+@@ -19,0 +20,2 @@ type jobAPIJobs interface {
++	SummaryPage(context.Context, bool, int, int, string) ([]JobSummary, bool, error)
++	ItemPage(context.Context, string, int, int) (JobItemsPage, error)
+@@ -20,0 +23,2 @@ type jobAPIJobs interface {
++	RetryTargets(context.Context) ([]retryTarget, error)
++	RetryFailedOnly(context.Context, string, int) (Job, error)
+diff --git a/apple-music-downloader/jobs_api.go b/apple-music-downloader/jobs_api.go
+index 5c8c517..56ccf79 100644
+--- a/apple-music-downloader/jobs_api.go
++++ b/apple-music-downloader/jobs_api.go
+@@ -44,0 +45 @@ func RegisterJobRoutes(router *mux.Router, api *JobAPI) {
++	router.HandleFunc("/api/v1/jobs/{id}/items", api.handleItemPage).Methods(http.MethodGet)
+@@ -99,0 +101,9 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Query().Get("retryTargets") == "true" {
++			targets, err := a.jobs.RetryTargets(r.Context())
++			if err != nil {
++				writeManagerError(w, err)
++				return
++			}
++			writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
++			return
++		}
+@@ -117,0 +128,24 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
++		if raw := r.URL.Query().Get("summary"); raw != "" {
++			summary, err := strconv.ParseBool(raw)
++			if err != nil {
++				writeAPIError(w, http.StatusBadRequest, "invalid_request", "summary must be true or false", "choose a valid summary filter")
++				return
++			}
++			if summary {
++				offset := 0
++				if r.URL.Query().Has("offset") {
++					offset, err = strconv.Atoi(r.URL.Query().Get("offset"))
++					if err != nil || offset < 0 {
++						writeAPIError(w, 400, "invalid_request", "invalid summary offset", "use offset >= 0")
++						return
++					}
++				}
++				jobs, more, err := a.jobs.SummaryPage(r.Context(), activeOnly, limit, offset, r.URL.Query().Get("filter"))
++				if err != nil {
++					writeManagerError(w, err)
++					return
++				}
++				writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "hasMore": more})
++				return
++			}
++		}
+@@ -144,0 +179,22 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
++func (a *JobAPI) handleItemPage(w http.ResponseWriter, r *http.Request) {
++	q := r.URL.Query()
++	offset, limit := 0, 50
++	var err error
++	if q.Has("offset") {
++		offset, err = strconv.Atoi(q.Get("offset"))
++	}
++	if err == nil && q.Has("limit") {
++		limit, err = strconv.Atoi(q.Get("limit"))
++	}
++	if err != nil || offset < 0 || limit < 1 || limit > 100 {
++		writeAPIError(w, 400, "invalid_request", "invalid item page", "use offset >= 0 and a limit between 1 and 100")
++		return
++	}
++	page, err := a.jobs.ItemPage(r.Context(), mux.Vars(r)["id"], offset, limit)
++	if err != nil {
++		writeManagerError(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, page)
++}
++
+@@ -184 +240,17 @@ func (a *JobAPI) handleRetry(w http.ResponseWriter, r *http.Request) {
+-	job, err := a.jobs.Retry(r.Context(), mux.Vars(r)["id"])
++	var job Job
++	var err error
++	id := mux.Vars(r)["id"]
++	if r.URL.Query().Has("failedOnlyAttempt") {
++		attempt, parseErr := strconv.Atoi(r.URL.Query().Get("failedOnlyAttempt"))
++		if parseErr != nil || attempt < 0 {
++			writeAPIError(w, 400, "invalid_request", "invalid attempt", "refresh jobs")
++			return
++		}
++		job, err = a.jobs.RetryFailedOnly(r.Context(), id, attempt)
++		if err == nil {
++			writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
++			return
++		}
++	} else {
++		job, err = a.jobs.Retry(r.Context(), id)
++	}
+diff --git a/apple-music-downloader/jobs_item_stats.go b/apple-music-downloader/jobs_item_stats.go
+new file mode 100644
+index 0000000..043593f
+--- /dev/null
++++ b/apple-music-downloader/jobs_item_stats.go
+@@ -0,0 +1,63 @@
++package main
++
++import (
++	"context"
++	"time"
++)
++
++// This projection follows all item writes, including bulk retry/recovery SQL.
++// Backfill and trigger installation commit together; reopening does not rescan.
++func (s *JobStore) migrateItemStats(ctx context.Context) error {
++	tx, err := s.db.BeginTx(ctx, nil)
++	if err != nil {
++		return err
++	}
++	defer rollback(tx)
++	var applied bool
++	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=10)`).Scan(&applied); err != nil {
++		return err
++	}
++	if applied {
++		return nil
++	}
++	for _, stmt := range []string{
++		`CREATE TABLE job_item_stats (
++			job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
++			revision INTEGER NOT NULL, item_count INTEGER NOT NULL,
++			succeeded INTEGER NOT NULL, failed INTEGER NOT NULL, skipped INTEGER NOT NULL, unavailable INTEGER NOT NULL
++		)`,
++		`INSERT INTO job_item_stats SELECT job_id,1,count(*),sum(status='succeeded'),sum(status='failed'),sum(status='skipped'),sum(status='unavailable') FROM job_items GROUP BY job_id`,
++		`CREATE INDEX job_items_first_problem ON job_items(job_id,created_at,id) WHERE status IN ('failed','unavailable')`,
++		`CREATE INDEX job_items_waiting ON job_items(job_id) WHERE status='interrupted' AND error_code='session_verification_pending'`,
++		`CREATE INDEX jobs_visible_by_time ON jobs(created_at,id) WHERE deleted_at IS NULL`,
++		`CREATE INDEX jobs_active_by_time ON jobs(created_at,id) WHERE deleted_at IS NULL AND status IN ('queued','running','cancelling')`,
++		`CREATE TRIGGER job_items_stats_insert AFTER INSERT ON job_items BEGIN
++			INSERT INTO job_item_stats VALUES (NEW.job_id,1,1,NEW.status='succeeded',NEW.status='failed',NEW.status='skipped',NEW.status='unavailable')
++			ON CONFLICT(job_id) DO UPDATE SET revision=revision+1,item_count=item_count+1,
++				succeeded=succeeded+excluded.succeeded,failed=failed+excluded.failed,
++				skipped=skipped+excluded.skipped,unavailable=unavailable+excluded.unavailable;
++		END`,
++		`CREATE TRIGGER job_items_stats_update AFTER UPDATE ON job_items BEGIN
++			UPDATE job_item_stats SET revision=revision+1,
++				succeeded=succeeded+(NEW.status='succeeded')-(OLD.status='succeeded'),
++				failed=failed+(NEW.status='failed')-(OLD.status='failed'),
++				skipped=skipped+(NEW.status='skipped')-(OLD.status='skipped'),
++				unavailable=unavailable+(NEW.status='unavailable')-(OLD.status='unavailable')
++			WHERE job_id=NEW.job_id;
++		END`,
++		`CREATE TRIGGER job_items_stats_delete AFTER DELETE ON job_items BEGIN
++			UPDATE job_item_stats SET revision=revision+1,item_count=item_count-1,
++				succeeded=succeeded-(OLD.status='succeeded'),failed=failed-(OLD.status='failed'),
++				skipped=skipped-(OLD.status='skipped'),unavailable=unavailable-(OLD.status='unavailable')
++			WHERE job_id=OLD.job_id;
++		END`,
++	} {
++		if _, err := tx.ExecContext(ctx, stmt); err != nil {
++			return err
++		}
++	}
++	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version,applied_at) VALUES(10,?)`, time.Now().UTC().UnixNano()); err != nil {
++		return err
++	}
++	return tx.Commit()
++}
+diff --git a/apple-music-downloader/jobs_item_summary_test.go b/apple-music-downloader/jobs_item_summary_test.go
+new file mode 100644
+index 0000000..7a73078
+--- /dev/null
++++ b/apple-music-downloader/jobs_item_summary_test.go
+@@ -0,0 +1,228 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"path/filepath"
++	"testing"
++)
++
++func summaryFixture(t testing.TB) (*JobStore, string) {
++	t.Helper()
++	store, err := OpenJobStore(filepath.Join(t.TempDir(), "summary.db"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = store.Close() })
++	jobs, err := store.Create(context.Background(), CreateJobsRequest{URLs: []string{"https://music.apple.com/us/album/example/123"}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return store, jobs[0].ID
++}
++
++func requireItemTotals(t *testing.T, store *JobStore, id string) Job {
++	t.Helper()
++	job, err := store.Get(context.Background(), id)
++	if err != nil {
++		t.Fatal(err)
++	}
++	expected := summarizeJobItems(job.Items)
++	if job.Total != expected.Total || job.Succeeded != expected.Succeeded || job.Skipped != expected.Skipped || job.Failed != expected.Failed || job.Unavailable != expected.Unavailable {
++		t.Fatalf("persisted counts diverged from items: job=%+v want=%+v", job, expected)
++	}
++	return job
++}
++
++func TestItemSummaryTransitions(t *testing.T) {
++	ctx := context.Background()
++	store, id := summaryFixture(t)
++	// A legacy executor may have reported summary-only counts before a new
++	// worker starts recording individual rows. The first item is authoritative.
++	if _, err := store.Complete(ctx, id, JobStatusFailed, JobResult{Total: 99, Failed: 99}, "", ""); err != nil {
++		t.Fatal(err)
++	}
++	statuses := []JobItemStatus{JobItemStatusSucceeded, JobItemStatusQueued, JobItemStatusRunning, JobItemStatusFailed, JobItemStatusSkipped, JobItemStatusUnavailable, JobItemStatusInterrupted, JobItemStatusCancelled}
++	for index, first := range statuses {
++		sourceID := fmt.Sprint(index)
++		// Direct terminal insert, replay, and all old/new status pairs. The
++		// event store accepts out-of-order updates; its counts must match the
++		// resulting row rather than the order a worker wished had happened.
++		for _, next := range statuses {
++			for _, status := range []JobItemStatus{first, first, next} {
++				if _, err := store.UpsertItem(ctx, id, JobItemInput{SourceID: sourceID, Status: status}); err != nil {
++					t.Fatal(err)
++				}
++				requireItemTotals(t, store, id)
++			}
++		}
++	}
++	// A failed transaction must roll back the item change with its counters.
++	if _, err := store.db.Exec(`CREATE TRIGGER reject_summary BEFORE UPDATE OF total ON jobs BEGIN SELECT RAISE(ABORT,'test rollback'); END`); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := store.UpsertItem(ctx, id, JobItemInput{SourceID: "new", Status: JobItemStatusSucceeded}); err == nil {
++		t.Fatal("expected write failure")
++	}
++	if got := requireItemTotals(t, store, id); got.Total != len(statuses) {
++		t.Fatal("rolled-back item became visible")
++	}
++	if _, err := store.UpsertItem(ctx, "missing", JobItemInput{SourceID: "new", Status: JobItemStatusRunning}); !errors.Is(err, ErrJobNotFound) {
++		t.Fatalf("absent job: %v", err)
++	}
++}
++
++func TestItemSummaryLifecycle(t *testing.T) {
++	ctx := context.Background()
++	store, id := summaryFixture(t)
++	claim := func() {
++		t.Helper()
++		if job, err := store.ClaimNext(ctx); err != nil || job == nil || job.ID != id {
++			t.Fatalf("claim: %+v, %v", job, err)
++		}
++	}
++	put := func(source string, status JobItemStatus) {
++		t.Helper()
++		if _, err := store.UpsertItem(ctx, id, JobItemInput{SourceID: source, Status: status}); err != nil {
++			t.Fatal(err)
++		}
++		requireItemTotals(t, store, id)
++	}
++	claim()
++	put("A", JobItemStatusSucceeded)
++	put("B", JobItemStatusRunning)
++	put("C", JobItemStatusFailed)
++	if err := store.RecoverInterrupted(ctx); err != nil {
++		t.Fatal(err)
++	}
++	requireItemTotals(t, store, id)
++	if _, err := store.Retry(ctx, id); err != nil {
++		t.Fatal(err)
++	}
++	requireItemTotals(t, store, id)
++	claim()
++	requireItemTotals(t, store, id)
++	put("B", JobItemStatusSucceeded)
++	put("C", JobItemStatusUnavailable)
++	if _, err := store.Complete(ctx, id, JobStatusPartial, JobResult{}, "", ""); err != nil {
++		t.Fatal(err)
++	}
++	requireItemTotals(t, store, id)
++}
++
++func TestItemSummaryBackfillReopenAndCascade(t *testing.T) {
++	ctx := context.Background()
++	path := filepath.Join(t.TempDir(), "upgrade.db")
++	open := func() *JobStore {
++		t.Helper()
++		store, err := OpenJobStore(path)
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { _ = store.Close() })
++		return store
++	}
++	store := open()
++	jobs, err := store.Create(ctx, CreateJobsRequest{URLs: []string{"https://music.apple.com/us/album/example/123"}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	id := jobs[0].ID
++	if _, err := store.Complete(ctx, id, JobStatusPartial, JobResult{Items: []JobItemInput{
++		{SourceID: "one", Status: JobItemStatusSucceeded}, {SourceID: "two", Status: JobItemStatusFailed},
++	}}, "", ""); err != nil {
++		t.Fatal(err)
++	}
++	// Recreate the pre-migration layout with actual history and a legacy
++	// aggregate which may differ from its underlying rows.
++	for _, statement := range []string{
++		"DROP TRIGGER job_items_stats_insert", "DROP TRIGGER job_items_stats_update", "DROP TRIGGER job_items_stats_delete",
++		"DROP INDEX job_items_first_problem", "DROP INDEX job_items_waiting",
++		"DROP INDEX jobs_visible_by_time", "DROP INDEX jobs_active_by_time", "DROP TABLE job_item_stats",
++		"DELETE FROM schema_migrations WHERE version=10", "UPDATE jobs SET total=77",
++	} {
++		if _, err := store.db.Exec(statement); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := store.Close(); err != nil {
++		t.Fatal(err)
++	}
++	store = open()
++	readRevision := func() int64 {
++		t.Helper()
++		var version int64
++		var total, succeeded, failed, skipped, unavailable int
++		if err := store.db.QueryRow(`SELECT revision,item_count,succeeded,failed,skipped,unavailable FROM job_item_stats WHERE job_id=?`, id).
++			Scan(&version, &total, &succeeded, &failed, &skipped, &unavailable); err != nil {
++			t.Fatal(err)
++		}
++		if total != 2 || succeeded != 1 || failed+skipped != 1 || unavailable != 0 {
++			t.Fatalf("incorrect materialized counts: %d %d %d %d %d", total, succeeded, failed, skipped, unavailable)
++		}
++		return version
++	}
++	backfilled := readRevision()
++	if _, err := store.UpsertItem(ctx, id, JobItemInput{SourceID: "two", Status: JobItemStatusSkipped}); err != nil {
++		t.Fatal(err)
++	}
++	requireItemTotals(t, store, id)
++	changed := readRevision()
++	if changed <= backfilled {
++		t.Fatal("revision did not advance")
++	}
++	if err := store.Close(); err != nil {
++		t.Fatal(err)
++	}
++	store = open()
++	if got := readRevision(); got != changed {
++		t.Fatalf("reopening rebuilt projection: revision=%d want %d", got, changed)
++	}
++	if err := store.Delete(ctx, id); err != nil {
++		t.Fatal(err)
++	}
++	var count int
++	if err := store.db.QueryRow("SELECT count(*) FROM job_item_stats WHERE job_id=?", id).Scan(&count); err != nil || count != 0 {
++		t.Fatalf("orphan summary after cascade: %d, %v", count, err)
++	}
++}
++
++// Measures one durable item update with N other rows in the same task. Seed
++// rows and create the database outside the timer, not on the measured path.
++func BenchmarkItemSummaryUpdate(b *testing.B) {
++	for _, tracks := range []int{11, 100, 1000} {
++		b.Run(fmt.Sprint(tracks), func(b *testing.B) {
++			ctx := context.Background()
++			store, id := summaryFixture(b)
++			tx, err := store.db.BeginTx(ctx, nil)
++			if err != nil {
++				b.Fatal(err)
++			}
++			defer rollback(tx)
++			for i := 0; i < tracks; i++ {
++				_, err := tx.Exec(`INSERT INTO job_items(id, job_id, source_id, status, created_at, updated_at) VALUES(?,?,?,'running',1,1)`, fmt.Sprint("id", i), id, fmt.Sprint(i))
++				if err != nil {
++					b.Fatal(err)
++				}
++			}
++			if _, err := tx.Exec("UPDATE jobs SET total=? WHERE id=?", tracks, id); err != nil {
++				b.Fatal(err)
++			}
++			if err := tx.Commit(); err != nil {
++				b.Fatal(err)
++			}
++			b.ReportAllocs()
++			b.ResetTimer()
++			for i := 0; i < b.N; i++ {
++				status := JobItemStatusSucceeded
++				if i%2 != 0 {
++					status = JobItemStatusRunning
++				}
++				if _, err := store.UpsertItem(ctx, id, JobItemInput{SourceID: "0", Status: status}); err != nil {
++					b.Fatal(err)
++				}
++			}
++		})
++	}
++}
+diff --git a/apple-music-downloader/jobs_manager.go b/apple-music-downloader/jobs_manager.go
+index 7400c52..4c47249 100644
+--- a/apple-music-downloader/jobs_manager.go
++++ b/apple-music-downloader/jobs_manager.go
+@@ -304,0 +305,8 @@ func (m *JobManager) Retry(ctx context.Context, id string) (Job, error) {
++	return m.retry(ctx, id, nil)
++}
++
++func (m *JobManager) RetryFailedOnly(ctx context.Context, id string, attempt int) (Job, error) {
++	return m.retry(ctx, id, &attempt)
++}
++
++func (m *JobManager) retry(ctx context.Context, id string, attempt *int) (Job, error) {
+@@ -316 +324 @@ func (m *JobManager) Retry(ctx context.Context, id string) (Job, error) {
+-	job, err := m.store.Retry(ctx, id)
++	job, err := m.store.retry(ctx, id, attempt)
+diff --git a/apple-music-downloader/jobs_store.go b/apple-music-downloader/jobs_store.go
+index 94dbffd..9ed7508 100644
+--- a/apple-music-downloader/jobs_store.go
++++ b/apple-music-downloader/jobs_store.go
+@@ -360,0 +361,9 @@ func (s *JobStore) migrate(ctx context.Context) error {
++	var historyColumn int
++	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('job_items') WHERE name='first_error_code'`).Scan(&historyColumn); err != nil {
++		return err
++	}
++	if historyColumn == 0 {
++		if _, err := s.db.ExecContext(ctx, `ALTER TABLE job_items ADD COLUMN first_error_code TEXT NOT NULL DEFAULT ''`); err != nil {
++			return err
++		}
++	}
+@@ -415 +424 @@ func (s *JobStore) migrate(ctx context.Context) error {
+-	return nil
++	return s.migrateItemStats(ctx)
+@@ -688,4 +697 @@ func (s *JobStore) Get(ctx context.Context, id string) (Job, error) {
+-	job, err := scanJob(s.db.QueryRowContext(ctx, jobSelect+` WHERE id = ? AND deleted_at IS NULL`, id))
+-	if errors.Is(err, sql.ErrNoRows) {
+-		return Job{}, ErrJobNotFound
+-	}
++	job, err := s.getJobHeader(ctx, id)
+@@ -697,0 +704,10 @@ func (s *JobStore) Get(ctx context.Context, id string) (Job, error) {
++// Lookups that need only a visible job or its immutable output root must not
++// read and unmarshal every track in a large playlist.
++func (s *JobStore) getJobHeader(ctx context.Context, id string) (Job, error) {
++	job, err := scanJob(s.db.QueryRowContext(ctx, jobSelect+` WHERE id = ? AND deleted_at IS NULL`, id))
++	if errors.Is(err, sql.ErrNoRows) {
++		return Job{}, ErrJobNotFound
++	}
++	return job, err
++}
++
+@@ -780,5 +796,3 @@ func (s *JobStore) ClaimNext(ctx context.Context) (*Job, error) {
+-	for index := range items {
+-		if items[index].Status == JobItemStatusQueued {
+-			retryItemIDs = append(retryItemIDs, items[index].ID)
+-			items[index].Status = JobItemStatusRunning
+-			items[index].UpdatedAt = now
++	for _, item := range items {
++		if item.Status == JobItemStatusQueued {
++			retryItemIDs = append(retryItemIDs, item.ID)
+@@ -795,8 +809,8 @@ func (s *JobStore) ClaimNext(ctx context.Context) (*Job, error) {
+-	for _, itemID := range retryItemIDs {
+-		for _, item := range items {
+-			if item.ID == itemID {
+-				if err := appendEventTx(ctx, tx, job.ID, EventTypeItem, item); err != nil {
+-					return nil, err
+-				}
+-				break
+-			}
++	for index := range items {
++		item := &items[index]
++		if item.Status != JobItemStatusQueued {
++			continue
++		}
++		item.Status, item.UpdatedAt = JobItemStatusRunning, now
++		if err := appendEventTx(ctx, tx, job.ID, EventTypeItem, *item); err != nil {
++			return nil, err
+@@ -834 +848 @@ func (s *JobStore) EventsAfter(ctx context.Context, jobID string, afterID int64)
+-	if _, err := s.Get(ctx, jobID); err != nil {
++	if _, err := s.getJobHeader(ctx, jobID); err != nil {
+@@ -982,0 +997,4 @@ func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
++	return s.retry(ctx, id, nil)
++}
++
++func (s *JobStore) retry(ctx context.Context, id string, expectedAttempt *int) (Job, error) {
+@@ -1004,0 +1023,11 @@ func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
++	// Recheck the bulk selection inside the same transaction as the mutation.
++	if expectedAttempt != nil {
++		if job.Attempt != *expectedAttempt || job.Status == JobStatusInterrupted || len(items) == 0 {
++			return Job{}, ErrJobNotRetryable
++		}
++		for _, item := range items {
++			if item.Status == JobItemStatusInterrupted {
++				return Job{}, ErrJobNotRetryable
++			}
++		}
++	}
+@@ -1009,0 +1039,3 @@ func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
++				if items[index].FirstErrorCode == "" {
++					items[index].FirstErrorCode = items[index].ErrorCode
++				}
+@@ -1022,0 +1055 @@ func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
++			first_error_code = CASE WHEN first_error_code='' THEN error_code ELSE first_error_code END,
+@@ -1255 +1288 @@ func (s *JobStore) RegisterOutput(ctx context.Context, jobID string, input JobFi
+-	job, err := s.Get(ctx, jobID)
++	job, err := s.getJobHeader(ctx, jobID)
+@@ -1448 +1481 @@ func (s *JobStore) ListFiles(ctx context.Context, jobID string) ([]JobFile, erro
+-	if _, err := s.Get(ctx, jobID); err != nil {
++	if _, err := s.getJobHeader(ctx, jobID); err != nil {
+@@ -1476 +1509 @@ func (s *JobStore) ListStoredFiles(ctx context.Context, jobID string) ([]storedJ
+-	if _, err := s.Get(ctx, jobID); err != nil {
++	if _, err := s.getJobHeader(ctx, jobID); err != nil {
+@@ -1740 +1773 @@ func (s *JobStore) UpsertItem(ctx context.Context, jobID string, input JobItemIn
+-		job, err := s.Get(ctx, jobID)
++		job, err := s.getJobHeader(ctx, jobID)
+@@ -1774,5 +1807,6 @@ func (s *JobStore) UpsertItem(ctx context.Context, jobID string, input JobItemIn
+-	items, err := loadJobItems(ctx, tx, jobID)
+-	if err != nil {
+-		return JobItem{}, err
+-	}
+-	if err := updateJobItemSummaryTx(ctx, tx, jobID, summarizeJobItems(items), now); err != nil {
++	// The item triggers maintain a per-job count of actual item rows, including
++	// the just-written transition. Do not add to jobs.total: legacy executors
++	// can publish aggregate totals without recording any corresponding items.
++	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET (total, succeeded, failed, skipped, unavailable) =
++		(SELECT item_count, succeeded, failed, skipped, unavailable FROM job_item_stats WHERE job_id = ?),
++		updated_at = ? WHERE id = ?`, jobID, unixNano(now), jobID); err != nil {
+@@ -1841,0 +1876,3 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
++		if item.Status == JobItemStatusFailed {
++			item.FirstErrorCode = item.ErrorCode
++		}
+@@ -1843,3 +1880,3 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
+-			id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing
+-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+-			item.ID, item.JobID, item.SourceID, item.Name, item.Status, item.Attempt, item.ErrorCode, item.ErrorMessage, item.RelativePath, unixNano(item.CreatedAt), unixNano(item.UpdatedAt), encodeTiming(item)); err != nil {
++			id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code
++		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
++			item.ID, item.JobID, item.SourceID, item.Name, item.Status, item.Attempt, item.ErrorCode, item.ErrorMessage, item.RelativePath, unixNano(item.CreatedAt), unixNano(item.UpdatedAt), encodeTiming(item), item.FirstErrorCode); err != nil {
+@@ -1861,0 +1899,3 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
++	if existing.FirstErrorCode == "" && input.Status == JobItemStatusFailed {
++		existing.FirstErrorCode = input.ErrorCode
++	}
+@@ -1868,2 +1908,2 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
+-		name = ?, status = ?, error_code = ?, error_message = ?, relative_path = ?, updated_at = ?, attempt = ?, timing = ? WHERE id = ?`,
+-		existing.Name, existing.Status, existing.ErrorCode, existing.ErrorMessage, existing.RelativePath, unixNano(existing.UpdatedAt), existing.Attempt, encodeTiming(existing), existing.ID); err != nil {
++		name = ?, status = ?, error_code = ?, error_message = ?, relative_path = ?, updated_at = ?, attempt = ?, timing = ?, first_error_code = ? WHERE id = ?`,
++		existing.Name, existing.Status, existing.ErrorCode, existing.ErrorMessage, existing.RelativePath, unixNano(existing.UpdatedAt), existing.Attempt, encodeTiming(existing), existing.FirstErrorCode, existing.ID); err != nil {
+@@ -1909,7 +1948,0 @@ func summarizeJobItems(items []JobItem) jobItemSummary {
+-func updateJobItemSummaryTx(ctx context.Context, tx *sql.Tx, jobID string, summary jobItemSummary, now time.Time) error {
+-	_, err := tx.ExecContext(ctx, `UPDATE jobs SET
+-		total = ?, succeeded = ?, failed = ?, skipped = ?, unavailable = ?, updated_at = ? WHERE id = ?`,
+-		summary.Total, summary.Succeeded, summary.Failed, summary.Skipped, summary.Unavailable, unixNano(now), jobID)
+-	return err
+-}
+-
+@@ -1965 +1998 @@ const jobSelect = `SELECT id, url, quality, existing_policy, status, attempt, to
+-const jobItemSelect = `SELECT id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing FROM job_items`
++const jobItemSelect = `SELECT id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code FROM job_items`
+@@ -1977 +2010 @@ type rowScanner interface{ Scan(...any) error }
+-func scanJob(scanner rowScanner) (Job, error) {
++func scanJob(scanner rowScanner, extra ...any) (Job, error) {
+@@ -1983 +2016 @@ func scanJob(scanner rowScanner) (Job, error) {
+-	err := scanner.Scan(
++	columns := []any{
+@@ -1988 +2021,2 @@ func scanJob(scanner rowScanner) (Job, error) {
+-	)
++	}
++	err := scanner.Scan(append(columns, extra...)...)
+@@ -2014 +2048 @@ func scanJobItem(scanner rowScanner) (JobItem, error) {
+-		&item.ErrorCode, &item.ErrorMessage, &item.RelativePath, &createdAt, &updatedAt, &timing,
++		&item.ErrorCode, &item.ErrorMessage, &item.RelativePath, &createdAt, &updatedAt, &timing, &item.FirstErrorCode,
+diff --git a/apple-music-downloader/jobs_summary.go b/apple-music-downloader/jobs_summary.go
+new file mode 100644
+index 0000000..819a137
+--- /dev/null
++++ b/apple-music-downloader/jobs_summary.go
+@@ -0,0 +1,240 @@
++package main
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"strconv"
++	"strings"
++
++	"github.com/Andrew05213/applemusic_downloader/internal/transfer"
++)
++
++type itemProblem struct {
++	ErrorCode    string `json:"errorCode,omitempty"`
++	ErrorMessage string `json:"errorMessage,omitempty"`
++}
++
++// Job totals are also used by non-itemized jobs; ItemCount specifically counts
++// durable detail rows. A revision is opaque to clients (not a JS timestamp).
++type JobSummary struct {
++	Job
++	ItemCount         int          `json:"itemCount"`
++	ItemsRevision     string       `json:"itemsRevision"`
++	WaitingForSession bool         `json:"waitingForSession"`
++	FirstFailedItem   *itemProblem `json:"firstFailedItem,omitempty"`
++}
++
++type displayItem struct {
++	FirstErrorCode string        `json:"firstErrorCode,omitempty"`
++	ID             string        `json:"id"`
++	SourceID       string        `json:"sourceId"`
++	Name           string        `json:"name"`
++	Status         JobItemStatus `json:"status"`
++	itemProblem
++}
++
++type JobItemsPage struct {
++	Items    []displayItem `json:"items"`
++	Total    int           `json:"total"`
++	Revision string        `json:"revision"`
++}
++
++// Pick the bounded job page first. Both per-job probes use partial indexes;
++// neither materializes track lists or diagnostic timing blobs.
++func (m *JobManager) ListSummaries(ctx context.Context, active bool, limit int) ([]JobSummary, error) {
++	jobs, _, err := m.SummaryPage(ctx, active, limit, 0, "")
++	return jobs, err
++}
++
++type retryTarget struct {
++	ID      string `json:"id"`
++	Attempt int    `json:"attempt"`
++}
++
++// A single SQLite statement fixes membership before the confirmation dialog.
++// Return no partial selection if a pathological queue exceeds the IPC budget.
++func (m *JobManager) RetryTargets(ctx context.Context) ([]retryTarget, error) {
++	const maxTargets = 10000
++	rows, err := m.store.db.QueryContext(ctx, `SELECT id,attempt FROM jobs
++		WHERE deleted_at IS NULL AND status IN ('partial','failed') AND failed>0
++		AND EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='failed')
++		AND NOT EXISTS (SELECT 1 FROM job_items i WHERE i.job_id=jobs.id AND i.status='interrupted')
++		ORDER BY created_at DESC,id DESC LIMIT ?`, maxTargets+1)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	targets := []retryTarget{}
++	for rows.Next() {
++		if len(targets) == maxTargets {
++			return nil, newInputError("too many retry targets")
++		}
++		var target retryTarget
++		if err := rows.Scan(&target.ID, &target.Attempt); err != nil {
++			return nil, err
++		}
++		targets = append(targets, target)
++	}
++	return targets, rows.Err()
++}
++
++func (m *JobManager) SummaryPage(ctx context.Context, active bool, limit, offset int, filter string) ([]JobSummary, bool, error) {
++	if offset < 0 || (active && filter != "") {
++		return nil, false, newInputError("invalid job page")
++	}
++	var condition string
++	switch filter {
++	case "":
++	case "active":
++		condition = " AND status IN ('queued','running','cancelling')"
++	case "partial", "failed", "succeeded", "interrupted", "cancelled":
++		condition = " AND status='" + filter + "'"
++	default:
++		return nil, false, newInputError("invalid job filter")
++	}
++	if limit < 1 || limit > 100 {
++		return nil, false, newInputError("summary limit must be between 1 and 100")
++	}
++	jobs, err := m.readSummaryPage(ctx, active, limit+1, offset, condition)
++	if len(jobs) > limit {
++		return jobs[:limit], true, err
++	}
++	return jobs, false, err
++}
++
++func (m *JobManager) readSummaryPage(ctx context.Context, active bool, limit, offset int, condition string) ([]JobSummary, error) {
++	where, order, pageOrder := " INDEXED BY jobs_visible_by_time WHERE deleted_at IS NULL", "created_at DESC, id DESC", "p.created_at DESC, p.id DESC"
++	if active {
++		where = " INDEXED BY jobs_active_by_time WHERE deleted_at IS NULL AND status IN ('queued','running','cancelling')"
++		order, pageOrder = "created_at, id", "p.created_at, p.id"
++	}
++	query := `SELECT p.*,COALESCE(s.item_count,0),COALESCE(s.revision,0),
++		p.status='running' AND EXISTS(SELECT 1 FROM job_items w WHERE w.job_id=p.id AND w.status='interrupted' AND w.error_code='session_verification_pending'),
++		f.error_code,f.error_message
++		FROM (` + jobSelect + where + condition + " ORDER BY " + order + ` LIMIT ? OFFSET ?) p
++		LEFT JOIN job_item_stats s ON s.job_id=p.id
++		LEFT JOIN job_items f ON f.id=(SELECT id FROM job_items e WHERE e.job_id=p.id AND e.status IN ('failed','unavailable') ORDER BY e.created_at,e.id LIMIT 1)
++		ORDER BY ` + pageOrder
++	tx, err := m.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
++	if err != nil {
++		return nil, err
++	}
++	defer rollback(tx)
++	rows, err := tx.QueryContext(ctx, query, limit, offset)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	result := make([]JobSummary, 0)
++	for rows.Next() {
++		var entry JobSummary
++		var rev int64
++		var code, message sql.NullString
++		entry.Job, err = scanJob(rows, &entry.ItemCount, &rev, &entry.WaitingForSession, &code, &message)
++		if err != nil {
++			return nil, err
++		}
++		entry.ItemsRevision = strconv.FormatInt(rev, 10)
++		if code.Valid {
++			entry.FirstFailedItem = &itemProblem{code.String, message.String}
++		}
++		result = append(result, entry)
++	}
++	if err := rows.Err(); err != nil {
++		return nil, err
++	}
++	if err := rows.Close(); err != nil {
++		return nil, err
++	}
++	for i := range result {
++		entry := &result[i]
++		entry.Job = m.withTelemetry(entry.Job)
++		if entry.Transfer != nil && len(entry.Transfer.Items) > 0 {
++			if err := filterTerminalProgress(ctx, tx, entry.ID, entry.Transfer); err != nil {
++				return nil, err
++			}
++		}
++	}
++	return result, tx.Commit()
++}
++
++// The meter can lag a committed terminal receipt by a tick. Probe only the
++// bounded set of current transfer IDs, not all completed songs in the job.
++func filterTerminalProgress(ctx context.Context, tx *sql.Tx, id string, value *JobTransfer) error {
++	args := make([]any, 1, len(value.Items)+1)
++	args[0] = id
++	for _, item := range value.Items {
++		args = append(args, item.SourceID)
++	}
++	rows, err := tx.QueryContext(ctx, `SELECT source_id FROM job_items WHERE job_id=? AND source_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(value.Items)), ",")+`) AND status NOT IN ('queued','running')`, args...)
++	if err != nil {
++		return err
++	}
++	defer rows.Close()
++	terminal := make(map[string]bool)
++	for rows.Next() {
++		var source string
++		if err := rows.Scan(&source); err != nil {
++			return err
++		}
++		terminal[source] = true
++	}
++	if err := rows.Err(); err != nil {
++		return err
++	}
++	if len(terminal) > 0 {
++		// withTelemetry copied the snapshot, not its shared slice.
++		live := make([]transfer.ItemProgress, 0, len(value.Items))
++		for _, item := range value.Items {
++			if !terminal[item.SourceID] {
++				live = append(live, item)
++			}
++		}
++		value.Items = live
++	}
++	return nil
++}
++
++func (m *JobManager) ItemPage(ctx context.Context, id string, offset, limit int) (JobItemsPage, error) {
++	var page JobItemsPage
++	if offset < 0 || limit < 1 || limit > 100 {
++		return page, newInputError("invalid item page offset or limit")
++	}
++	tx, err := m.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
++	if err != nil {
++		return page, err
++	}
++	defer rollback(tx)
++	var revision int64
++	err = tx.QueryRowContext(ctx, `SELECT COALESCE(s.item_count,0),COALESCE(s.revision,0) FROM jobs j LEFT JOIN job_item_stats s ON s.job_id=j.id WHERE j.id=? AND j.deleted_at IS NULL`, id).Scan(&page.Total, &revision)
++	if errors.Is(err, sql.ErrNoRows) {
++		return page, ErrJobNotFound
++	}
++	if err != nil {
++		return page, err
++	}
++	page.Revision = strconv.FormatInt(revision, 10)
++	page.Items = []displayItem{}
++	if offset < page.Total {
++		rows, err := tx.QueryContext(ctx, `SELECT id, source_id, name, status, error_code, error_message, first_error_code FROM job_items WHERE job_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`, id, limit, offset)
++		if err != nil {
++			return page, err
++		}
++		defer rows.Close()
++		for rows.Next() {
++			var item displayItem
++			if err := rows.Scan(&item.ID, &item.SourceID, &item.Name, &item.Status, &item.ErrorCode, &item.ErrorMessage, &item.FirstErrorCode); err != nil {
++				return page, err
++			}
++			page.Items = append(page.Items, item)
++		}
++		if err := rows.Err(); err != nil {
++			return page, err
++		}
++		if err := rows.Close(); err != nil {
++			return page, err
++		}
++	}
++	return page, tx.Commit()
++}
+diff --git a/apple-music-downloader/jobs_summary_test.go b/apple-music-downloader/jobs_summary_test.go
+new file mode 100644
+index 0000000..0951de4
+--- /dev/null
++++ b/apple-music-downloader/jobs_summary_test.go
+@@ -0,0 +1,315 @@
++package main
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"sort"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/Andrew05213/applemusic_downloader/internal/transfer"
++	"github.com/gorilla/mux"
++)
++
++func summaryAPI(t *testing.T) (*JobManager, *mux.Router, string) {
++	t.Helper()
++	store, id := summaryFixture(t)
++	m, err := NewJobManager(store, completedJobExecutor{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	router := mux.NewRouter()
++	RegisterJobRoutes(router, NewJobAPI(m, JobAPIDependencies{OutputDir: t.TempDir()}))
++	return m, router, id
++}
++
++func summaryGET(t *testing.T, router http.Handler, path string, code int, value any) []byte {
++	t.Helper()
++	res := httptest.NewRecorder()
++	router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
++	if res.Code != code {
++		t.Fatalf("GET %s: status %d want %d, body %s", path, res.Code, code, res.Body.String())
++	}
++	if value != nil {
++		if err := json.Unmarshal(res.Body.Bytes(), value); err != nil {
++			t.Fatalf("GET %s: %v", path, err)
++		}
++	}
++	return res.Body.Bytes()
++}
++
++func TestHistoryPagesAndGuardedRetry(t *testing.T) {
++	ctx := context.Background()
++	m, router, id := summaryAPI(t)
++	if _, err := m.store.ClaimNext(ctx); err != nil {
++		t.Fatal(err)
++	}
++	job, err := m.store.Complete(ctx, id, JobStatusPartial, JobResult{Total: 2, Succeeded: 1, Failed: 1, Items: []JobItemInput{
++		{SourceID: "successful", Status: JobItemStatusSucceeded},
++		{SourceID: "retry", Status: JobItemStatusFailed, ErrorCode: "manifest_failed"},
++	}}, "", "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	for i := 0; i < 101; i++ {
++		if _, err := m.store.Create(ctx, CreateJobsRequest{URLs: []string{"https://music.apple.com/us/album/example/" + strconv.Itoa(500+i)}}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	const path = "/api/v1/jobs?limit=30&summary=true"
++	var page struct {
++		Jobs    []JobSummary
++		HasMore bool
++	}
++	seen := map[string]bool{}
++	for offset := 0; offset <= 90; offset += 30 {
++		summaryGET(t, router, path+"&offset="+strconv.Itoa(offset), 200, &page)
++		if page.HasMore != (offset < 90) || len(page.Jobs) > 30 {
++			t.Fatalf("wrong page at %d", offset)
++		}
++		for _, j := range page.Jobs {
++			if seen[j.ID] {
++				t.Fatal("duplicate job")
++			}
++			seen[j.ID] = true
++		}
++	}
++	if len(seen) != 102 || !seen[id] {
++		t.Fatalf("lost history: %d", len(seen))
++	}
++	summaryGET(t, router, path+"&filter=partial", 200, &page)
++	if len(page.Jobs) != 1 || page.Jobs[0].ID != id || page.HasMore {
++		t.Fatal("failed to find older partial job")
++	}
++	const candidates = "/api/v1/jobs?retryTargets=true"
++	var snapshot struct{ Targets []retryTarget }
++	summaryGET(t, router, candidates, 200, &snapshot)
++	if len(snapshot.Targets) != 1 || snapshot.Targets[0] != (retryTarget{id, job.Attempt}) {
++		t.Fatal("incorrect retry selection")
++	}
++	for _, bad := range []string{"&offset=-1", "&offset=x", "&filter=bad", "&active=true&filter=failed"} {
++		summaryGET(t, router, path+bad, 400, nil)
++	}
++	if _, err := m.RetryFailedOnly(ctx, id, job.Attempt+1); !errors.Is(err, ErrJobNotRetryable) {
++		t.Fatalf("stale retry: %v", err)
++	}
++	retried, err := m.RetryFailedOnly(ctx, id, job.Attempt)
++	if err != nil || retried.Succeeded != 1 || retried.Failed != 0 {
++		t.Fatalf("retry: %+v %v", retried, err)
++	}
++	summaryGET(t, router, candidates, 200, &snapshot)
++	if len(snapshot.Targets) != 0 {
++		t.Fatal("selected active job twice")
++	}
++}
++
++func TestSummaryAPIProblemsTelemetryAndLegacyList(t *testing.T) {
++	ctx := context.Background()
++	m, router, id := summaryAPI(t)
++	if _, err := m.store.ClaimNext(ctx); err != nil {
++		t.Fatal(err)
++	}
++	put := func(input JobItemInput) {
++		t.Helper()
++		if _, err := m.store.UpsertItem(ctx, id, input); err != nil {
++			t.Fatal(err)
++		}
++	}
++	put(JobItemInput{SourceID: "done", Status: JobItemStatusSucceeded, Name: "detail-only-name", Timing: &transfer.TrackTiming{Fragments: 3, ReadMS: 123}})
++	put(JobItemInput{SourceID: "failed", Status: JobItemStatusFailed, ErrorCode: "first", ErrorMessage: "first failure"})
++	put(JobItemInput{SourceID: "unavailable", Status: JobItemStatusUnavailable, ErrorCode: "later"})
++	put(JobItemInput{SourceID: "wait", Status: JobItemStatusInterrupted, ErrorCode: "session_verification_pending"})
++	put(JobItemInput{SourceID: "running", Status: JobItemStatusRunning})
++	// Deterministic first problem even when host time has coarse resolution.
++	if _, err := m.store.db.Exec("UPDATE job_items SET created_at=0 WHERE job_id=? AND source_id='failed'", id); err != nil {
++		t.Fatal(err)
++	}
++	active := []transfer.ItemProgress{{SourceID: "done"}, {SourceID: "running"}, {SourceID: "failed"}, {SourceID: "unseen"}}
++	before := append([]transfer.ItemProgress(nil), active...)
++	m.telemetry = map[string]JobTransfer{id: {At: time.Now().UnixMilli(), Items: active, Phase: "downloading"}}
++	var result struct{ Jobs []JobSummary }
++	const summaryPath = "/api/v1/jobs?summary=true&active=true"
++	raw := summaryGET(t, router, summaryPath, 200, &result)
++	if len(result.Jobs) != 1 {
++		t.Fatalf("summary: %s", raw)
++	}
++	job := result.Jobs[0]
++	if job.ID != id || job.ItemCount != 5 || job.Total != 5 || job.Succeeded != 1 || job.Failed != 1 || job.Unavailable != 1 ||
++		!job.WaitingForSession || job.FirstFailedItem == nil || job.FirstFailedItem.ErrorCode != "first" || job.FirstFailedItem.ErrorMessage != "first failure" {
++		t.Fatalf("summary: %+v", job)
++	}
++	if len(job.Items) != 0 || bytes.Contains(raw, []byte("detail-only-name")) || bytes.Contains(raw, []byte("timing")) {
++		t.Fatalf("summary contained a track or diagnostic blob: %s", raw)
++	}
++	if job.Transfer == nil || len(job.Transfer.Items) != 2 || job.Transfer.Items[0].SourceID != "running" || job.Transfer.Items[1].SourceID != "unseen" {
++		t.Fatalf("stale/completed live entries: %+v", job.Transfer)
++	}
++	if !reflect.DeepEqual(m.telemetry[id].Items, before) || !reflect.DeepEqual(active, before) {
++		t.Fatalf("read mutated shared telemetry: %+v", active)
++	}
++	for _, path := range []string{"/api/v1/jobs", "/api/v1/jobs?summary=false"} {
++		var full struct{ Jobs []Job }
++		body := summaryGET(t, router, path, 200, &full)
++		if len(full.Jobs) != 1 || len(full.Jobs[0].Items) != 5 || !bytes.Contains(body, []byte("detail-only-name")) || !bytes.Contains(body, []byte("timing")) {
++			t.Fatalf("legacy response lost item details: %s", body)
++		}
++	}
++	put(JobItemInput{SourceID: "failed", Status: JobItemStatusSucceeded})
++	put(JobItemInput{SourceID: "wait", Status: JobItemStatusRunning})
++	summaryGET(t, router, summaryPath, 200, &result)
++	if next := result.Jobs[0]; next.WaitingForSession || next.ItemsRevision == job.ItemsRevision || next.ItemCount != 5 || next.FirstFailedItem == nil || next.FirstFailedItem.ErrorCode != "later" {
++		t.Fatalf("stale summary: %+v", next)
++	}
++	if _, err := m.store.Complete(ctx, id, JobStatusPartial, JobResult{}, "", ""); err != nil {
++		t.Fatal(err)
++	}
++	summaryGET(t, router, summaryPath, 200, &result)
++	if len(result.Jobs) != 0 {
++		t.Fatal("terminal job in active list")
++	}
++	summaryGET(t, router, "/api/v1/jobs?summary=true", 200, &result)
++	if len(result.Jobs) != 1 || result.Jobs[0].WaitingForSession || result.Jobs[0].Transfer != nil {
++		t.Fatalf("terminal job has live state: %+v", result.Jobs)
++	}
++}
++
++func TestItemPageBoundsOrderRevisionAndVisibility(t *testing.T) {
++	m, router, id := summaryAPI(t)
++	ctx := context.Background()
++	path := "/api/v1/jobs/" + id + "/items"
++	page := func(query string) JobItemsPage {
++		t.Helper()
++		var result JobItemsPage
++		body := summaryGET(t, router, path+query, 200, &result)
++		for _, key := range []string{`"timing"`, `"relativePath"`, `"attempt"`} {
++			if bytes.Contains(body, []byte(key)) {
++				t.Fatalf("detail page leaked non-display field %s", key)
++			}
++		}
++		return result
++	}
++	if empty := page(""); empty.Items == nil || len(empty.Items) != 0 || empty.Revision != "0" || empty.Total != 0 {
++		t.Fatalf("empty page: %+v", empty)
++	}
++	for _, bad := range []string{"?limit=0", "?limit=101", "?offset=-1", "?offset=abc", "?limit=", "?limit=1e2", "?offset=999999999999999999999"} {
++		summaryGET(t, router, path+bad, 400, nil)
++	}
++	summaryGET(t, router, "/api/v1/jobs?summary=wrong", 400, nil)
++	summaryGET(t, router, "/api/v1/jobs?summary=true&limit=101", 400, nil)
++	summaryGET(t, router, "/api/v1/jobs/missing/items", 404, nil)
++
++	var ids []string
++	for i := 0; i < 103; i++ {
++		item, err := m.store.UpsertItem(ctx, id, JobItemInput{
++			SourceID: strconv.Itoa(i), Name: fmt.Sprintf("song %d", i), Status: JobItemStatusRunning,
++			Timing: &transfer.TrackTiming{Fragments: 3}, RelativePath: "not-for-display.m4a",
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		ids = append(ids, item.ID)
++	}
++	if _, err := m.store.db.Exec("UPDATE job_items SET created_at=1 WHERE job_id=?", id); err != nil {
++		t.Fatal(err)
++	}
++	sort.Strings(ids)
++	if first := page(""); len(first.Items) != 50 || first.Total != 103 {
++		t.Fatalf("default page:%d/%d", len(first.Items), first.Total)
++	}
++	head, tail := page("?offset=0&limit=100"), page("?offset=100&limit=100")
++	if len(head.Items) != 100 || len(tail.Items) != 3 || head.Revision == "0" || head.Revision != tail.Revision || head.Total != 103 || tail.Total != 103 {
++		t.Fatalf("bad boundaries: %d/%d totals:%d/%d", len(head.Items), len(tail.Items), head.Total, tail.Total)
++	}
++	for i, item := range append(head.Items, tail.Items...) {
++		if item.ID != ids[i] {
++			t.Fatalf("page order at %d: %s want %s", i, item.ID, ids[i])
++		}
++	}
++	if beyond := page("?offset=103"); beyond.Items == nil || len(beyond.Items) != 0 || beyond.Total != 103 || beyond.Revision != head.Revision {
++		t.Fatalf("past-end page: %+v", beyond)
++	}
++	if _, err := m.store.UpsertItem(ctx, id, JobItemInput{SourceID: head.Items[0].SourceID, Name: "renamed", Status: JobItemStatusRunning}); err != nil {
++		t.Fatal(err)
++	}
++	newPage := page("?limit=1")
++	summaries, err := m.ListSummaries(ctx, false, 1)
++	if err != nil || len(summaries) != 1 || summaries[0].ItemsRevision != newPage.Revision || newPage.Revision == head.Revision || newPage.Items[0].ID != ids[0] || newPage.Items[0].Name != "renamed" {
++		t.Fatalf("revision/name mismatch: %+v, %+v, %v", newPage, summaries, err)
++	}
++	if _, err := m.store.db.Exec("UPDATE jobs SET deleted_at=1 WHERE id=?", id); err != nil {
++		t.Fatal(err)
++	}
++	summaryGET(t, router, path, 404, nil)
++	hidden := summaryGET(t, router, "/api/v1/jobs?summary=true", 200, nil)
++	if bytes.Contains(hidden, []byte(id)) {
++		t.Fatalf("soft-deleted job visible: %s", hidden)
++	}
++}
++
++func TestSummaryQueriesUsePartialIndexes(t *testing.T) {
++	store, id := summaryFixture(t)
++	for _, probe := range []struct {
++		sql, index string
++		arg        any
++	}{
++		{"SELECT id FROM job_items WHERE job_id=? AND status IN ('failed','unavailable') ORDER BY created_at,id LIMIT 1", "job_items_first_problem", id},
++		{"SELECT 1 FROM job_items WHERE job_id=? AND status='interrupted' AND error_code='session_verification_pending'", "job_items_waiting", id},
++		{jobSelect + " INDEXED BY jobs_visible_by_time WHERE deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT ?", "jobs_visible_by_time", 50},
++		{jobSelect + " INDEXED BY jobs_active_by_time WHERE deleted_at IS NULL AND status IN ('queued','running','cancelling') ORDER BY created_at,id LIMIT ?", "jobs_active_by_time", 50},
++	} {
++		rows, err := store.db.Query("EXPLAIN QUERY PLAN "+probe.sql, probe.arg)
++		if err != nil {
++			t.Fatal(err)
++		}
++		var plan string
++		for rows.Next() {
++			var step, parent, unused int
++			var detail string
++			if err := rows.Scan(&step, &parent, &unused, &detail); err != nil {
++				rows.Close()
++				t.Fatal(err)
++			}
++			plan += detail + "\n"
++		}
++		err = rows.Err()
++		rows.Close()
++		if err != nil || !strings.Contains(plan, probe.index) || strings.Contains(plan, "USE TEMP B-TREE") {
++			t.Fatalf("%s: %s, %v", probe.index, plan, err)
++		}
++	}
++}
++
++func TestSummaryManagerBoundsAndLegacyAggregate(t *testing.T) {
++	m, _, id := summaryAPI(t)
++	ctx := context.Background()
++	for _, limit := range []int{-1, 0, 101} {
++		var invalid inputError
++		if _, err := m.ListSummaries(ctx, false, limit); !errors.As(err, &invalid) {
++			t.Errorf("summary limit %d: %v", limit, err)
++		}
++	}
++	for _, bounds := range [][2]int{{-1, 1}, {0, 0}, {0, -1}, {0, 101}} {
++		var invalid inputError
++		if _, err := m.ItemPage(ctx, id, bounds[0], bounds[1]); !errors.As(err, &invalid) {
++			t.Errorf("page bounds %v: %v", bounds, err)
++		}
++	}
++	if _, err := m.store.Complete(ctx, id, JobStatusSucceeded, JobResult{Total: 17, Succeeded: 17}, "", ""); err != nil {
++		t.Fatal(err)
++	}
++	summaries, err := m.ListSummaries(ctx, false, 10)
++	if err != nil || len(summaries) != 1 {
++		t.Fatalf("missing job: %v", err)
++	}
++	if s := summaries[0]; s.Total != 17 || s.Succeeded != 17 || s.ItemCount != 0 || s.ItemsRevision != "0" || s.WaitingForSession || s.FirstFailedItem != nil {
++		t.Fatalf("aggregate-only job incorrectly turned into item rows: %+v", s)
++	}
++}
+diff --git a/apple-music-downloader/jobs_types.go b/apple-music-downloader/jobs_types.go
+index e40f18b..19fd8a8 100644
+--- a/apple-music-downloader/jobs_types.go
++++ b/apple-music-downloader/jobs_types.go
+@@ -188,12 +188,13 @@ type JobItem struct {
+-	Timing       *transfer.TrackTiming `json:"timing,omitempty"`
+-	ID           string                `json:"id"`
+-	JobID        string                `json:"jobId"`
+-	SourceID     string                `json:"sourceId"`
+-	Name         string                `json:"name,omitempty"`
+-	Status       JobItemStatus         `json:"status"`
+-	Attempt      int                   `json:"attempt"`
+-	ErrorCode    string                `json:"errorCode,omitempty"`
+-	ErrorMessage string                `json:"errorMessage,omitempty"`
+-	RelativePath string                `json:"relativePath,omitempty"`
+-	CreatedAt    time.Time             `json:"createdAt"`
+-	UpdatedAt    time.Time             `json:"updatedAt"`
++	FirstErrorCode string                `json:"firstErrorCode,omitempty"`
++	Timing         *transfer.TrackTiming `json:"timing,omitempty"`
++	ID             string                `json:"id"`
++	JobID          string                `json:"jobId"`
++	SourceID       string                `json:"sourceId"`
++	Name           string                `json:"name,omitempty"`
++	Status         JobItemStatus         `json:"status"`
++	Attempt        int                   `json:"attempt"`
++	ErrorCode      string                `json:"errorCode,omitempty"`
++	ErrorMessage   string                `json:"errorMessage,omitempty"`
++	RelativePath   string                `json:"relativePath,omitempty"`
++	CreatedAt      time.Time             `json:"createdAt"`
++	UpdatedAt      time.Time             `json:"updatedAt"`
+diff --git a/apple-music-downloader/native_player_lyrics.go b/apple-music-downloader/native_player_lyrics.go
+new file mode 100644
+index 0000000..b3b5a3c
+--- /dev/null
++++ b/apple-music-downloader/native_player_lyrics.go
+@@ -0,0 +1,265 @@
++package main
++
++import (
++	"context"
++	"encoding/xml"
++	"errors"
++	"io"
++	"math"
++	"net/http"
++	"strconv"
++	"strings"
++	"time"
++	"unicode"
++
++	"github.com/Andrew05213/applemusic_downloader/utils/lyrics"
++	"github.com/gorilla/mux"
++)
++
++type playerWord struct {
++	Start int64  `json:"start"`
++	End   int64  `json:"end"`
++	Text  string `json:"text"`
++}
++
++type playerLine struct {
++	Start int64        `json:"start"` // milliseconds; -1 if the source is untimed
++	End   int64        `json:"end,omitempty"`
++	Text  string       `json:"text"`
++	Words []playerWord `json:"words,omitempty"`
++}
++
++func playerTime(value string) int64 {
++	value = strings.TrimSpace(value)
++	scale := 1000.0
++	if strings.HasSuffix(value, "ms") {
++		scale = 1
++		value = strings.TrimSuffix(value, "ms")
++	} else {
++		value = strings.TrimSuffix(value, "s")
++	}
++	parts := strings.Split(value, ":")
++	if len(parts) > 3 {
++		return -1
++	}
++	total := 0.0
++	for i, part := range parts {
++		n, err := strconv.ParseFloat(part, 64)
++		if err != nil || math.IsNaN(n) || n < 0 || n > 86400000 || (i > 0 && n >= 60) {
++			return -1
++		}
++		total = total*60 + n
++	}
++	if total*scale > 86400000 {
++		return -1
++	}
++	return int64(math.Round(total * scale))
++}
++
++func playerRange(attrs []xml.Attr) (int64, int64) {
++	start, end := int64(-1), int64(-1)
++	for _, a := range attrs {
++		switch a.Name.Local {
++		case "begin":
++			start = playerTime(a.Value)
++		case "end":
++			end = playerTime(a.Value)
++		}
++	}
++	return start, end
++}
++
++// Keep whitespace between words and untimed punctuation without manufacturing
++// timestamps. Invalid or overlapping syllables degrade to line sync.
++func playerLines(ttml string) ([]playerLine, error) {
++	d := xml.NewDecoder(strings.NewReader(ttml))
++	var lines []playerLine
++	var text strings.Builder
++	var line *playerLine
++	var spans []playerWord
++	var body, space bool
++	var units int
++	limit := errors.New("lyrics_limit")
++	for {
++		t, err := d.Token()
++		if err == io.EOF {
++			return lines, nil
++		}
++		if err != nil {
++			return nil, err
++		}
++		switch v := t.(type) {
++		case xml.StartElement:
++			switch v.Name.Local {
++			case "body":
++				body = true
++			case "p":
++				if !body {
++					continue
++				}
++				if line != nil {
++					return nil, errors.New("lyrics_nested_line")
++				}
++				start, end := playerRange(v.Attr)
++				line = &playerLine{Start: start, End: end}
++				spans = nil
++				text.Reset()
++				space = false
++			case "br":
++				space = true
++			case "span":
++				if line == nil {
++					continue
++				}
++				if len(spans) >= 32 {
++					return nil, limit
++				}
++				start, end := playerRange(v.Attr)
++				if start < 0 && len(spans) > 0 {
++					spans = append(spans, spans[len(spans)-1])
++				} else {
++					spans = append(spans, playerWord{Start: start, End: end})
++				}
++			}
++		case xml.CharData:
++			if line == nil {
++				continue
++			}
++			word := playerWord{Start: -1, End: -1}
++			if len(spans) > 0 {
++				word = spans[len(spans)-1]
++			}
++			n := line.Words
++			if len(n) == 0 || n[len(n)-1].Start != word.Start || n[len(n)-1].End != word.End {
++				if len(n) >= 512 {
++					return nil, limit
++				}
++				line.Words = append(n, word)
++			}
++			w := &line.Words[len(line.Words)-1]
++			var part strings.Builder
++			for _, r := range string(v) {
++				if unicode.IsSpace(r) {
++					space = text.Len()+part.Len() > 0
++					continue
++				}
++				if space {
++					part.WriteByte(' ')
++					space = false
++				}
++				part.WriteRune(r)
++			}
++			text.WriteString(part.String())
++			if text.Len() > 8192 {
++				return nil, limit
++			}
++			w.Text += part.String()
++		case xml.EndElement:
++			switch v.Name.Local {
++			case "body":
++				body = false
++			case "span":
++				if len(spans) > 0 {
++					spans = spans[:len(spans)-1]
++				}
++			case "p":
++				if line == nil {
++					continue
++				}
++				line.Text = text.String()
++				if line.Text != "" {
++					line.normalizeWords()
++					units += len(line.Words)
++					if units > 16000 || len(lines) >= 2500 {
++						return nil, limit
++					}
++					lines = append(lines, *line)
++				}
++				line = nil
++			}
++		}
++	}
++}
++
++func (l *playerLine) normalizeWords() {
++	valid := true
++	last := int64(-1)
++	parts := l.Words[:0]
++	for _, w := range l.Words {
++		if w.Text == "" {
++			continue
++		}
++		if w.Start >= 0 {
++			if l.Start < 0 {
++				l.Start = w.Start
++			}
++			if w.Start < last || w.Start < l.Start || w.End <= w.Start || (l.End > l.Start && w.End > l.End) {
++				valid = false
++			}
++			last = w.End
++		}
++		parts = append(parts, w)
++	}
++	l.Words = nil
++	if valid && last >= 0 {
++		l.Words = parts
++		if l.End <= l.Start {
++			l.End = last
++		}
++	}
++	if l.End <= l.Start || l.Start < 0 {
++		l.End = 0
++	}
++}
++
++func fetchPlayerLines(ctx context.Context, fetch func(context.Context, string) (string, error)) []playerLine {
++	// Keep the ordinary lyrics request within the original overall deadline.
++	first, cancel := context.WithTimeout(ctx, 4*time.Second)
++	raw, err := fetch(first, "syllable-lyrics")
++	cancel()
++	if ctx.Err() != nil {
++		return nil
++	}
++	if err == nil {
++		if rows, e := playerLines(raw); e == nil && len(rows) > 0 {
++			return rows
++		}
++	} else {
++		var status *lyrics.HTTPStatusError
++		if errors.As(err, &status) && (status.StatusCode == 401 || status.StatusCode == 403 || status.StatusCode == 429) {
++			return nil
++		}
++	}
++	raw, err = fetch(ctx, "lyrics")
++	if err != nil {
++		return nil
++	}
++	rows, _ := playerLines(raw)
++	return rows
++}
++
++func (n *nativeDesktop) playerLyrics(w http.ResponseWriter, r *http.Request) {
++	w.Header().Set("Cache-Control", "no-store")
++	if n.isolated || r.URL.RawQuery != "" || !n.control.Snapshot().SessionVerified {
++		w.WriteHeader(http.StatusNoContent)
++		return
++	}
++	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
++	defer cancel()
++	creds, err := n.credentials(ctx)
++	if err != nil {
++		w.WriteHeader(http.StatusNoContent)
++		return
++	}
++	p := mux.Vars(r)
++	client := lyrics.NewClient(legacyNetworkHTTPClient)
++	client.MaxResponseBytes = 2 << 20
++	lines := fetchPlayerLines(ctx, func(request context.Context, kind string) (string, error) {
++		return client.Get(request, p["region"], p["id"], kind, "", "ttml", creds.AuthorizationToken, creds.MediaUserToken)
++	})
++	if len(lines) == 0 {
++		w.WriteHeader(http.StatusNoContent)
++		return
++	}
++	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
++}
+diff --git a/apple-music-downloader/native_player_lyrics_test.go b/apple-music-downloader/native_player_lyrics_test.go
+new file mode 100644
+index 0000000..77f7e30
+--- /dev/null
++++ b/apple-music-downloader/native_player_lyrics_test.go
+@@ -0,0 +1,56 @@
++package main
++
++import (
++	"context"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/Andrew05213/applemusic_downloader/utils/lyrics"
++)
++
++func TestNativePlayerLyrics(t *testing.T) {
++	raw := `<tt><head><p>ignore</p></head><body><div><p begin="00:04.125">声<span>音</span></p><p><span begin="1:02:01.1">Light</span> &amp; dark</p><p begin="12.4s">line</p><p begin="1500ms">ms</p><p>plain</p></div></body></tt>`
++	got, err := playerLines(raw)
++	want := []playerLine{{Start: 4125, Text: "声音"}, {Start: 3721100, Text: "Light & dark"}, {Start: 12400, Text: "line"}, {Start: 1500, Text: "ms"}, {Start: -1, Text: "plain"}}
++	if err != nil || !reflect.DeepEqual(got, want) {
++		t.Fatalf("%+v %v", got, err)
++	}
++	for _, v := range []string{"NaN", "00:60", "-1", "Inf", "1x"} {
++		if playerTime(v) != -1 {
++			t.Fatal(v)
++		}
++	}
++	for _, v := range []string{"<body><p>bad", "<body><p>" + strings.Repeat("x", 8193) + "</p></body>"} {
++		if _, err := playerLines(v); err == nil {
++			t.Fatal("expected rejection")
++		}
++	}
++}
++
++func TestNativePlayerSyllables(t *testing.T) {
++	rows, err := playerLines(`<tt><body><p begin="1s" end="4s"><span begin="1.2s" end="1.5s">你</span><span begin="1.5s" end="2s">好</span>， <span begin="2s" end="3.8s">li<span>ght</span></span>!</p><p><span begin="5s" end="6s">夜</span></p><p begin="7s"><span begin="7s" end="7.8s">A</span><span begin="7.5s" end="8s">B</span></p></body></tt>`)
++	if err != nil || len(rows) != 3 {
++		t.Fatal(err)
++	}
++	want := []playerWord{{1200, 1500, "你"}, {1500, 2000, "好"}, {-1, -1, "，"}, {2000, 3800, " light"}, {-1, -1, "!"}}
++	if !reflect.DeepEqual(rows[0].Words, want) || rows[0].Text != "你好， light!" || rows[0].End != 4000 || rows[1].Start != 5000 || rows[1].End != 6000 || rows[2].Words != nil || rows[2].Text != "AB" {
++		t.Fatalf("%+v", rows)
++	}
++}
++
++func TestNativePlayerLyricFallback(t *testing.T) {
++	for _, status := range []int{200, 404, 401, 403, 429} {
++		var calls []string
++		rows := fetchPlayerLines(context.Background(), func(_ context.Context, kind string) (string, error) {
++			calls = append(calls, kind)
++			if kind == "syllable-lyrics" && status != 200 {
++				return "", &lyrics.HTTPStatusError{StatusCode: status}
++			}
++			return "<body><p>plain</p></body>", nil
++		})
++		if calls[0] != "syllable-lyrics" || (len(calls) > 1) != (status == 404) || (status == 404 && calls[1] != "lyrics") || (len(rows) > 0) != (status == 200 || status == 404) {
++			t.Fatalf("%d %v", status, calls)
++		}
++	}
++}

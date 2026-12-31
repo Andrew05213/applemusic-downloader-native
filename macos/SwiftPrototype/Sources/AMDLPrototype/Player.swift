@@ -1,4 +1,5 @@
 import AVFoundation
+import SignalMeter
 import Combine
 import Foundation
 
@@ -21,6 +22,31 @@ final class Player: ObservableObject {
     private var playbackToken = UUID()
     private var fullAttempted = false
     private var audio = AVPlayer()
+    private var meter: SignalMeter?
+    private var meterTask: Task<Void, Never>?
+    private var envelope: [Float] = []
+    var level: Double? {
+        let index = Int(position * 20)
+        if envelope.indices.contains(index) { return Double(envelope[index]) }
+        return meter.map { Double($0.level) }
+    }
+
+    private func observeLevel(_ item: AVPlayerItem, file: Bool, source: URL) {
+        if !file {
+            if let data = try? Data(contentsOf: source.appendingPathComponent("levels.json")) {
+                envelope = (try? JSONDecoder().decode([Float].self, from: data)) ?? []
+            }
+            return
+        }
+        guard source.pathExtension.lowercased() != "m3u8" else { return }
+        meterTask = Task { [weak self, weak item] in
+            guard let item, let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
+                  !Task.isCancelled, self?.audio.currentItem === item else { return }
+            let tap = SignalMeter()
+            tap.observe(item, track: track)
+            self?.meter = tap
+        }
+    }
     static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
     static func rateLabel(_ rate: Float) -> String {
         String(format: "%g×", Double(rate))
@@ -104,6 +130,7 @@ final class Player: ObservableObject {
                             if self?.audio.currentItem === item { self?.ended = true }
                         }
                         audio.replaceCurrentItem(with: item)
+                        observeLevel(item, file: file, source: directory)
                     }
                     if let source, served != source.served { served = source.served }
                     if let item = audio.currentItem {
@@ -287,6 +314,10 @@ final class Player: ObservableObject {
     }
 
     func close() {
+        meterTask?.cancel()
+        meterTask = nil
+        meter = nil
+        envelope.removeAll()
         playbackToken = UUID()
         loop?.cancel()
         loop = nil

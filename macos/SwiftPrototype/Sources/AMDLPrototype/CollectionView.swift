@@ -58,7 +58,7 @@ struct CollectionView: View {
             let showCredits = list.contains { $0.credit != list.first?.credit }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if library.page == .music {
+                    if library.page == .music && !list.contains(where: { $0.local }) {
                         album(side, list).padding(.bottom, 18)
                     } else {
                         HStack {

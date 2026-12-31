@@ -271,16 +271,14 @@ private struct SearchView: View {
 private struct QueueView: View {
     @ObservedObject var online: Online
     @EnvironmentObject private var settings: PreferencesStore
-    @State private var filter = 0
+    @State private var creatingVisible = true
     @State private var target: QueueEntry?
     @State private var urlText = ""
     @State private var quality = "alac"
     @State private var existingPolicy = "skip"
     @State private var notice = ""
     @State private var noticeIsError = false
-    private var entries: [QueueEntry] {
-        online.jobs.filter { filter == 0 || (filter == 1 ? $0.active : !$0.active) }
-    }
+    private var entries: [QueueEntry] { online.jobs }
     private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private var request: CreateJobRequest {
         CreateJobRequest(urlText: urlText, quality: quality, existingPolicy: existingPolicy)
@@ -311,6 +309,7 @@ private struct QueueView: View {
 
     var body: some View {
         Group {
+            if !online.jobNotice.isEmpty { Text(online.jobNotice).foregroundStyle(.secondary).lineLimit(2) }
             if let job = online.selectedJob {
                 DownloadDetailView(online: online, initial: job)
             } else {
@@ -318,6 +317,7 @@ private struct QueueView: View {
             }
         }
         .onAppear {
+            if !online.jobs.isEmpty { creatingVisible = false }
             if DownloadChoice.qualities.contains(where: { $0.id == settings.saved.quality }) {
                 quality = settings.saved.quality
             }
@@ -342,15 +342,14 @@ private struct QueueView: View {
 
     private var queueList: some View {
         VStack(alignment: .leading, spacing: 12) {
-            creator
+            DisclosureGroup(isExpanded: $creatingVisible) {
+                creator
+            } label: {
+                Label("新建下载任务", systemImage: "plus.circle").font(.system(size: 17, weight: .semibold))
+            }
             Divider()
             HStack {
-                Picker("任务", selection: $filter) {
-                    Text("全部").tag(0)
-                    Text("进行中").tag(1)
-                    Text("已结束").tag(2)
-                }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 255)
-                Spacer()
+                HistoryControls(online: online)
                 if online.refreshing { ProgressView().controlSize(.small) }
                 Button {
                     Task {
@@ -361,7 +360,7 @@ private struct QueueView: View {
                     Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                         .frame(width: 32, height: 32).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(online.refreshing || online.creating)
-                    .help("刷新最近 50 条任务，每秒自动更新")
+                    .help("刷新当前页")
             }
             Divider()
             if !online.jobError.isEmpty {
@@ -391,12 +390,12 @@ private struct QueueView: View {
         let progress = entry.progress(at: now)
         let progressText: String
         if progress.known {
-            progressText = progress.percent + "%"
+            progressText = entry.label + " · " + progress.percent + "%"
         } else {
             progressText = "\(entry.label) · \(entry.done)/\(entry.total)"
         }
         let barValue = progress.known ? progress.value : Double(progress.done)
-        let barColor: Color = entry.active ? .rose : .green
+        let barColor: Color = entry.active ? .rose : (entry.status == "succeeded" ? .green : .orange)
         let speedText = entry.realtimeSpeed(at: now) ?? "—"
         let phaseText = entry.phaseLabel(at: now)
         return HStack(spacing: 12) {
@@ -406,7 +405,7 @@ private struct QueueView: View {
                         .font(.title2).foregroundStyle(entry.active ? Color.rose : Color.secondary)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
-                            Text(entry.heading).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            Text(online.heading(entry)).font(.system(size: 14, weight: .medium)).lineLimit(1)
                             Spacer(minLength: 4)
                             Text(progressText)
                                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
@@ -426,6 +425,7 @@ private struct QueueView: View {
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help("查看任务详情、实时速度和曲目明细")
+            JobCommands(online: online, job: entry)
             if entry.canCancel {
                 Button("取消任务") { target = entry }
                     .controlSize(.small).disabled(online.cancelling != nil || online.refreshing)
@@ -436,7 +436,7 @@ private struct QueueView: View {
     private var creator: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("新建下载任务").font(.system(size: 18, weight: .semibold))
+                Text("Apple Music 链接").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 Text("最多 100 个链接").font(.system(size: 12)).foregroundStyle(.secondary)
             }

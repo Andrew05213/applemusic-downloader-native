@@ -998,10 +998,11 @@ diff --git a/apple-music-downloader/native_desktop.go b/apple-music-downloader/n
 index 339d843..defbaa3 100644
 --- a/apple-music-downloader/native_desktop.go
 +++ b/apple-music-downloader/native_desktop.go
-@@ -175,6 +175,8 @@ func (n *nativeDesktop) routes(capability string) *mux.Router {
+@@ -175,6 +175,9 @@ func (n *nativeDesktop) routes(capability string) *mux.Router {
  		},
  	})
  	RegisterCatalogRoutes(router, catalog)
++	router.HandleFunc("/api/native/lyrics/{region:[a-z]{2}}/{id:[1-9][0-9]{0,19}}", n.playerLyrics).Methods(http.MethodGet)
 +	router.HandleFunc("/api/native/motion-cover/{region:[a-z]{2}}/{kind:albums|playlists|songs}/{id:[A-Za-z0-9._-]+}",
 +		n.motionCoverHandler(catalog)).Methods(http.MethodGet)
  	n.playback.open = func(ctx context.Context, id, region string) (playbackSource, error) {

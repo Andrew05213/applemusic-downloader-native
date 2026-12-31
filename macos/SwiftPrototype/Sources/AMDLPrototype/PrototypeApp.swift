@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             player.load(Self.fixture, silent: true)
             Task { await Smoke.run(service: service, player: player, resources: Self.resources, library: library) }
         } else {
-            library.select(library.current, list: library.tracks, play: false)
+            library.restore(service.profile)
             service.start(resources: Self.resources)
         }
     }
@@ -38,9 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        library.saveState()
         player.close()
-        guard service.running else { return .terminateNow }
         service.stop()
+        guard service.running else { return .terminateNow }
         Task {
             while service.running { try? await Task.sleep(nanoseconds: 100_000_000) }
             sender.reply(toApplicationShouldTerminate: true)
@@ -59,7 +60,7 @@ private struct Dashboard: View {
     var body: some View {
         Group {
             if library.expanded {
-                NowPlaying(library: library, player: player)
+                NowPlaying(library: library, player: player, api: service.snapshot?.session.state == "authenticated" ? service.online?.api : nil)
             } else {
                 HStack(spacing: 0) {
                     if library.sidebar { Sidebar(library: library, service: service) }
@@ -77,6 +78,7 @@ private struct Dashboard: View {
             if let online = service.online {
                 PlaylistSync(online: online, library: library, store: online.playlists)
                     .id(ObjectIdentifier(online))
+                    .task { await online.monitor() }
             }
         }
         .onChange(of: service.online == nil) { _, offline in
@@ -92,13 +94,15 @@ private struct Dashboard: View {
         .ignoresSafeArea()
         .tint(Color.rose)
         .preferredColorScheme(library.dark.map { $0 ? .dark : .light })
+        .onChange(of: player.speed) { _, _ in library.scheduleSave() }
+        .onChange(of: player.volume) { _, _ in library.scheduleSave() }
         .onChange(of: player.playing) { _, playing in
             if playing && !player.ended { library.recordPlay() }
         }
         .onChange(of: player.ended) { _, ended in
             if ended && !CommandLine.arguments.contains("--smoke") { library.move(1, automatic: true) }
         }
-        .alert("打开音频", isPresented: Binding(get: { !library.importNotice.isEmpty },
+        .alert("本地音乐", isPresented: Binding(get: { !library.importNotice.isEmpty },
                                                set: { if !$0 { library.importNotice = "" } })) {
             Button("好") { library.importNotice = "" }
         } message: { Text(library.importNotice) }
@@ -113,18 +117,7 @@ private struct Dashboard: View {
                 OnlinePage(online: online, library: library, player: player)
                     .id(ObjectIdentifier(online))
             } else {
-                ContentUnavailableView {
-                    Label(library.page.rawValue, systemImage: library.page.icon)
-                } description: {
-                    if let failure = service.failure { Text(failure) }
-                    else if service.running { Text(service.status) }
-                } actions: {
-                    if service.running { ProgressView().controlSize(.small) }
-                    else {
-                        Button("启动本地服务") { service.start(resources: AppDelegate.resources) }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
+                StartupView(service: service, library: library)
             }
         default: CollectionView(library: library, player: player)
         }
@@ -151,7 +144,8 @@ private struct Chrome: View {
             }.padding(.horizontal, 3).nativeGlass()
             Spacer()
             if let online = service.online { PlaylistPreviewBadge(store: online.playlists) }
-            Button { library.page = .downloads } label: {
+            if let online = service.online { TransferPulse(online: online, library: library) }
+            Button { service.online?.closeJob(); library.page = .downloads } label: {
                 Label("下载任务", systemImage: "arrow.down.to.line").labelStyle(.iconOnly)
                     .frame(width: 30, height: 30).contentShape(Rectangle())
             }.help("下载任务")
@@ -290,6 +284,7 @@ private struct Sidebar: View {
         let active = library.page == page && library.location.playlistID == nil
         return Button {
             if page == .service { service.settings.page = nil }
+            if page == .downloads { service.online?.closeJob() }
             library.page = page
             focused = false
         } label: {
@@ -298,6 +293,7 @@ private struct Sidebar: View {
                     .foregroundStyle(active ? Color.rose : Color.secondary)
                 Text(page.rawValue).fontWeight(active ? .semibold : .regular)
                 Spacer()
+                if page == .downloads, let online = service.online { TransferCount(online: online) }
             }
             .padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
             .background { if active { Color.clear.nativeGlass() } }

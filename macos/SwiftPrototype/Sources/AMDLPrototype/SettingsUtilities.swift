@@ -168,6 +168,12 @@ extension Service {
         var info: [String: Any] = ["version": AppVersion.current,
                                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
                                    "running": running, "ready": online != nil, "failed": failure != nil]
+        info["serviceRetries"] = retryCount
+        if let online {
+            info["activeJobCount"] = online.activeJobs.count
+            info["monitorUnavailable"] = online.monitorUnavailable
+            info["waitingForSession"] = online.activeJobs.filter { $0.waitingForSession == true }.count
+        }
         if let readyMS { info["readyMS"] = readyMS }
         if let exitCode { info["exitCode"] = Int(exitCode) }
         if let runtime = snapshot?.runtime {

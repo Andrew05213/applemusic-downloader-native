@@ -20,6 +20,8 @@ enum DownloadFormat {
 
     static func failure(code: String?, message: String?) -> String {
         switch code ?? "" {
+        case "retry_item_not_observed": return "未收到曲目处理记录，请导出诊断。"
+        case "retry_source_missing": return "歌单已更新，未找到原曲目。"
         case "duplicate_track": return "歌单中已有同一目录曲目，本条已跳过。"
         case "session_verification_pending": return "等待 Music 会话恢复后自动续跑。"
         case "license_failed": return "解密许可获取失败，请检查登录、地区与订阅权限。"
@@ -57,7 +59,7 @@ struct DownloadDetailView: View {
     @State private var confirmCancel = false
     private let pageSize = 50
 
-    private var job: QueueEntry { online.jobs.first(where: { $0.id == initial.id }) ?? initial }
+    private var job: QueueEntry { online.selectedJob ?? initial }
     private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private var itemTotal: Int { max(pageTotal, job.itemCount ?? 0, items.count) }
     private var loadKey: String {
@@ -88,7 +90,7 @@ struct DownloadDetailView: View {
         .confirmationDialog("确定取消此下载任务？", isPresented: $confirmCancel) {
             Button("取消任务", role: .destructive) { Task { await online.cancel(job) } }
             Button("保留任务", role: .cancel) {}
-        } message: { Text(job.heading) }
+        } message: { Text(online.heading(job)) }
     }
 
     private var heading: some View {
@@ -109,6 +111,7 @@ struct DownloadDetailView: View {
             Spacer(minLength: 8)
             if online.refreshing { ProgressView().controlSize(.small) }
             statusPill
+            JobCommands(online: online, job: job)
             Button { Task { await online.refresh() } } label: {
                 Image(systemName: "arrow.clockwise").frame(width: 28, height: 28)
                     .contentShape(Rectangle())

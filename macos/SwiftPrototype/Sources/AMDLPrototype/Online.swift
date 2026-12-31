@@ -1,4 +1,5 @@
 import Combine
+import AppKit
 import Foundation
 
 @MainActor
@@ -30,6 +31,17 @@ final class Online: ObservableObject {
     @Published private(set) var searchError = ""
     @Published private(set) var searching = false
     var more: Int? { scope.flatMap { results.cursors[$0] } }
+    @Published private(set) var page = HistoryPage()
+    @Published private(set) var hasMore = false
+    @Published private(set) var activeJobs = [QueueEntry]()
+    @Published private(set) var monitorUnavailable = false
+    @Published private(set) var changingJobs = false
+    @Published var jobNotice = ""
+    @Published var retrySelection = [RetryTarget]()
+    @Published private var titles = [String: String]()
+    private var lookedUp = Set<String>()
+    private var historyVersion = 0
+    private var titleTask: Task<Void, Never>?
     @Published private(set) var jobs = [QueueEntry]()
     @Published private(set) var jobsRead = false
     @Published private(set) var jobError = ""
@@ -59,7 +71,7 @@ final class Online: ObservableObject {
 
     var selectedJob: QueueEntry? {
         guard let selectedJobID else { return nil }
-        return jobs.first(where: { $0.id == selectedJobID }) ?? selectedJobCache
+        return jobs.first(where: { $0.id == selectedJobID }) ?? activeJobs.first(where: { $0.id == selectedJobID }) ?? selectedJobCache
     }
 
     func openJob(_ job: QueueEntry) {
@@ -74,6 +86,7 @@ final class Online: ObservableObject {
 
     func close() {
         closed = true
+        titleTask?.cancel()
         home.reset()
         discovery.reset()
         playlists.reset()
@@ -170,8 +183,116 @@ final class Online: ObservableObject {
         }
     }
 
+    var currentTransfer: QueueEntry? {
+        activeJobs.first { $0.status == "running" } ?? activeJobs.first { $0.status == "cancelling" } ?? activeJobs.first
+    }
+
+    func monitor() async {
+        while !closed && !Task.isCancelled {
+            if smokePreviewJobs == nil && !changingJobs {
+                let version = historyVersion
+                do {
+                    let result = try await api.activeJobs()
+                    if !closed && smokePreviewJobs == nil && version == historyVersion {
+                        activeJobs = (result.jobs ?? []).filter(\.active)
+                        monitorUnavailable = false
+                    }
+                } catch {
+                    if !Task.isCancelled { monitorUnavailable = true; activeJobs = [] }
+                }
+            }
+            do { try await Task.sleep(for: .seconds(activeJobs.isEmpty ? 3 : 1)) } catch { return }
+        }
+    }
+
+    func changePage(_ filter: HistoryFilter, offset: Int = 0) {
+        historyVersion += 1
+        page = HistoryPage(filter: filter, offset: max(0, offset))
+        jobs.removeAll()
+        jobsRead = false
+        hasMore = false
+        jobNotice = ""
+        Task { await refresh() }
+    }
+
+    func heading(_ entry: QueueEntry) -> String { titles[entry.id] ?? entry.heading }
+
+    private func resolveTitles() {
+        guard titleTask == nil, !PreferencesStore.smoke else { return }
+        let missing = jobs.filter { ($0.title ?? "").isEmpty && !lookedUp.contains($0.id) }
+        guard !missing.isEmpty else { return }
+        titleTask = Task {
+            defer { titleTask = nil }
+            for job in missing {
+                guard !Task.isCancelled, !closed, jobs.contains(where: { $0.id == job.id }) else { return }
+                lookedUp.insert(job.id)
+                guard let destination = SharedMusicLink.destination(job.url ?? "") else { continue }
+                if let result = try? await api.catalogDetail(destination), let title = result.resource?.title,
+                   !title.isEmpty, !closed { titles[job.id] = title }
+            }
+        }
+    }
+
+    func reveal(_ job: QueueEntry) async {
+        guard !PreferencesStore.smoke, !closed else { return }
+        do {
+            let location = try await api.location(job.id).validated()
+            guard !closed else { return }
+            if let file = location.file { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            else { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: location.directory.path) }
+        } catch { jobNotice = "无法在 Finder 中定位，请检查目录是否存在" }
+    }
+
+    func prepareBatch() async {
+        guard !closed, !PreferencesStore.smoke, !changingJobs else { return }
+        changingJobs = true
+        defer { changingJobs = false }
+        do {
+            let targets = try await api.retryTargets()
+            guard !closed else { return }
+            retrySelection = targets
+            jobNotice = targets.isEmpty ? "没有可重试的失败曲目" : ""
+        } catch { jobNotice = "无法读取全部历史任务" }
+    }
+
+    func retryBatch(_ targets: [RetryTarget]) async {
+        guard !closed, !PreferencesStore.smoke, !changingJobs, !targets.isEmpty else { return }
+        changingJobs = true
+        historyVersion += 1
+        var done = 0
+        for (index, target) in targets.enumerated() {
+            if closed || Task.isCancelled { break }
+            jobNotice = "正在重新排队 \(index + 1) / \(targets.count)"
+            do { try await api.retry(target.id, attempt: target.attempt); done += 1 }
+            catch { continue }
+        }
+        jobNotice = "已重新排队 \(done) 项" + (done < targets.count ? "，\(targets.count - done) 项已变化或未能加入" : "")
+        changingJobs = false
+        await refresh()
+    }
+
+    func perform(_ action: JobCommand, on job: QueueEntry) async {
+        guard !PreferencesStore.smoke, !closed, !changingJobs, cancelling == nil, !job.active else { return }
+        changingJobs = true
+        historyVersion += 1
+        jobNotice = ""
+        do {
+            if action.deleting {
+                try await api.removeJob(job.id, includingFiles: action == .files)
+                jobs.removeAll { $0.id == job.id }
+                if selectedJobID == job.id { closeJob() }
+                jobNotice = action == .files ? "已删除任务及文件" : "已删除记录，文件已保留"
+            } else {
+                try await api.retry(job.id)
+                jobNotice = "已重新排队"
+            }
+        } catch { jobNotice = (error as? ProbeError)?.message ?? "操作未完成，请刷新任务状态" }
+        changingJobs = false
+        await refresh()
+    }
+
     func refresh() async {
-        guard !closed, !refreshing, !creating, cancelling == nil else { return }
+        guard !closed, !refreshing, !creating, !changingJobs, cancelling == nil else { return }
         if let smokePreviewJobs {
             jobs = smokePreviewJobs
             jobsRead = true
@@ -179,13 +300,25 @@ final class Online: ObservableObject {
             return
         }
         refreshing = true
-        defer { refreshing = false }
+        let version = historyVersion
+        defer {
+            refreshing = false
+            if version != historyVersion && !closed { Task { await refresh() } }
+        }
         do {
-            let result = try await api.jobs()
-            guard !closed, !Task.isCancelled else { return }
+            let result = try await api.history(page)
+            guard !closed, !Task.isCancelled, version == historyVersion, smokePreviewJobs == nil else { return }
             jobs = result.jobs ?? []
-            if let selectedJobID, let current = jobs.first(where: { $0.id == selectedJobID }) {
-                selectedJobCache = current
+            hasMore = result.hasMore == true
+            if jobs.isEmpty && page.offset > 0 { changePage(page.filter, offset: page.offset - 30); return }
+            resolveTitles()
+            if let id = selectedJobID {
+                if let current = jobs.first(where: { $0.id == id }) { selectedJobCache = current }
+                else if !activeJobs.contains(where: { $0.id == id }) {
+                    let current = try await api.job(id)
+                    guard !closed, version == historyVersion, id == selectedJobID else { return }
+                    selectedJobCache = current
+                }
             }
             jobsRead = true
             jobError = ""
@@ -208,6 +341,8 @@ final class Online: ObservableObject {
 
     func installSmokePreview(job: QueueEntry, items: [JobItem]) {
         guard CommandLine.arguments.contains("--smoke") else { return }
+        historyVersion += 1
+        activeJobs = [job]
         smokePreviewJobs = [job]
         smokePreviewItems = items
         jobs = [job]
@@ -216,8 +351,25 @@ final class Online: ObservableObject {
         openJob(job)
     }
 
+    func showHistoryFixture() throws {
+        guard PreferencesStore.smoke, let current = smokePreviewJobs?.first else { return }
+        let extra = """
+        [
+          {"id":"demo2","title":"城市夜行","quality":"aac","status":"interrupted","total":8,"succeeded":3,"failed":0,"skipped":0,"unavailable":0},
+          {"id":"demo3","title":"海岸线","quality":"alac","status":"partial","total":10,"succeeded":9,"failed":1,"skipped":0,"unavailable":0},
+          {"id":"demo4","title":"周末精选","quality":"alac","status":"succeeded","total":16,"succeeded":16,"failed":0,"skipped":0,"unavailable":0},
+          {"id":"demo5","title":"午后钢琴","quality":"aac","status":"failed","total":1,"succeeded":0,"failed":1,"skipped":0,"unavailable":0}
+        ]
+        """
+        jobs = [current] + (try JSONDecoder().decode([QueueEntry].self, from: Data(extra.utf8)))
+        smokePreviewJobs = jobs
+        closeJob()
+    }
+
     func clearSmokePreview() {
         guard CommandLine.arguments.contains("--smoke") else { return }
+        historyVersion += 1
+        activeJobs = []
         smokePreviewJobs = nil
         smokePreviewItems = nil
         closeJob()
@@ -316,8 +468,11 @@ final class Online: ObservableObject {
     }
 
     private func applyCreated(_ created: [QueueEntry]) {
+        historyVersion += 1
+        page = HistoryPage()
         let ids = Set(created.map(\.id))
-        jobs = created + jobs.filter { !ids.contains($0.id) }
+        jobs = Array((created + jobs.filter { !ids.contains($0.id) }).prefix(30))
+        activeJobs = created.filter(\.active) + activeJobs.filter { !ids.contains($0.id) }
         jobsRead = true
         jobError = ""
     }

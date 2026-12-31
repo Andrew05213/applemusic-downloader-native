@@ -57,7 +57,8 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue","interlude","download-history","download-monitor","startup","recovery"]
+          assert report["historyAPI"] and report["anonymousLyricsEmpty"] and report["databaseReused"]
           assert all(report['online']['catalogDetails'][kind] > 0 for kind in ('albums', 'artists', 'playlists'))
           browse = report['online']['browse']
           assert browse['home'] > 0 and browse['discover'] > 0 and browse['best'] > 0
@@ -118,6 +119,11 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/favorites.png
             macos/SwiftPrototype/.build/probe.*/history.png
             macos/SwiftPrototype/.build/probe.*/queue.png
+            macos/SwiftPrototype/.build/probe.*/interlude.png
+            macos/SwiftPrototype/.build/probe.*/download-history.png
+            macos/SwiftPrototype/.build/probe.*/download-monitor.png
+            macos/SwiftPrototype/.build/probe.*/startup.png
+            macos/SwiftPrototype/.build/probe.*/recovery.png
             macos/SwiftPrototype/.build/probe.*/player-queue.png
             macos/SwiftPrototype/.build/probe.*/player-speed.png
             macos/SwiftPrototype/.build/probe.*/player-expanded-queue.png

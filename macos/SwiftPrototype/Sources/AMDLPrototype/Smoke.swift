@@ -14,6 +14,10 @@ enum Smoke {
 
     private static func cycle(_ service: Service, _ resources: URL, whileReady: () async throws -> Void) async throws -> [String: Any] {
         service.start(resources: resources)
+        if let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"],
+           !FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("startup.png").path) {
+            try await Capture.save("startup", in: URL(fileURLWithPath: output, isDirectory: true))
+        }
         try await wait(215, "Guest") {
             if let reason = service.failure { throw ProbeError(reason) }
             return service.readyMS != nil && service.snapshot?.session.state == "needs_login"
@@ -65,6 +69,10 @@ enum Smoke {
         try await Capture.save("library-dark", in: folder)
         library.expanded = true
         try await Capture.save("lyrics", in: folder)
+        guard player.level != nil else { throw ProbeError("合成曲目缺少音量采样") }
+        player.seek(to: 35)
+        try await wait(6, "间奏定位") { player.position > 34 }
+        try await Capture.save("interlude", in: folder)
         library.expanded = false
         for (page, name) in [(SectionID.playlists, "playlists"), (.favorites, "favorites"),
                              (.history, "history"), (.queue, "queue")] {
@@ -231,6 +239,10 @@ enum Smoke {
         online.installSmokePreview(job: fixture.job, items: fixture.items)
         try await Task.sleep(nanoseconds: 350_000_000)
         try await Capture.save("job-detail", in: folder)
+        try online.showHistoryFixture()
+        try await Capture.save("download-history", in: folder)
+        library.page = .music
+        try await Capture.save("download-monitor", in: folder)
         online.clearSmokePreview()
         await online.refresh()
         guard online.selectedJobID == nil, online.jobs.isEmpty else { throw ProbeError("详情夹具清理失败") }
@@ -458,8 +470,33 @@ enum Smoke {
         player.close()
 
         do {
+            let database = service.profile.root.appendingPathComponent("data/jobs.db")
+            var originalFile: NSNumber?
+            if let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
+                library.page = .home
+                service.start(resources: resources.appendingPathComponent("missing-fixture"))
+                guard service.failure != nil, !service.running else { throw ProbeError("启动失败状态未呈现") }
+                try await Capture.save("recovery", in: URL(fileURLWithPath: output, isDirectory: true))
+            }
             for attempt in 1...2 {
                 let evidence = try await cycle(service, resources) {
+                    guard let api = service.online?.api,
+                          let fileID = try FileManager.default.attributesOfItem(atPath: database.path)[.systemFileNumber] as? NSNumber
+                    else { throw ProbeError("找不到持久化任务库") }
+                    if attempt == 1 {
+                        originalFile = fileID
+                        let active = try await api.activeJobs()
+                        let history = try await api.history(HistoryPage(filter: .failed, offset: 30))
+                        let targets = try await api.retryTargets()
+                        let lyrics = try await api.lyrics(region: "us", id: "123")
+                        guard active.jobs?.isEmpty == true, history.jobs?.isEmpty == true, history.hasMore == false,
+                              targets.isEmpty, lyrics.isEmpty else { throw ProbeError("匿名历史与歌词检查失败") }
+                        report["historyAPI"] = true
+                        report["anonymousLyricsEmpty"] = true
+                    } else {
+                        guard originalFile == fileID else { throw ProbeError("任务库在重启后被替换") }
+                        report["databaseReused"] = true
+                    }
                     if attempt == 1, let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
                         try await preview(library, player, URL(fileURLWithPath: output, isDirectory: true))
                         let folder = URL(fileURLWithPath: output, isDirectory: true)
@@ -474,7 +511,8 @@ enum Smoke {
                                                  "catalog-artist", "catalog-artist-actions", "catalog-artist-download",
                                                  "catalog-playlist", "catalog-playlist-actions", "catalog-playlist-download",
                                                  "catalog-home", "catalog-all", "catalog-song",
-                                                 "player-queue", "player-speed", "player-expanded-queue"]
+                                                 "player-queue", "player-speed", "player-expanded-queue",
+                                                 "interlude", "download-history", "download-monitor", "startup", "recovery"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]
@@ -489,6 +527,7 @@ enum Smoke {
         }
         player.close()
         _ = try? await BrowseCache.shared.prune(clear: true)
+        if service.canDiscardTemporary { service.profile.discardTemporary() }
         report["serviceCycles"] = cycles
         report["errors"] = errors
         report["passed"] = errors.isEmpty

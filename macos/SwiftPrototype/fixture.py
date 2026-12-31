@@ -95,6 +95,14 @@ def make_fixture(index=None):
         ], check=True)
         # Only individual parts go into the app. No full-track file or HLS source.
         out.mkdir(exist_ok=True)
+        if index is not None:
+            with wave.open(str(source / "study.wav"), "rb") as audio:
+                levels = []
+                while block := audio.readframes(audio.getframerate() // 20):
+                    pcm = array("h", block)
+                    rms = math.sqrt(sum(x*x for x in pcm) / len(pcm)) / 32768
+                    levels.append(round(min(1, 5*rms), 4))
+                (out / "levels.json").write_text(json.dumps(levels))
         for name in ["init.mp4", *(f"segment-{i}.m4s" for i in range(len(segments))), "receipt.json"]:
             shutil.copyfile(dest / name, out / name)
         print(f"Go fixture: {len(segments)} segments, {receipt['stream']['duration']:.3f}s")

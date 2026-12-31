@@ -46,7 +46,7 @@ struct Song: Identifiable, Equatable {
     }
 
     func transportCredit(mode: String) -> String {
-        guard let authorizedTrack else { return credit }
+        guard authorizedTrack != nil else { return credit }
         let performer = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return performer.isEmpty ? mode : performer + " · " + mode
     }
@@ -144,6 +144,7 @@ final class Library: ObservableObject {
     @Published var storefront = "us" {
         didSet {
             guard oldValue != storefront else { return }
+            scheduleSave()
             if let current = location.detail {
                 location.detail = CatalogDestination(kind: current.kind, id: current.id, region: storefront)
             }
@@ -163,19 +164,19 @@ final class Library: ObservableObject {
         query = ""
     }
     @Published var query = ""
-    @Published var tracks: [Song]
+    @Published var tracks: [Song] { didSet { scheduleSave() } }
     @Published var current: Song
-    @Published var favorites = Set<URL>()
-    @Published var history = [Song]()
+    @Published var favorites = Set<URL>() { didSet { scheduleSave() } }
+    @Published var history = [Song]() { didSet { scheduleSave() } }
     @Published var dark: Bool? = CommandLine.arguments.contains("--smoke") ? nil : UserDefaults.standard.object(forKey: "dark") as? Bool {
         didSet {
             if !silent { UserDefaults.standard.set(dark, forKey: "dark") }
         }
     }
-    @Published var repeatOne = false
+    @Published var repeatOne = false { didSet { scheduleSave() } }
     @Published var importNotice = ""
     @Published var transportPanel: TransportPanel?
-    @Published private(set) var order: PlaybackOrder
+    @Published private(set) var order: PlaybackOrder { didSet { scheduleSave() } }
     var queue: [Song] { order.entries.map(\.song) }
     var hasSelection: Bool { order.currentID != nil }
     private let player: Player
@@ -192,13 +193,70 @@ final class Library: ObservableObject {
         order = PlaybackOrder(songs)
     }
 
+    private var stateURL: URL?
+    private var pendingSave: Task<Void, Never>?
+
+    func restore(_ profile: ClientProfile) {
+        guard !silent else { return }
+        do {
+            try profile.acquire()
+            let url = profile.root.appendingPathComponent("library.json")
+            if FileManager.default.fileExists(atPath: url.path) {
+                let state = try LocalState.read(url)
+                var seen = Set<URL>()
+                let imported = state.files.compactMap(\.song).filter { seen.insert($0.id).inserted }
+                tracks.insert(contentsOf: imported, at: 0)
+                var lookup = [String: Song]()
+                for song in tracks { if let key = LocalState.key(song) { lookup[key] = song } }
+                favorites = Set(state.favorites.compactMap { lookup[$0]?.id })
+                history = state.history.compactMap { lookup[$0] }
+                let playable = state.queue.compactMap { lookup[$0] }
+                let before = state.queue.prefix(max(0, state.position)).compactMap { lookup[$0] }.count
+                order = state.stopped ? PlaybackOrder() : PlaybackOrder(playable.isEmpty ? tracks : playable, at: before)
+                if hasSelection { current = order.entries[order.position].song }
+                player.setSpeed(state.speed)
+                player.volume = min(1, max(0, state.volume))
+                repeatOne = state.repeatOne
+                if ["us","cn","hk","tw","jp","kr","gb"].contains(state.region) { storefront = state.region }
+            }
+            stateURL = url
+        } catch {
+            importNotice = "未能恢复本地资料库。本次不会覆盖原记录。"
+        }
+        if hasSelection { loadSelection(current, play: false) }
+    }
+
+    func scheduleSave() {
+        guard stateURL != nil else { return }
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            self?.saveState()
+        }
+    }
+
+    func saveState() {
+        guard let stateURL else { return }
+        let files = tracks.filter { $0.local && $0.id.isFileURL }.map {
+            LocalState.FileEntry(url: $0.id, duration: $0.duration, cover: $0.cover)
+        }
+        let liked = tracks.filter { favorites.contains($0.id) }.compactMap(LocalState.key)
+        let state = LocalState(files: files, favorites: liked, history: history.prefix(250).compactMap(LocalState.key),
+                               queue: queue.compactMap(LocalState.key),
+                               position: queue.prefix(order.position).compactMap(LocalState.key).count,
+                               speed: player.speed, volume: player.volume, repeatOne: repeatOne,
+                               region: storefront, stopped: !hasSelection)
+        do { try state.write(to: stateURL) }
+        catch { importNotice = "未能保存本地音乐记录，请检查磁盘空间。" }
+    }
+
     var visible: [Song] {
         let candidates: [Song]
         switch page {
         case .favorites: candidates = tracks.filter { favorites.contains($0.id) }
         case .history: candidates = history
         case .queue: candidates = queue
-        case .music: candidates = tracks.filter { !$0.local }
+        case .music: candidates = tracks
         default: candidates = tracks
         }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -282,6 +340,7 @@ final class Library: ObservableObject {
         guard !current.isPreview, current.authorizedTrack == nil || player.mode == "完整播放" else { return }
         history.removeAll { $0.id == current.id }
         history.insert(current, at: 0)
+        if history.count > 250 { history.removeLast(history.count - 250) }
     }
 
     func move(_ direction: Int, automatic: Bool = false) {
@@ -317,7 +376,7 @@ final class Library: ObservableObject {
         panel.allowedContentTypes = [.audio]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.prompt = "添加到本次播放"
+        panel.prompt = "添加到本地音乐"
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task {

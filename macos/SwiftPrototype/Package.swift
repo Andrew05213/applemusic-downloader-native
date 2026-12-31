@@ -5,7 +5,8 @@ let package = Package(
     name: "AMDLPrototype",
     platforms: [.macOS("15.0")],
     targets: [
-        .executableTarget(name: "AMDLPrototype"),
+        .target(name: "SignalMeter", linkerSettings: [.linkedFramework("MediaToolbox"), .linkedFramework("AVFoundation")]),
+        .executableTarget(name: "AMDLPrototype", dependencies: ["SignalMeter"]),
         .testTarget(name: "AMDLPrototypeTests", dependencies: ["AMDLPrototype"])
     ]
 )

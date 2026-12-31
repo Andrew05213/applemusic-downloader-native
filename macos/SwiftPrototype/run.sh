@@ -35,8 +35,9 @@ stage="macos/SwiftPrototype/.build/$(basename "$work")"
 git -C "$root" archive HEAD apple-music-downloader | tar -xf - -C "$work"
 git -C "$root" apply --directory="$stage" "$here/SettingsSupport.patch"
 git -C "$root" apply --directory="$stage" "$here/LibraryCovers.patch"
+git -C "$root" apply --unidiff-zero --directory="$stage" "$here/HistoryLyrics.patch"
 module="$work/apple-music-downloader"
-go -C "$module" test -mod=readonly -run 'Folder|DownloadPreferences|Filename|Preview' ./internal/config ./internal/motionartwork .
+go -C "$module" test -mod=readonly -run 'Folder|DownloadPreferences|Filename|Preview|NativePlayer|HistoryPages|Summary|ItemPage' ./internal/config ./internal/motionartwork .
 app="$work/AMDL Prototype.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS"

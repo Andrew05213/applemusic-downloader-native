@@ -225,7 +225,10 @@ struct QueueEntry: Decodable, Identifiable {
         return DownloadFormat.phase(transfer.phase)
     }
 }
-struct QueueResult: Decodable { let jobs: [QueueEntry]? }
+struct QueueResult: Decodable {
+    let jobs: [QueueEntry]?
+    let hasMore: Bool?
+}
 
 struct JobItem: Decodable, Identifiable, Equatable {
     let id, sourceId, status: String
@@ -286,7 +289,7 @@ struct CreateJobRequest: Encodable, Equatable {
 
     init(urlText: String, quality: String, existingPolicy: String) {
         urls = urlText.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map(SharedMusicLink.clean)
             .filter { !$0.isEmpty }
         titles = nil
         self.quality = quality
@@ -428,7 +431,7 @@ final class DesktopAPI {
 
     private func send<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                     body: Data? = nil, method: String? = nil, cacheKey: String? = nil,
-                                    invalidRequest: String? = nil, timeout: TimeInterval = 25) async throws -> T {
+                                    invalidRequest: String? = nil, timeout: TimeInterval = 25, emptyResponse: T? = nil) async throws -> T {
         var parts = URLComponents()
         parts.scheme = "http"
         parts.host = "127.0.0.1"
@@ -457,6 +460,11 @@ final class DesktopAPI {
             if let failure = try? JSONDecoder().decode(Failure.self, from: data) {
                 switch failure.error.code {
                 case "native_runtime_isolated": throw ProbeError("当前运行包仅支持离线模式")
+                case "not_found": throw ProbeError("找不到任务或对应文件，请刷新列表")
+                case "job_not_retryable": throw ProbeError("任务状态已改变，请刷新后再试")
+                case "file_changed": throw ProbeError("文件已被修改，可选择仅删除任务记录")
+                case "output_busy", "file_in_use": throw ProbeError("文件正在使用，请关闭占用文件的应用后重试")
+                case "file_delete_failed": throw ProbeError("文件删除未完成，请检查访问权限")
                 case "job_active": throw ProbeError("请先完成或取消下载任务")
                 case "catalog_auth_required", "catalog_auth_invalid":
                     throw ProbeError("资料库暂时无法访问，请在账号与服务中重新验证")
@@ -477,6 +485,7 @@ final class DesktopAPI {
             }
             throw ProbeError("请求未完成（HTTP \(http.statusCode)），请刷新后重试")
         }
+        if http.statusCode == 204, let empty = emptyResponse { return empty }
         let result = try JSONDecoder().decode(T.self, from: data)
         if let cacheKey { await BrowseCache.shared.insert(data, for: cacheKey) }
         return result
@@ -620,6 +629,60 @@ final class DesktopAPI {
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType == "video/mp4",
               !data.isEmpty, data.count <= 24 << 20 else { throw ProbeError("无动态封面") }
         return data
+    }
+
+    func lyrics(region: String, id: String) async throws -> [LyricLine] {
+        guard CatalogKind.songs.accepts(id), region.range(of: #"^[a-z]{2}\z"#, options: .regularExpression) != nil else {
+            throw ProbeError("歌曲信息无效")
+        }
+        let result: LyricsReply = try await send("/api/native/lyrics/" + region + "/" + id,
+                                                 timeout: 13, emptyResponse: LyricsReply(lines: []))
+        return result.lines
+    }
+
+    func history(_ page: HistoryPage) async throws -> QueueResult {
+        guard page.offset >= 0 else { throw ProbeError("页码无效") }
+        var query = [URLQueryItem(name: "limit", value: "30"), URLQueryItem(name: "summary", value: "true"),
+                     URLQueryItem(name: "offset", value: String(page.offset))]
+        if page.filter != .all { query.append(URLQueryItem(name: "filter", value: page.filter.rawValue)) }
+        return try await send("/api/v1/jobs", query: query)
+    }
+
+    func activeJobs() async throws -> QueueResult {
+        try await send("/api/v1/jobs", query: [URLQueryItem(name: "active", value: "true"),
+            URLQueryItem(name: "limit", value: "100"), URLQueryItem(name: "summary", value: "true")])
+    }
+
+    func job(_ id: String) async throws -> QueueEntry {
+        try await send("/api/v1/jobs/" + checkedJobID(id))
+    }
+
+    func location(_ id: String) async throws -> JobLocation {
+        try await send("/api/native/jobs/" + checkedJobID(id) + "/location")
+    }
+
+    func retryTargets() async throws -> [RetryTarget] {
+        struct Snapshot: Decodable { let targets: [RetryTarget] }
+        let snapshot: Snapshot = try await send("/api/v1/jobs", query: [URLQueryItem(name: "retryTargets", value: "true")])
+        var seen = Set<String>()
+        for target in snapshot.targets {
+            guard target.attempt >= 0, seen.insert(try checkedJobID(target.id)).inserted else {
+                throw ProbeError("重试列表无效")
+            }
+        }
+        return snapshot.targets
+    }
+
+    func retry(_ id: String, attempt: Int? = nil) async throws {
+        struct Ticket: Decodable { let id: String }
+        let query = attempt.map { [URLQueryItem(name: "failedOnlyAttempt", value: String($0))] } ?? []
+        let ticket: Ticket = try await send("/api/v1/jobs/" + checkedJobID(id) + "/retry", query: query, method: "POST")
+        guard ticket.id == id else { throw ProbeError("重试回执不匹配") }
+    }
+
+    func removeJob(_ id: String, includingFiles: Bool) async throws {
+        let path = "/api/v1/jobs/" + (try checkedJobID(id)) + (includingFiles ? "" : "/record")
+        let _: Accepted = try await send(path, method: "DELETE", timeout: 60, emptyResponse: Accepted(accepted: true))
     }
 
     func jobs() async throws -> QueueResult {

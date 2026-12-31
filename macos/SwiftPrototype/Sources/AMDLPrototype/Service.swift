@@ -69,14 +69,29 @@ final class Service: ObservableObject {
     @Published private(set) var online: Online?
     private var child: Process?
     private var input: Pipe?
-    private var profile: URL?
+    let profile = ClientProfile(temporary: PreferencesStore.smoke)
+    private var retry = RetryPolicy()
+    private var restart: Task<Void, Never>?
+    private var restartResources: URL?
+    private var automatic = false
+    private var stable: Task<Void, Never>?
+    @Published private(set) var retryDelay: Int?
+    var retryCount: Int { retry.failures }
+    var canDiscardTemporary: Bool { !running && child == nil && exitCode == 0 }
     private var monitor: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var forceStop: Task<Void, Never>?
     private var session: URLSession?
 
-    func start(resources: URL) {
+    func start(resources: URL, recovering: Bool = false) {
         guard !running else { return }
+        if !recovering {
+            restart?.cancel()
+            retry.reset()
+        }
+        retryDelay = nil
+        automatic = !PreferencesStore.smoke
+        restartResources = resources
         snapshot = nil
         readyMS = nil
         failure = nil
@@ -85,7 +100,7 @@ final class Service: ObservableObject {
             try launch(resources: resources)
         } catch {
             failure = (error as? ProbeError)?.message ?? "无法启动 amdl-service"
-            if running { stop() } else { clearProfile(); status = "启动失败" }
+            if running { shutdown() } else { status = "启动失败" }
         }
     }
 
@@ -97,9 +112,8 @@ final class Service: ObservableObject {
             throw ProbeError("需要 ARM64 Guest 运行包")
         }
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("amdl-swift-" + UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        profile = root
+        try profile.acquire()
+        let root = profile.root
         let bin = resources.appendingPathComponent("bin")
         let proc = Process()
         proc.executableURL = bin.appendingPathComponent("amdl-service")
@@ -146,7 +160,7 @@ final class Service: ObservableObject {
             } catch {
                 guard !Task.isCancelled, child === proc, !stopping else { return }
                 failure = (error as? ProbeError)?.message ?? "服务连接失败"
-                stop()
+                shutdown()
             }
         }
     }
@@ -162,8 +176,21 @@ final class Service: ObservableObject {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/native/state")!,
                                  timeoutInterval: 10)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        var misses = 0
         while !Task.isCancelled {
-            let (data, response) = try await client.data(for: request)
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await client.data(for: request)
+                misses = 0
+            } catch {
+                try Task.checkCancellation()
+                misses += 1
+                if misses >= 3 { throw error }
+                status = "正在重新连接"
+                try await Task.sleep(for: .seconds(1))
+                continue
+            }
             try Task.checkCancellation()
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 4 << 20 else {
                 throw ProbeError("状态接口响应无效")
@@ -172,7 +199,14 @@ final class Service: ObservableObject {
             snapshot = info
             let runtime = info.runtime
             if runtime.phase == "failed" { throw ProbeError(runtime.code ?? "Guest 启动失败") }
-            if runtime.phase != "ready" { online = nil; settings.detach() }
+            if runtime.phase != "ready", online != nil {
+                online?.close()
+                online = nil
+                settings.detach()
+                readyMS = nil
+                status = "正在恢复服务"
+                setDeadline(180, message: "服务恢复超时")
+            }
             if runtime.phase == "ready" {
                 guard runtime.guestMachine == "aarch64",
                       ["hvf", "tcg"].contains(runtime.accelerator ?? "") else {
@@ -188,6 +222,11 @@ final class Service: ObservableObject {
                 }
                 if readyMS == nil {
                     deadline?.cancel()
+                    stable?.cancel()
+                    stable = Task {
+                        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                        if online != nil { retry.reset() }
+                    }
                     readyMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 }
                 status = "已就绪"
@@ -201,11 +240,18 @@ final class Service: ObservableObject {
         deadline = Task {
             do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
             failure = message
-            stop()
+            shutdown()
         }
     }
 
     func stop() {
+        automatic = false
+        restart?.cancel()
+        retryDelay = nil
+        shutdown()
+    }
+
+    private func shutdown() {
         guard let proc = child, !stopping else { return }
         stopping = true
         status = "正在关闭"
@@ -224,6 +270,7 @@ final class Service: ObservableObject {
     private func cancelRequests() {
         deadline?.cancel()
         monitor?.cancel()
+        stable?.cancel()
         settings.detach()
         online?.close()
         online = nil
@@ -239,14 +286,16 @@ final class Service: ObservableObject {
         if !stopping || exitCode != 0 { failure = failure ?? "服务意外退出" }
         child = nil
         input = nil
-        if proc.terminationReason == .exit && exitCode == 0 { clearProfile() }
+        snapshot = nil
         status = failure == nil ? "已停止" : "服务异常"
         stopping = false
         running = false
-    }
-
-    private func clearProfile() {
-        if let profile { try? FileManager.default.removeItem(at: profile) }
-        profile = nil
+        guard automatic, failure != nil, let resources = restartResources, let delay = retry.next() else { return }
+        retryDelay = delay
+        restart = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, self.automatic, !self.running else { return }
+            self.start(resources: resources, recovering: true)
+        }
     }
 }

@@ -222,13 +222,7 @@ struct Transport: View {
 struct NowPlaying: View {
     @ObservedObject var library: Library
     @ObservedObject var player: Player
-    private let words = ["云从山的那边来", "把清晨铺成一片海", "风穿过长长的街",
-                         "带着夏日的回声", "一路向南", "在天黑之前", "再出发"]
-    private let starts: [Double] = [0, 6, 11, 17, 23, 29, 36]
-    private var current: Int { starts.lastIndex { player.position >= $0 } ?? 0 }
-    private var hasDemo: Bool {
-        !library.current.local && !library.current.isPreview && library.current.authorizedTrack == nil && library.current.cover == 2
-    }
+    let api: DesktopAPI?
 
     var body: some View {
         GeometryReader { proxy in
@@ -255,6 +249,7 @@ struct NowPlaying: View {
                                 Text(library.current.transportCredit(mode: player.mode)).font(.system(size: 14)).foregroundStyle(.secondary)
                             }.lineLimit(1)
                             Spacer()
+                            LevelBars(player: player)
                             if !library.current.isPreview { Favorite(library: library, song: library.current) }
                         }.padding(.top, 7)
                         Timeline(player: player, large: true)
@@ -264,30 +259,8 @@ struct NowPlaying: View {
                             PlaybackOptions(library: library, player: player, expanded: true)
                         }
                     }.frame(width: width)
-                    if hasDemo {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(words.indices, id: \.self) { i in
-                                if i == 6 {
-                                    Text("•••").tracking(5).font(.title2).foregroundStyle(.tertiary)
-                                        .frame(height: proxy.size.height * 0.065)
-                                }
-                                Button { player.seek(to: starts[i]) } label: {
-                                    Text(words[i]).font(.system(size: min(34, proxy.size.width * 0.026), weight: .bold))
-                                        .foregroundStyle(Color.white.opacity(i == current ? 1 : max(0.22, 0.67-Double(abs(i-current))*0.1)))
-                                        .scaleEffect(i == current ? 1.065 : 1, anchor: .leading)
-                                        .lineLimit(1).minimumScaleFactor(0.82)
-                                        .frame(height: proxy.size.height * 0.093)
-                                }.buttonStyle(.plain)
-                            }
-                        }.animation(.easeInOut(duration: 0.24), value: current)
-                    } else {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(library.current.title).font(.largeTitle.bold())
-                            Text(library.current.transportCredit(mode: player.mode)).font(.title3).foregroundStyle(.secondary)
-                            Text("暂无歌词").foregroundStyle(.secondary).padding(.top, 24)
-                        }
-                    }
-                    Spacer(minLength: 0)
+                    LyricPane(song: library.current, api: api, player: player)
+                        .id(library.current.id).padding(.trailing, proxy.size.width * 0.055)
                 }.padding(.leading, proxy.size.width * 0.09)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 Button {
