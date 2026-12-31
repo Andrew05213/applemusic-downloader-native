@@ -39,7 +39,7 @@ x64 和 ARM64 共用安装标识。本分支新构建的安装器会阻止跨架
 
 ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)，使用 AArch64 Wrapper Lite/AArch64 Android 运行时。在 Windows 11 ARM64 上优先尝试 WHPX（需要 24H2 及后续更新并启用 Windows Hypervisor Platform），不可用或启动失败时自动回退到 TCG。x64 构建机可用 x64 QEMU 的 `aarch64` 系统模拟完成 guest 启动冒烟，但真实 ARM64 Windows 的 WHPX、账号登录与下载仍需在 ARM64 实机验收。
 
-`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。随后在独立 ARM64 运行器上验证[完整安装、跨版本升级、双版本 TCG 启动及卸载](docs/testing/README.md#完整安装器与-tcg-验收)。同次运行还会构建 x64 测试包，在两台独立的 ARM64 运行器上验收[双向卸载重装及资料保留](docs/testing/README.md#x64-与-arm64-双向卸载重装)。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。随后在独立 ARM64 运行器上验证[完整安装、跨版本升级、双版本 TCG 启动及卸载](docs/testing/README.md#完整安装器与-tcg-验收)。同次运行还会构建 x64 测试包，在两台独立的 ARM64 运行器上验收[双向卸载重装及资料保留](docs/testing/README.md#x64-与-arm64-双向卸载重装)。独立任务 `woa-history` 使用 [x64 正式版 v1.0.5 向 ARM64 迁移](docs/testing/README.md#历史-x64-正式版迁移到-arm64)的流程，检查旧版 `data.img`、用户资料、任务和下载设置保留。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
 
 ## 界面与快速上手
 

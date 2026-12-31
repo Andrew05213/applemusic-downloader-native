@@ -9,6 +9,7 @@ const {artifactSuffix, toNodeArch} = require('../../electron/native-arch');
 const {VERSION} = require('../../electron/native-version');
 const {verifiedSmoke} = require('../../electron/native-cloud-arm64-preview');
 const device = require('./woa-device.cjs');
+const history = require('./woa-history.cjs');
 const arches = ['amd64', 'arm64'];
 const digest = value => /^[0-9a-f]{64}$/.test(value);
 const fail = code => { throw Error('woa_' + code); };
@@ -22,6 +23,13 @@ function context(env) {
   }
   return {commit: env.GITHUB_SHA, first: env.WOA_FIRST,
     proofs: {amd64: env.WOA_AMD64_PROOF, arm64: env.WOA_ARM64_PROOF}};
+}
+
+function historyContext(env) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+      env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'ARM64' || env.GITHUB_JOB !== 'woa-history' ||
+      !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) || !digest(env.WOA_ARM64_PROOF)) fail('history_context_invalid');
+  return {commit: env.GITHUB_SHA, first:'amd64', sourceVersion:history.version, proofs:{arm64:env.WOA_ARM64_PROOF}};
 }
 
 function readPackage(root, arch, {commit, proofs}) {
@@ -68,17 +76,18 @@ function database(file, downloads, seed) {
         .run(now, now, now, downloads);
       db.prepare("UPDATE service_settings SET value=? WHERE key='native_download_directory'").run(downloads);
     }
-    const job = db.prepare("SELECT status,quality,output_directory FROM jobs WHERE id='woa-history' AND deleted_at IS NULL").get();
+    const job = db.prepare("SELECT status,quality,url,existing_policy,output_directory FROM jobs WHERE id='woa-history' AND deleted_at IS NULL").get();
     const setting = key => db.prepare('SELECT value FROM service_settings WHERE key=?').get(key)?.value;
     const prefs = setting('downloadPreferences.v1');
-    if (job?.status !== 'succeeded' || job.output_directory !== downloads || job.quality !== 'flac' ||
+    if (job?.status !== 'succeeded' || job.url !== 'https://example.invalid/offline' || job.existing_policy !== 'fail' ||
+        job.output_directory !== downloads || job.quality !== 'flac' ||
         setting('native_download_directory') !== downloads || setting('download_concurrency') !== '2' ||
         !prefs || JSON.parse(prefs).language !== 'fr-CA') fail('switch_data_lost');
     return prefs;
   } finally { db.close(); }
 }
 
-function profileGuard(profile, scratch) {
+function profileGuard(profile, scratch, historical) {
   fs.mkdirSync(profile); // exclusive: fail if an installation or profile appeared after preflight
   const marker = path.join(profile, '.native-fixture');
   fs.writeFileSync(marker, 'synthetic-only\n', {flag: 'wx'});
@@ -92,16 +101,21 @@ function profileGuard(profile, scratch) {
   let jobsID, preferences;
   return function check(booted) {
     if (identity(marker) !== markerId || fs.readFileSync(marker, 'utf8') !== 'synthetic-only\n') fail('switch_marker_lost');
-    if (fs.existsSync(path.join(runtime, 'data.img'))) fail('switch_legacy_disk_unexpected');
+    const unexpected = historical ? 'data-amd64.img' : 'data.img';
+    if (fs.existsSync(path.join(runtime, unexpected))) fail('switch_unexpected_disk');
     for (const arch of arches) {
-      const file = path.join(runtime, 'data-' + arch + '.img');
+      const legacy = historical && arch === 'amd64';
+      const file = path.join(runtime, legacy ? 'data.img' : 'data-' + arch + '.img');
       const previous = disks.get(arch);
       if (!previous && arch !== booted) {
         if (fs.existsSync(file)) fail('switch_unexpected_disk');
         continue;
       }
+      if (!fs.existsSync(file)) fail('switch_disk_missing');
       const id = identity(file);
       const bytes = fs.readFileSync(file);
+      if (legacy && (bytes.length !== 67108864 || bytes.readUInt16LE(0x438) !== 0xef53 ||
+          bytes.subarray(0x478, 0x488).toString('latin1').replace(/\0+$/, '') !== 'AMDLV2')) fail('history_disk_invalid');
       const uuid = '5d3be52649264d35b4f52b8ec0784c0' + (arch === 'amd64' ? '1' : '2');
       if (bytes.subarray(0x468, 0x478).toString('hex') !== uuid) fail('switch_disk_architecture');
       const sha = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
@@ -121,14 +135,20 @@ function profileGuard(profile, scratch) {
 }
 
 function roundTrip(packages, work, profile, report, ops = device) {
+  const {historicalRuntime = history.installedRuntime} = ops;
   const directory = path.join(work, 'installed');
   const scratch = path.join(work, 'scratch');
   fs.mkdirSync(scratch);
-  const check = profileGuard(profile, scratch);
+  const historical = report.mode === 'ci-history';
+  const check = profileGuard(profile, scratch, historical);
   const other = arches.find(arch => arch !== report.first);
-  for (const arch of [report.first, other, report.first]) {
+  // Never downgrade the migrated profile back to the historical application.
+  const sequence = historical ? ['amd64', 'arm64'] : [report.first, other, report.first];
+  for (const arch of sequence) {
     const pkg = packages[arch];
-    const step = {arch, uninstall: 'not_run'};
+    const legacy = historical && arch === 'amd64';
+    const version = legacy ? history.version : VERSION;
+    const step = {arch, version, uninstall: 'not_run'};
     report.steps.push(step);
     const stage = name => {
       report.stage = name;
@@ -141,13 +161,14 @@ function roundTrip(packages, work, profile, report, ops = device) {
       stage('verify');
       const phase = path.join(scratch, 'phase-' + report.steps.length);
       fs.mkdirSync(phase);
-      const manifest = ops.installedRuntime(directory, VERSION, phase, pkg.expected, arch);
+      const manifest = legacy ? historicalRuntime(directory, phase)
+        : ops.installedRuntime(directory, version, phase, pkg.expected, arch);
       stage('launch');
       const expected = report.steps.length === 1 ? 'seeded' : 'restored';
       const env = {...device.offlineEnvironment(scratch), WOA_CHECK: expected};
-      const launch = ops.launch(directory, VERSION, manifest, env, {arch, check: expected, step});
+      const launch = ops.launch(directory, version, manifest, env, {arch, check: expected, step, legacy});
       if (arch === 'amd64') {
-        if (launch.scope !== 'installed-x64-profile-on-woa' || launch.electronArchitecture !== 'x64' ||
+        if (launch.scope !== (legacy ? history.scope : 'installed-x64-profile-on-woa') || launch.electronArchitecture !== 'x64' ||
             launch.profileVerified !== true || launch.guestRequired !== false ||
             launch.realAccountsUsed !== 0 || launch.mediaRequestsAttempted !== 0) fail('x64_profile_failed');
         step.launch = launch;
@@ -162,7 +183,7 @@ function roundTrip(packages, work, profile, report, ops = device) {
     } finally {
       step.uninstall = 'pending';
       try {
-        ops.removeInstalled(directory, VERSION);
+        ops.removeInstalled(directory, version);
         step.uninstall = 'removed';
       } catch (error) {
         report.cleanupFailure = device.reason(error);
@@ -175,6 +196,8 @@ function roundTrip(packages, work, profile, report, ops = device) {
   }
   report.profilePreserved = true;
   report.disksPreserved = true;
+  if (historical) Object.assign(report, {legacyDiskPreserved:true, separateArm64Disk:true,
+    taskHistoryPreserved:true, downloadSettingsPreserved:true});
 }
 
 function nativeContext(env) {
@@ -212,13 +235,19 @@ function nativeGuest(pkg, work, report, ops = device) {
 }
 
 function main() {
-  const native = process.argv[2] === '--native-x64';
-  if (process.argv.length !== 3 || (!native && process.argv[2] !== '--run') ||
-      process.arch !== (native ? 'x64' : 'arm64') || process.platform !== 'win32') fail('hosted_windows_required');
-  const name = native ? 'woa-x64-guest' : 'woa-switch';
+  const jobs = {
+    '--run': {name:'woa-switch', mode:'ci-switch', context},
+    '--history': {name:'woa-history', mode:'ci-history', context:historyContext},
+    '--native-x64': {name:'woa-x64-guest', mode:'ci-x64-guest', context:nativeContext},
+  };
+  const flag = process.argv[2];
+  const native = flag === '--native-x64';
+  const historical = flag === '--history';
+  if (process.argv.length !== 3 || !Object.hasOwn(jobs, flag) || process.platform !== 'win32' ||
+      process.arch !== (native ? 'x64' : 'arm64')) fail('hosted_windows_required');
+  const {name, mode, context:readContext} = jobs[flag];
   const hostArch = native ? 'amd64' : 'arm64';
-  const report = {schemaVersion: 2, mode: native ? 'ci-x64-guest' : 'ci-switch', hostArch,
-    ...(native ? nativeContext(process.env) : context(process.env)), version: VERSION,
+  const report = {schemaVersion: 2, mode, hostArch, ...readContext(process.env), version: VERSION,
     stage: 'preflight', passed: false};
   if (!native) Object.assign(report, {whpx: 'not_run', fallback: 'not_run'});
   const output = path.join(ROOT, '.artifacts', name + '-report.json');
@@ -231,6 +260,7 @@ function main() {
     report.stage = 'packages';
     const input = path.join(ROOT, '.artifacts/woa-switch');
     for (const arch of Object.keys(report.proofs)) packages[arch] = readPackage(input, arch, report);
+    if (historical) packages.amd64 = history.installer(path.join(input, 'legacy-x64'));
     report.installers = {amd64: packages.amd64.sha256};
     const work = path.join(ROOT, '.artifacts', name + '-work');
     fs.mkdirSync(work);
@@ -260,4 +290,4 @@ if (require.main === module) {
   try { process.exitCode = main(); }
   catch (error) { console.error(device.reason(error)); process.exitCode = 1; }
 }
-module.exports = {context, readPackage, roundTrip, nativeContext, nativeGuest};
+module.exports = {context, historyContext, readPackage, roundTrip, nativeContext, nativeGuest};

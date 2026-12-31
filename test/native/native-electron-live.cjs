@@ -24,10 +24,10 @@ function offlineStartupState(state,architecture){
  return {guestMachine:state.runtime.guestMachine,accelerator:state.runtime.accelerator,
   runtimePhase:state.runtime.phase,sessionState:state.session.state};
 }
-// Only the disposable switch job exercises the real default Windows profile.
+// Only disposable migration jobs exercise the real default Windows profile.
 // Save preferences through the installed app, then read them back on both reinstalls.
-async function switchProfile(owner,seed){
- const result=await owner.evaluate(async seed=>{
+async function switchProfile(owner,seed,legacy=false){
+ const result=await owner.evaluate(async ({seed,legacy})=>{
   const api=window.nativeDesktop.api;
   const key='native-v2-download-defaults';
   if(seed){
@@ -38,13 +38,14 @@ async function switchProfile(owner,seed){
   }
   const prefs=await api('/api/v1/settings/download');
   const parallel=await api('/api/v1/settings/download-concurrency');
-  const jobs=await api('/api/v1/jobs?limit=30&summary=true');
+  // Use the job list route shipped in each renderer.
+  const jobs=await api(legacy?'/api/v1/jobs?limit=30':'/api/v1/jobs?limit=30&summary=true');
   const state=await api('/api/native/state');
   return {settings:prefs.overridden && prefs.settings.language==='fr-CA' &&
     parallel.overridden && parallel.downloadConcurrency===2,
    defaults:JSON.parse(localStorage.getItem(key)||'null'),directory:state.downloadDirectory,
-   history:jobs.jobs.some(job=>job.id==='woa-history' && job.status==='succeeded')};
- },seed);
+   history:(jobs.jobs || []).some(job=>job.id==='woa-history' && job.status==='succeeded')};
+ },{seed,legacy});
  assert.equal(result.settings,true);
  assert.deepEqual(result.defaults,{quality:'flac',existing:'fail'});
  if(!seed){
@@ -59,8 +60,14 @@ async function main(){
  const [executable,manifest,mode,option,device]=process.argv.slice(2);
  const switching=device==='--woa-switch';
  const onDevice=device==='--woa-device'||switching;
+ const historical=switching && process.env.GITHUB_JOB==='woa-history';
+ const x64Source=historical && process.env.WOA_CHECK==='seeded'?require('./woa-history.cjs'):null;
+ const legacy=!!x64Source;
  if(switching){
-  assert.equal(process.env.GITHUB_JOB,'woa-switch');
+  assert.ok(historical || process.env.GITHUB_JOB==='woa-switch');
+  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.equal(process.env.RUNNER_ARCH,'ARM64');
+  assert.equal(process.env.RUNNER_OS,'Windows');
   assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
   assert.ok(['seeded','restored'].includes(process.env.WOA_CHECK));
  }
@@ -75,9 +82,11 @@ async function main(){
   assert.equal(mode,'--packaged');
   assert.ok(['x64','arm64'].includes(process.arch));
   assert.equal(bundle.controlProtocol,1);
-  if(switching)assert.ok(['amd64','arm64'].includes(bundle.architecture));
+  if(legacy)assert.equal(bundle.architecture,undefined);
+  else if(switching && !historical)assert.ok(['amd64','arm64'].includes(bundle.architecture));
   else assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
  }
+ const x64Switch=legacy || (switching && bundle.architecture==='amd64');
  const temp=require('node:os').tmpdir();
  const profile=switching ? path.join(process.env.APPDATA,'AppleMusicDownloader-v2-test') : onDevice ? path.join(temp,'profile') : startupOnly ? fs.mkdtempSync(path.join(temp,'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
  if(onDevice){
@@ -118,6 +127,7 @@ async function main(){
     ? JSON.parse(fs.readFileSync(path.join(path.dirname(executable),'resources/native-package.json'),'utf8')).version
     : require('../../package.json').version;
    assert.equal(identity.version,expectedVersion);
+   if(legacy)assert.equal(identity.version,x64Source.version);
    // Both packaging jobs launch the configured product EXE. The x64 smoke
    // runs in a minimal fixture without the builder's transitive dependencies.
    assert.equal(identity.name,path.basename(executable,'.exe'));
@@ -126,7 +136,7 @@ async function main(){
    assert.equal(identity.electron,'45.0.0');
    assert.ok(identity.path.endsWith('app.asar'));
    if(startupOnly){
-    assert.equal(identity.arch,switching && bundle.architecture==='amd64'?'x64':process.arch);
+    assert.equal(identity.arch,x64Switch?'x64':process.arch);
     assert.equal(path.relative(path.dirname(executable),identity.path),path.join('resources','app.asar'));
    }
    evidence.packagedIdentityVerified=true;
@@ -165,25 +175,26 @@ async function main(){
   const preparingOwner=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   await preparingOwner.waitForFunction(()=>typeof window.nativeDesktop?.api==='function');
   const preparingState=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
-  // The WoA x64 leg checks the installed desktop and profile. The same
-  // installer must also boot its guest on a native x64 host.
-  const x64Switch=switching && bundle.architecture==='amd64';
+  // Current x64 guest boot is verified separately on a native x64 host.
   if(switching){
    evidence.checkpoint='profile';
-   evidence.profileCheck=await switchProfile(preparingOwner,process.env.WOA_CHECK==='seeded');
+   evidence.profileCheck=await switchProfile(preparingOwner,process.env.WOA_CHECK==='seeded',legacy);
   }
   if(x64Switch){
-   evidence.scope='installed-x64-profile-on-woa';
+   evidence.scope=x64Source?.scope || 'installed-x64-profile-on-woa';
    const until=Date.now()+90000;
    while(Date.now()<until){
     const current=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
     if(['ready','failed'].includes(current.runtime.phase)){
      assert.equal(current.native,true);
      assert.equal(current.runtime.sessionVerified,false);
-     if(current.runtime.phase==='ready')offlineStartupState(current,'amd64');
+     if(legacy && current.runtime.phase==='ready')assert.equal(current.session.state,'needs_login');
+     else if(current.runtime.phase==='ready')offlineStartupState(current,'amd64');
      else assert.equal(current.session.state,'unverified');
      evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(current.runtime);
      evidence.sessionState=current.session.state;
+     // The pinned release predates the migration guide and guestMachine.
+     if(legacy){evidence.passed=true;return;}
      evidence.checkpoint='migration';
      const hint=current.runtime.phase==='ready'?'recommended':'guest_failed';
      // The API may report the failure before the next desktop state poll.

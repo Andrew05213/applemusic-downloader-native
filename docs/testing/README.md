@@ -125,7 +125,21 @@ Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64
 
 脚本只在无已有安装和资料的托管运行器上执行。每轮使用该测试用户的默认 `%APPDATA%\AppleMusicDownloader-v2-test` 目录。首次启动保存语言、并发数、音质和同名文件处理策略。应用退出后，在服务创建的 SQLite 库内写入合成的已完成任务和自定义下载目录，不创建下载请求。后续两次启动均从应用读回资料。重装及卸载后还检查资料标记、`jobs.db` 文件标识、任务和设置内容，核对两个架构数据盘的文件标识、大小、ext4 UUID，并要求未使用的盘内容不变。
 
-查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，两份重装报告和原生 x64 报告均保留 7 天，均应为 `passed`。每份重装报告应有 3 次安装、资料检查和卸载，且 `profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该任务覆盖同版本两种架构的新盘，旧版 `data.img` 继续由 Go 回归覆盖，WHPX 和故障回退留给实机。
+查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，两份重装报告和原生 x64 报告均保留 7 天，均应为 `passed`。每份重装报告应有 3 次安装、资料检查和卸载，且 `profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该矩阵覆盖同版本两种架构的新盘。WHPX 和故障回退留给实机。
+
+### 历史 x64 正式版迁移到 ARM64
+
+Beta Preview 的独立任务 `woa-history` 在全新的 `windows-11-arm` 上运行。准备阶段从 [v1.0.5 正式发布页](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5) 获取 `AppleMusicDownloader-1.0.5-Setup.exe` 和同名 `.sha256`，并按本次构建的产物 ID 和证据摘要获取 ARM64 完整包。旧版安装器的 SHA-256 固定为 `25c5d9b2812bf5103328042246dc233eb00a58dc5304b67b1ab19f5891b921dd`。附件缺失或摘要不符会使任务失败，不能用现编的 x64 包替代。
+
+准备完成后，`node test/native/woa-switch.cjs --history` 在托管运行器的一次性用户下执行以下离线验收。不要在有个人资料的电脑上运行。
+
+1. 静默安装旧版，检查安装归属、版本、x64 PE、ASAR、收据及运行时文件。旧版清单没有架构字段，只在已核验的运行时副本中开启 `isolated`。两版均使用同一默认资料目录，不登录、不请求媒体。
+2. 由旧版应用和服务创建 `native-v2/runtime/data.img` 和 `jobs.db`。通过设置接口保存语言和并发数，在应用本地存储中写入音质和同名文件策略。退出后向旧数据库写入一条合成的已完成任务及自定义下载目录。
+3. 卸载旧版，安装并启动 ARM64，再卸载 ARM64。各阶段核对原资料标记、数据库文件标识、任务和设置。原盘必须保留在原路径，校验 64 MiB 容量、ext4 标识、x64 UUID、文件标识和内容摘要。不得生成替代的 `data-amd64.img`。ARM64 必须新建独立的 `data-arm64.img`，从应用读回原任务、目录及设置，以直接 TCG 进入 `ready / needs_login`。不回装旧版。
+
+旧版没有迁移提示。若旧版 x64 Guest 在 WoA 仿真下退出，只接受直接 TCG 的 `runtime_boot / native_guest_exited`、退出码 `0xc00000ff` 或 `0xc0000028` 且会话为 `unverified`。此时仍须通过桌面、服务、数据盘和资料检查，报告记为 `guestReady: false`。该任务不验证登录态迁移，也不替代当前版的双向重装、迁移提示和原生 x64 Guest 验收。
+
+查看保留 7 天的 `native-woa-history-evidence/woa-history-report.json`。成功时 `sourceVersion` 为 `1.0.5`，两步依次为 `amd64 / seeded`、`arm64 / restored`，卸载结果均为 `removed`。确认 `passed`、`legacyDiskPreserved`、`separateArm64Disk`、`profilePreserved`、`taskHistoryPreserved` 和 `downloadSettingsPreserved` 均为 `true`。只上传摘要，不上传旧安装器、资料、数据库或数据盘。
 
 ## Windows ARM64 实机离线验收
 

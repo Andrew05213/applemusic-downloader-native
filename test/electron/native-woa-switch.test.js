@@ -7,7 +7,8 @@ const os = require('node:os');
 const {DatabaseSync} = require('node:sqlite');
 const {ROOT, hash} = require('../../electron/native-package');
 const {VERSION} = require('../../electron/native-version');
-const {context, readPackage, roundTrip, nativeContext, nativeGuest} = require('../native/woa-switch.cjs');
+const history = require('../native/woa-history.cjs');
+const {context, historyContext, readPackage, roundTrip, nativeContext, nativeGuest} = require('../native/woa-switch.cjs');
 const {isolatedRuntime} = require('../../electron/native-cloud-arm64-preview');
 const {makeManifest} = require('../../electron/build-native-runtime');
 const env = {GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted', RUNNER_OS:'Windows',
@@ -61,13 +62,17 @@ test('ARM64 preview gates both round trips on separately pinned, same-run full i
 test('installed UI must read back saved defaults, history and download settings without reseeding', async () => {
   const {switchProfile} = require('../native/native-electron-live.cjs');
   const defaults = new Map();
+  const listRequests = [];
   const prefs = {settings:{language:'en'}};
   const parallel = {};
   const jobs = [];
   const directory = path.join(os.tmpdir(),'downloads');
   const api = async (target,options) => {
     if (target==='/api/native/state') return {downloadDirectory:directory};
-    if (target==='/api/v1/jobs?limit=30&summary=true') return {jobs};
+    if (target.startsWith('/api/v1/jobs?')) {
+      listRequests.push(target);
+      return {jobs};
+    }
     if (target==='/api/v1/settings/download') {
       if (options?.method==='PUT') Object.assign(prefs,{settings:options.body,overridden:true});
       return prefs;
@@ -81,10 +86,12 @@ test('installed UI must read back saved defaults, history and download settings 
     const evaluate = require('node:vm').runInNewContext('('+fn.toString()+')',{window:{nativeDesktop:{api}},localStorage});
     return structuredClone(await evaluate(seed));
   }};
-  assert.equal(await switchProfile(owner,true),'seeded');
+  assert.equal(await switchProfile(owner,true,true),'seeded');
+  assert.deepEqual(listRequests,['/api/v1/jobs?limit=30']);
   await assert.rejects(switchProfile(owner,false),assert.AssertionError);
   jobs.push({id:'woa-history',status:'succeeded'});
   assert.equal(await switchProfile(owner,false),'restored');
+  assert.equal(listRequests.at(-1),'/api/v1/jobs?limit=30&summary=true');
   parallel.downloadConcurrency=3;
   await assert.rejects(switchProfile(owner,false),assert.AssertionError);
   parallel.downloadConcurrency=2;
@@ -169,14 +176,15 @@ test('x64 isolated runtime is opt-in and rejects substituted files', t => {
   assert.throws(() => isolatedRuntime(root,path.join(root,'other'),hash(file),'amd64'), /payload_changed/);
 });
 
-function run(t, first, issue) {
+function run(t, first, issue, historical = false) {
   const work = temporary(t);
   const profile = path.join(work,'profile');
   const data = path.join(profile,'native-v2');
   const jobs = path.join(data,'jobs.db');
-  const disk = arch => path.join(data,'runtime','data-'+arch+'.img');
+  const disk = arch => path.join(data,'runtime',historical && arch==='amd64'?'data.img':'data-'+arch+'.img');
+  const versionOf = arch => historical && arch==='amd64' ? history.version : VERSION;
   const calls = [];
-  const report = {first,steps:[]};
+  const report = {first,steps:[],mode:historical?'ci-history':'ci-switch'};
   if (issue==='existing') fs.mkdirSync(profile);
   function sql(query) {
     const db = new DatabaseSync(jobs);
@@ -189,13 +197,20 @@ function run(t, first, issue) {
       if (issue==='ownership') throw Error('ownership');
       current = arch;
       calls.push('install '+arch);
+      if (arch==='arm64' && issue==='legacyInstall') fs.writeFileSync(disk('amd64'),Buffer.of(99),{flag:'r+'});
+    },
+    historicalRuntime(_directory,scratch) {
+      assert.ok(historical && current==='amd64');
+      return path.join(scratch,'bundle.json');
     },
     installedRuntime(_directory, version, scratch, _expected, arch) {
       assert.equal(version,VERSION);
       assert.equal(arch,current);
       return path.join(scratch,'bundle.json');
     },
-    launch(_directory, _version, _manifest, options, {arch,check}) {
+    launch(_directory, version, _manifest, options, {arch,check,legacy}) {
+      assert.equal(version,versionOf(arch));
+      assert.equal(legacy,historical && arch==='amd64');
       assert.equal(current,arch);
       assert.equal(check,report.steps.length===1?'seeded':'restored');
       assert.equal(options.WOA_CHECK,check);
@@ -204,7 +219,16 @@ function run(t, first, issue) {
       const bytes = Buffer.alloc(2048);
       Buffer.from('5d3be52649264d35b4f52b8ec0784c0'+(arch==='amd64'?'1':'2'),'hex').copy(bytes,0x468);
       bytes[0] = report.steps.length;
+      if (legacy) {
+        bytes.writeUInt16LE(0xef53,0x438);
+        if (issue!=='legacyHeader') bytes.write('AMDLV2',0x478);
+      }
       fs.writeFileSync(disk(arch),bytes);
+      if (legacy) {
+        fs.truncateSync(disk(arch),67108864);
+        if (issue==='legacyMissing') fs.renameSync(disk(arch),disk(arch)+'.old');
+        if (issue==='legacyName') fs.renameSync(disk(arch),path.join(data,'runtime','data-amd64.img'));
+      }
       if (!fs.existsSync(jobs)) {
         sql("CREATE TABLE jobs(id PRIMARY KEY,url,quality,existing_policy,status,created_at,updated_at,finished_at,output_directory,deleted_at);" +
           "CREATE TABLE service_settings(key PRIMARY KEY,value);" +
@@ -212,7 +236,7 @@ function run(t, first, issue) {
           `('downloadPreferences.v1','{"language":"fr-CA"}');`);
       }
       if (report.steps.length===2) {
-        if (issue==='foreign') fs.writeFileSync(disk(first),Buffer.concat([Buffer.of(9),fs.readFileSync(disk(first)).subarray(1)]));
+        if (issue==='foreign') fs.writeFileSync(disk(first),Buffer.of(9),{flag:'r+'});
         if (issue==='task') sql('DELETE FROM jobs');
         if (issue==='directory') sql("UPDATE service_settings SET value='reset' WHERE key='native_download_directory'");
         if (issue==='prefs') sql("UPDATE service_settings SET value='3' WHERE key='download_concurrency'");
@@ -224,12 +248,18 @@ function run(t, first, issue) {
         fs.renameSync(disk(first),disk(first)+'.old');
         fs.writeFileSync(disk(first),bytes);
       }
-      if (arch==='amd64') return {scope:'installed-x64-profile-on-woa',profileVerified:true,
+      if (arch==='amd64') return {scope:legacy?history.scope:'installed-x64-profile-on-woa',profileVerified:true,
         electronArchitecture:'x64',guestRequired:false,guestReady:false,runtimePhase:'failed',
         realAccountsUsed:0,mediaRequestsAttempted:0};
       return smoke(arch);
     },
-    removeInstalled() {
+    removeInstalled(_directory,version) {
+      assert.equal(version,versionOf(current));
+      if (issue==='legacyReplace' && current==='amd64') {
+        fs.renameSync(disk(current),disk(current)+'.old');
+        fs.copyFileSync(disk(current)+'.old',disk(current));
+      }
+      if (issue==='legacyLast' && current==='arm64') sql("UPDATE jobs SET existing_policy='skip'");
       calls.push('uninstall '+current);
       current = undefined;
       if (issue==='residual') throw Error('woa_uninstall_residual');
@@ -240,6 +270,103 @@ function run(t, first, issue) {
   const invoke = () => roundTrip({amd64:{arch:'amd64'},arm64:{arch:'arm64'}},work,profile,report,ops);
   return {invoke,report,calls};
 }
+
+test('historical migration uses the public stable installer, current ARM64 proof and only a summary artifact', () => {
+  const yaml = require('js-yaml');
+  const workflow = yaml.load(fs.readFileSync(path.join(ROOT,'.github/workflows/preview-arm64.yml'),'utf8'));
+  const job = workflow.jobs['woa-history'];
+  assert.equal(job.needs,'installer');
+  assert.equal(job['runs-on'],'windows-11-arm');
+  assert.doesNotMatch(JSON.stringify(job),/continue-on-error|installer-x64|WOA_FIRST|GH_TOKEN|secrets\.|--run\b/);
+  const input = job.steps.find(s=>s.uses?.startsWith('actions/download-artifact@'));
+  assert.equal(input.with['artifact-ids'],'${{ needs.installer.outputs.preview_id }}');
+  assert.equal(input.with.path,'.artifacts/woa-switch/arm64');
+  const stage = job.steps.find(s=>s.run?.includes('curl.exe'));
+  assert.ok(stage.run.includes('https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v'+history.version+"'"));
+  assert.ok(stage.run.includes("'"+history.name+"', '"+history.name+".sha256'"));
+  assert.ok(stage.run.includes("'.artifacts/woa-switch/legacy-x64'"));
+  const run = job.steps.find(s=>s.id==='history-test');
+  assert.ok(job.steps.indexOf(input)<job.steps.indexOf(stage) && job.steps.indexOf(stage)<job.steps.indexOf(run));
+  assert.equal(run.run,'node test/native/woa-switch.cjs --history');
+  assert.deepEqual(run.env,{WOA_ARM64_PROOF:'${{ needs.installer.outputs.proof_sha256 }}'});
+  const reports = job.steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@'));
+  assert.deepEqual(reports.map(s=>s.with.path),['.artifacts/woa-history-report.json']);
+  assert.equal(reports[0].with.name,'native-woa-history-evidence');
+  assert.equal(reports[0].with['retention-days'],7);
+  assert.equal(reports[0].with['if-no-files-found'],'error');
+});
+
+test('history requires its hosted ARM64 job and rejects a matching but substituted checksum pair', t => {
+  const hosted = {...env,GITHUB_JOB:'woa-history'};
+  delete hosted.WOA_AMD64_PROOF;
+  delete hosted.WOA_FIRST;
+  assert.deepEqual(historyContext(hosted),{commit:env.GITHUB_SHA,first:'amd64',sourceVersion:'1.0.5',
+    proofs:{arm64:env.WOA_ARM64_PROOF}});
+  for (const change of [{GITHUB_JOB:'woa-switch'},{RUNNER_ARCH:'X64'},{RUNNER_OS:'Linux'},
+    {GITHUB_ACTIONS:'false'},{RUNNER_ENVIRONMENT:'self-hosted'},{GITHUB_SHA:''},{WOA_ARM64_PROOF:''}]) {
+    assert.throws(()=>historyContext({...hosted,...change}),/history_context_invalid/);
+  }
+  const dir = temporary(t);
+  const file = path.join(dir,history.name);
+  fs.writeFileSync(file,'replacement');
+  fs.writeFileSync(file+'.sha256',hash(file)+'  '+history.name+'\n');
+  assert.throws(()=>history.installer(dir),/history_file_mismatch/);
+  fs.writeFileSync(file+'.sha256','25c5d9b2812bf5103328042246dc233eb00a58dc5304b67b1ab19f5891b921dd  '+history.name+'\n');
+  assert.throws(()=>history.installer(dir),/history_file_mismatch/);
+  fs.writeFileSync(path.join(dir,'Apple Music Downloader Native.exe'),'other release');
+  assert.throws(()=>history.installedRuntime(dir,dir),/history_file_mismatch/);
+});
+
+test('only verified historical x64 may omit the guide and report a known emulator exit', () => {
+  const {x64ProfileEvidence} = require('../native/woa-device.cjs');
+  const legacy = {arch:'amd64',check:'seeded',legacy:true};
+  const rt = {phase:'failed',stage:'runtime_boot',code:'native_guest_exited',processExitCode:0xc00000ff,accelerator:'tcg'};
+  const raw = {scope:history.scope,localVersion:history.version,passed:true,profileCheck:'seeded',
+    packagedIdentityVerified:true,isolatedProfileVerified:true,electronArchitecture:'x64',realAccountsUsed:0,
+    mediaRequestsAttempted:0,sessionState:'unverified',switchRuntime:rt};
+  const read = (change={},options=legacy,version=history.version)=>x64ProfileEvidence({...raw,...change},version,options);
+  assert.equal(read().guestReady,false);
+  assert.equal(read({switchRuntime:{...rt,processExitCode:0xc0000028}}).guestRequired,false);
+  assert.equal(read({sessionState:'needs_login',switchRuntime:{phase:'ready',accelerator:'tcg'}}).guestReady,true);
+  assert.throws(()=>read({localVersion:VERSION},legacy,VERSION),/x64_profile_failed/);
+  assert.throws(()=>read({},{...legacy,legacy:false}),/x64_profile_failed/);
+  for (const change of [{scope:'installed-x64-profile-on-woa'},{arm64Migration:'guest_failed'},
+    {sessionState:'authenticated'},{profileCheck:'restored'},{switchRuntime:{...rt,processExitCode:1}},
+    {switchRuntime:{...rt,code:'native_state_invalid'}},{switchRuntime:{...rt,accelerator:'whpx'}}]) {
+    assert.throws(()=>read(change),/x64_profile_failed/);
+  }
+});
+
+test('v1.0.5 migrates once, preserving data.img, SQLite history and preferences across both uninstalls', t => {
+  const {invoke,report,calls} = run(t,'amd64',null,true);
+  invoke();
+  assert.deepEqual(calls,['install amd64','launch amd64','uninstall amd64','install arm64','launch arm64','uninstall arm64']);
+  assert.deepEqual(report.steps.map(s=>[s.version,s.profile,s.preserved,s.uninstall]),
+    [['1.0.5','seeded',true,'removed'],[VERSION,'restored',true,'removed']]);
+  assert.equal(report.steps[0].launch.guestReady,false);
+  assert.deepEqual(report.steps[1].launch,smoke('arm64'));
+  for (const field of ['legacyDiskPreserved','separateArm64Disk','profilePreserved','disksPreserved',
+    'taskHistoryPreserved','downloadSettingsPreserved']) assert.equal(report[field],true,field);
+  assert.doesNotMatch(JSON.stringify(report),/example\.invalid|fr-CA|jobs\.db|downloads/);
+});
+
+test('historical migration stops on lost or replaced data at each boundary and cleans up owned installs', t => {
+  for (const [issue,pattern,stage] of [
+    ['legacyMissing',/switch_disk_missing/,'profile'],
+    ['legacyHeader',/history_disk_invalid/,'profile'],['legacyName',/switch_unexpected_disk/,'profile'],
+    ['legacyReplace',/switch_disk_changed/,'after_uninstall'],['legacyInstall',/switch_disk_changed/,'install'],
+    ['foreign',/switch_disk_changed/,'profile'],['task',/switch_data_lost/,'profile'],
+    ['directory',/switch_data_lost/,'profile'],['prefs',/switch_data_lost/,'profile'],
+    ['legacyLast',/switch_data_lost/,'after_uninstall'],['fallback',/direct_tcg_required/,'launch'],
+  ]) {
+    const {invoke,report,calls} = run(t,'amd64',issue,true);
+    assert.throws(invoke,pattern,issue);
+    assert.equal(report.stage,stage,issue);
+    assert.equal(report.legacyDiskPreserved,undefined);
+    assert.match(calls.at(-1),/^uninstall /);
+    if (issue==='legacyInstall') assert.ok(!calls.includes('launch arm64'));
+  }
+});
 
 test('native x64 guest needs its own hosted Windows x64 job and a clean user', () => {
   const {preflight} = require('../native/woa-device.cjs');

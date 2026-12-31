@@ -232,11 +232,15 @@ function x64ProfileEvidence(raw, version, test) {
   const ready = rt?.phase === 'ready' && raw.sessionState === 'needs_login';
   const exited = rt?.phase === 'failed' && rt.stage === 'runtime_boot' &&
     rt.code === 'native_guest_exited' && raw.sessionState === 'unverified';
-  if (test.arch !== 'amd64' || raw?.scope !== 'installed-x64-profile-on-woa' ||
+  const legacy = test.legacy === true;
+  const history = legacy && require('./woa-history.cjs');
+  if (legacy && (version !== history.version || test.check !== 'seeded' ||
+      (exited && ![0xc00000ff, 0xc0000028].includes(rt.processExitCode)))) fail('x64_profile_failed');
+  if (test.arch !== 'amd64' || raw?.scope !== (legacy ? history.scope : 'installed-x64-profile-on-woa') ||
       raw.localVersion !== version || raw.passed !== true || raw.profileCheck !== test.check ||
       raw.packagedIdentityVerified !== true || raw.isolatedProfileVerified !== true ||
       raw.electronArchitecture !== 'x64' || raw.realAccountsUsed !== 0 || raw.mediaRequestsAttempted !== 0 ||
-      raw.arm64Migration !== (ready ? 'recommended' : 'guest_failed') ||
+      raw.arm64Migration !== (legacy ? undefined : ready ? 'recommended' : 'guest_failed') ||
       !(ready || exited) || rt.accelerator !== 'tcg' || rt.acceleratorFallback) fail('x64_profile_failed');
   return {scope:raw.scope, arm64Migration:raw.arm64Migration, profileVerified:true, electronArchitecture:'x64', runtimePhase:rt.phase,
     sessionState:raw.sessionState, guestRequired:false, guestReady:ready, realAccountsUsed:0, mediaRequestsAttempted:0};
