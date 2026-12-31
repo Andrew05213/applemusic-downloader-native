@@ -152,7 +152,9 @@ function roundTrip(packages, work, profile, report, ops = device) {
             launch.realAccountsUsed !== 0 || launch.mediaRequestsAttempted !== 0) fail('x64_profile_failed');
         step.launch = launch;
       } else {
-        step.launch = directBoot(launch, arch);
+        step.launch = verifiedSmoke(launch, 'arm64');
+        if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
+        step.launch.acceleratorFallback = null;
       }
       stage('profile');
       check(arch);
@@ -175,12 +177,6 @@ function roundTrip(packages, work, profile, report, ops = device) {
   report.disksPreserved = true;
 }
 
-function directBoot(launch, arch) {
-  const smoke = verifiedSmoke(launch, arch);
-  if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
-  return {...smoke, acceleratorFallback: null};
-}
-
 function nativeContext(env) {
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
       env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'X64' || env.GITHUB_JOB !== 'woa-x64-guest' ||
@@ -200,7 +196,10 @@ function nativeGuest(pkg, work, report, ops = device) {
     const manifest = ops.installedRuntime(directory, VERSION, scratch, pkg.expected, 'amd64');
     report.stage = 'launch';
     const launch = ops.launch(directory, VERSION, manifest, device.offlineEnvironment(scratch), undefined, 'amd64');
-    report.launch = directBoot(launch, 'amd64');
+    // The x64 job verifies startup with the application's default accelerator.
+    // Only the separate Windows ARM64 jobs require direct TCG.
+    const smoke = verifiedSmoke(launch, 'amd64');
+    report.launch = {...smoke, acceleratorFallback: device.checkedFallback(launch)};
   } finally {
     try {
       ops.removeInstalled(directory, VERSION);
@@ -220,7 +219,8 @@ function main() {
   const hostArch = native ? 'amd64' : 'arm64';
   const report = {schemaVersion: 2, mode: native ? 'ci-x64-guest' : 'ci-switch', hostArch,
     ...(native ? nativeContext(process.env) : context(process.env)), version: VERSION,
-    stage: 'preflight', passed: false, whpx: 'not_run', fallback: 'not_run'};
+    stage: 'preflight', passed: false};
+  if (!native) Object.assign(report, {whpx: 'not_run', fallback: 'not_run'});
   const output = path.join(ROOT, '.artifacts', name + '-report.json');
   fs.writeFileSync(output, JSON.stringify(report), {flag: 'wx'});
   try {

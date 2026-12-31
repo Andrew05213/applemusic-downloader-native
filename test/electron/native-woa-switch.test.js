@@ -257,10 +257,11 @@ test('native x64 guest needs its own hosted Windows x64 job and a clean user', (
   assert.throws(()=>preflight({...state,existing:true},'amd64'),/clean_windows_user/);
 });
 
-test('native x64 installs the pinned payload, requires a full direct TCG boot and always uninstalls after launch', t => {
-  for (const change of [null,{passed:false},{runtimePhase:'failed'},{guestMachine:'aarch64'},
-    {accelerator:'whpx'},{acceleratorFallback:'native_guest_exited'},{realAccountsUsed:1},
-    {mediaRequestsAttempted:1},{visibleMainAndStartupTraceVerified:false},{automaticUnifiedLogin:false}]) {
+test('native x64 installs the pinned payload, requires a full boot with the selected accelerator and always uninstalls after launch', t => {
+  const valid = [{},{accelerator:'whpx'},{acceleratorFallback:'native_guest_exited'}];
+  for (const change of [...valid,{passed:false},{runtimePhase:'failed'},{guestMachine:'aarch64'},
+    {accelerator:'unknown'},{acceleratorFallback:'unknown'},{accelerator:'whpx',acceleratorFallback:'native_guest_exited'},
+    {realAccountsUsed:1},{mediaRequestsAttempted:1},{visibleMainAndStartupTraceVerified:false},{automaticUnifiedLogin:false}]) {
     const report = {};
     const pkg = {expected:{}};
     const ops = {
@@ -281,10 +282,10 @@ test('native x64 installs the pinned payload, requires a full direct TCG boot an
       removeInstalled() { assert.equal(report.uninstall,'pending'); },
     };
     const runGuest = ()=>nativeGuest(pkg,temporary(t),report,ops);
-    if (change) assert.throws(runGuest,/smoke_failed|direct_tcg_required/);
+    if (!valid.includes(change)) assert.throws(runGuest,/smoke_failed|unexpected_fallback/);
     else {
       runGuest();
-      assert.deepEqual(report.launch,smoke('amd64'));
+      assert.deepEqual(report.launch,{...smoke('amd64'),...change});
     }
     assert.equal(report.uninstall,'removed');
   }
@@ -326,6 +327,12 @@ for (const first of ['amd64','arm64']) {
     assert.doesNotMatch(JSON.stringify(report),/woa-history|fr-CA|downloads/);
   });
 }
+test('WoA ARM64 still requires direct TCG even when the x64 job supports other accelerators', t => {
+  const {invoke,report} = run(t,'amd64','fallback');
+  assert.throws(invoke,/direct_tcg_required/);
+  assert.equal(report.steps.at(-1).uninstall,'removed');
+  assert.equal(report.profilePreserved,undefined);
+});
 test('existing profiles and unowned installations are left alone, every other failure attempts uninstall', t => {
   for (const issue of ['existing','ownership','residual','marker','foreign','task','directory','prefs','wrong','account','fallback','replace','last']) {
     const {invoke,report,calls} = run(t,'arm64',issue);

@@ -119,7 +119,7 @@ Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64
 
 两个独立的 `windows-11-arm` 运行器分别执行 **x64 → ARM64 → x64** 和 **ARM64 → x64 → ARM64**。每一步都在同一用户、同一安装路径下安装、启动并完整卸载。安装后核对注册、PE 架构、ASAR 和运行时清单。卸载后确认目录、注册和快捷方式均已移除。WoA 上的 ARM64 应用必须通过 TCG 启动 aarch64 Guest，进入 `ready` 和 `needs_login`。x64 步骤验证实际安装的 x64 Electron、本地服务、资料读写和数据盘。若 x64 QEMU 在仿真下启动退出，报告会保留 `diagnostics.runtime` 和 `guestReady: false`，不计作 Guest 启动成功。服务不可用、设置丢失、意外回退或数据盘异常仍会使验收失败。
 
-独立必过任务 `woa-x64-guest` 在原生 `windows-2025` x64 运行器上安装同一份 x64 安装包。核对 `native-woa-x64-guest-evidence` 中的 `woa-x64-guest-report.json`，其提交和安装包 SHA-256 应与两份重装报告一致。要求 x86_64 Guest 直接通过 TCG 启动，主窗口可见，登录入口出现，运行时为 `ready`，会话为 `needs_login`，卸载结果为 `removed`。这项验证不能证明仿真环境下的 x64 Guest 可用。
+独立必过任务 `woa-x64-guest` 在原生 `windows-2025` x64 运行器上安装同一份 x64 安装包。核对 `native-woa-x64-guest-evidence` 中的 `woa-x64-guest-report.json`，其提交和安装包 SHA-256 应与两份重装报告一致。要求 x86_64 Guest 以应用默认加速策略启动，核对报告中的 `launch.accelerator` 和 `launch.acceleratorFallback`。主窗口应可见，登录入口出现，运行时为 `ready`，会话为 `needs_login`，卸载结果为 `removed`。这项验证不能证明仿真环境下的 x64 Guest 可用。
 
 脚本只在无已有安装和资料的托管运行器上执行。每轮使用该测试用户的默认 `%APPDATA%\AppleMusicDownloader-v2-test` 目录。首次启动保存语言、并发数、音质和同名文件处理策略。应用退出后，在服务创建的 SQLite 库内写入合成的已完成任务和自定义下载目录，不创建下载请求。后续两次启动均从应用读回资料。重装及卸载后还检查资料标记、`jobs.db` 文件标识、任务和设置内容，核对两个架构数据盘的文件标识、大小、ext4 UUID，并要求未使用的盘内容不变。
 

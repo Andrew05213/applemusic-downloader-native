@@ -208,7 +208,7 @@ jobs:
           artifact-ids: ${{ needs.installer-x64.outputs.preview_id }}
           path: .artifacts/woa-switch/amd64
           merge-multiple: true
-      - name: Install, boot the isolated x86_64 Guest through TCG and uninstall
+      - name: Install, boot the isolated x86_64 Guest and uninstall
         id: x64-guest
         shell: powershell
         env:

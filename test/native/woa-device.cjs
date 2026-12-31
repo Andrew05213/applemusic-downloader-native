@@ -251,9 +251,12 @@ function launch(directory, version, manifest, env, switchTest, arch = switchTest
   if (switchTest?.arch === 'amd64') return x64ProfileEvidence(raw, version, switchTest);
   const summary = packagedEvidence(raw, version, arch);
   if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
-  const cause = raw.acceleratorFallback;
-  if (cause !== null && !['native_process_start_failed','native_guest_exited','native_guest_not_ready'].includes(cause)) fail('unexpected_fallback');
-  return {...summary, acceleratorFallback: cause};
+  return {...summary, acceleratorFallback: checkedFallback(raw)};
+}
+function checkedFallback({accelerator, acceleratorFallback: cause}) {
+  if (cause !== null && (accelerator !== 'tcg' ||
+      !['native_process_start_failed','native_guest_exited','native_guest_not_ready'].includes(cause))) fail('unexpected_fallback');
+  return cause;
 }
 function profileGuard(scratch) {
   const profile = path.join(scratch, 'profile');
@@ -440,4 +443,4 @@ if (require.main === module) {
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
 module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
-  inventory, install, installedRuntime, launch, removeInstalled, reason, switchDiagnostics, x64ProfileEvidence};
+  inventory, install, installedRuntime, launch, removeInstalled, reason, switchDiagnostics, x64ProfileEvidence, checkedFallback};
