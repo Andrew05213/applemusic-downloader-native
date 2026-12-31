@@ -53,11 +53,19 @@ func (a *Album) GetRespContext(ctx context.Context, token, l string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	a.Language = l
-	resp, err := ampapi.GetAlbumRespContext(ctx, a.Storefront, a.ID, a.Language, token)
+	resp, err := ampapi.GetAlbumRespContext(ctx, a.Storefront, a.ID, l, token)
 	if err != nil {
 		return fmt.Errorf("error getting album response: %w", err)
 	}
+	return a.setResponse(ctx, l, resp)
+}
+
+func (a *Album) setResponse(ctx context.Context, language string, resp *ampapi.AlbumResp) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.Language = language
+	a.Tracks = nil
 	a.Resp = *resp
 	//简化高频调用名称
 	a.Name = a.Resp.Data[0].Attributes.Name
