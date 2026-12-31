@@ -101,7 +101,8 @@ test('ARM64 beta preview builds a native installer and records host identity wit
   assert.ok(smoke > 0 && smoke < script.indexOf('electron/dist-native.js'));
   assert.ok(script.includes("path.join(bundle, manifest.qemu)"));
   assert.ok(script.includes("!smoke.markers?.includes('lite_offline_ready')"));
-  assert.match(script, /AMDL_PUBLIC_RELEASE: '0'/);
+  assert.ok(script.includes("AMDL_PUBLIC_RELEASE: distribution ? '1' : '0'"));
+  assert.match(script,/built.privateDistributionOnly !== !distribution/);
   assert.match(script, /process\.arch !== 'arm64'/);
   assert.match(script, /windows\\\/arm64/);
   for (const evidence of ['nodeVersion', 'nodeArchitecture', 'goVersion', 'runnerArchitecture', 'processorArchitecture']) {
@@ -128,7 +129,7 @@ test('ARM64 beta preview workflow is branch-scoped, least privilege and uploads 
   assert.match(workflow, /cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|workflow_run:|branches: \[(?:main|master)\]/);
   assert.match(workflow, /permissions:\r?\n  contents: read/);
-  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'ubuntu-24.04', 'windows-2025', 'windows-11-arm', 'windows-2025', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm']);
+  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'ubuntu-24.04', 'windows-2025', 'windows-11-arm', 'windows-2025', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'ubuntu-24.04']);
   for (const job of ['verify', 'verify-arm64', 'guest', 'guest-x64', 'installer', 'installer-x64', 'woa-x64-guest', 'woa-history', 'woa-switch', 'woa-tcg']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify\.yml/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify-arm64\.yml/);
@@ -170,7 +171,7 @@ test('ARM64 beta preview is exposed only through its branch-scoped artifact work
 
 test('a fresh ARM64 job verifies the same-run kit and runs both full installers before exporting one report', () => {
   const workflow = read('.github/workflows/preview-arm64.yml');
-  const [build, job] = workflow.split('\n  woa-tcg:');
+  const [build, job] = workflow.split('\n  woa-whpx-probe:')[0].split('\n  woa-tcg:');
   assert.ok(build.includes('upgrade_id: ${{ steps.upload-upgrade.outputs.artifact-id }}'));
   assert.ok(build.includes('upgrade_sha256: ${{ steps.upgrade.outputs.sha256 }}'));
   assert.ok(read('scripts/woa-upgrade.js').includes("sha256=' + result.sha256"));

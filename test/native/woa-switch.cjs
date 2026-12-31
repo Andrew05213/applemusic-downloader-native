@@ -29,7 +29,10 @@ function historyContext(env) {
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
       env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'ARM64' || env.GITHUB_JOB !== 'woa-history' ||
       !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) || !digest(env.WOA_ARM64_PROOF)) fail('history_context_invalid');
-  return {commit: env.GITHUB_SHA, first:'amd64', sourceVersion:history.version, proofs:{arm64:env.WOA_ARM64_PROOF}};
+  const sourceVersion = env.WOA_HISTORY_VERSION;
+  history.pin(sourceVersion);
+  if (!require('semver').lt(sourceVersion, VERSION)) fail('history_target_not_newer');
+  return {commit: env.GITHUB_SHA, first:'amd64', sourceVersion, proofs:{arm64:env.WOA_ARM64_PROOF}};
 }
 
 function readPackage(root, arch, {commit, proofs}) {
@@ -54,7 +57,7 @@ function readPackage(root, arch, {commit, proofs}) {
       fs.readFileSync(absolute + '.sha256', 'utf8').trim() !== proof.installerSHA256 + '  ' + name) {
     fail('switch_installer_mismatch');
   }
-  return {arch, absolute, version: VERSION, sha256: proof.installerSHA256,
+  return {arch, absolute, version: VERSION, sha256: proof.installerSHA256, distribution:proof.distribution,
     expected: {archiveSHA256: audit.archiveSHA256, runtimeManifestSHA256: proof.runtimeManifestSHA256}};
 }
 
@@ -147,7 +150,8 @@ function roundTrip(packages, work, profile, report, ops = device) {
   for (const arch of sequence) {
     const pkg = packages[arch];
     const legacy = historical && arch === 'amd64';
-    const version = legacy ? history.version : VERSION;
+    const version = legacy ? report.sourceVersion : VERSION;
+    if (legacy && pkg.version !== version) fail('history_version_mismatch');
     const step = {arch, version, uninstall: 'not_run'};
     report.steps.push(step);
     const stage = name => {
@@ -161,12 +165,12 @@ function roundTrip(packages, work, profile, report, ops = device) {
       stage('verify');
       const phase = path.join(scratch, 'phase-' + report.steps.length);
       fs.mkdirSync(phase);
-      const manifest = legacy ? historicalRuntime(directory, phase)
+      const manifest = legacy ? historicalRuntime(directory, phase, version)
         : ops.installedRuntime(directory, version, phase, pkg.expected, arch);
       stage('launch');
       const expected = report.steps.length === 1 ? 'seeded' : 'restored';
       const env = {...device.offlineEnvironment(scratch), WOA_CHECK: expected};
-      const launch = ops.launch(directory, version, manifest, env, {arch, check: expected, step, legacy});
+      const launch = ops.launch(directory, version, manifest, env, {arch, check: expected, step, legacy, sourceVersion:report.sourceVersion});
       if (arch === 'amd64') {
         if (launch.scope !== (legacy ? history.scope : 'installed-x64-profile-on-woa') || launch.electronArchitecture !== 'x64' ||
             launch.profileVerified !== true || launch.guestRequired !== false ||
@@ -176,6 +180,7 @@ function roundTrip(packages, work, profile, report, ops = device) {
         step.launch = verifiedSmoke(launch, 'arm64');
         if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
         step.launch.acceleratorFallback = null;
+        if (launch.updates) step.launch.updates = launch.updates;
       }
       stage('profile');
       check(arch);
@@ -223,6 +228,7 @@ function nativeGuest(pkg, work, report, ops = device) {
     // Only the separate Windows ARM64 jobs require direct TCG.
     const smoke = verifiedSmoke(launch, 'amd64');
     report.launch = {...smoke, acceleratorFallback: device.checkedFallback(launch)};
+    if (launch.updates) report.launch.updates = launch.updates;
   } finally {
     try {
       ops.removeInstalled(directory, VERSION);
@@ -260,7 +266,7 @@ function main() {
     report.stage = 'packages';
     const input = path.join(ROOT, '.artifacts/woa-switch');
     for (const arch of Object.keys(report.proofs)) packages[arch] = readPackage(input, arch, report);
-    if (historical) packages.amd64 = history.installer(path.join(input, 'legacy-x64'));
+    if (historical) packages.amd64 = history.installer(path.join(input, 'legacy-x64'), report.sourceVersion);
     report.installers = {amd64: packages.amd64.sha256};
     const work = path.join(ROOT, '.artifacts', name + '-work');
     fs.mkdirSync(work);

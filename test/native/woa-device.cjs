@@ -222,7 +222,7 @@ function installedRuntime(directory, version, scratch, expected, arch = 'arm64')
 function switchDiagnostics(stdout) {
   try {
     const raw = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
-    const allowed = ['identity','control','login_window','startup_trace','profile','migration'];
+    const allowed = ['identity','control','login_window','startup_trace','profile','migration','updates'];
     return {checkpoint: allowed.includes(raw.checkpoint) ? raw.checkpoint : 'unknown',
       runtime: require('../../electron/native-diagnostics').safeRuntime(raw.switchRuntime)};
   } catch { return {checkpoint: 'no_result'}; }
@@ -234,7 +234,7 @@ function x64ProfileEvidence(raw, version, test) {
     rt.code === 'native_guest_exited' && raw.sessionState === 'unverified';
   const legacy = test.legacy === true;
   const history = legacy && require('./woa-history.cjs');
-  if (legacy && (version !== history.version || test.check !== 'seeded' ||
+  if (legacy && (version !== test.sourceVersion || !history.pin(version) || test.check !== 'seeded' ||
       (exited && ![0xc00000ff, 0xc0000028].includes(rt.processExitCode)))) fail('x64_profile_failed');
   if (test.arch !== 'amd64' || raw?.scope !== (legacy ? history.scope : 'installed-x64-profile-on-woa') ||
       raw.localVersion !== version || raw.passed !== true || raw.profileCheck !== test.check ||
@@ -249,14 +249,23 @@ function launch(directory, version, manifest, env, switchTest, arch = switchTest
   const mode = switchTest ? ['--woa-switch'] : arch === 'amd64' ? [] : ['--woa-device'];
   const child = command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
     path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', ...mode],
-    {env, timeout: 240000});
+    {env, timeout: env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10' ? 2200000 : 240000});
   if (switchTest) switchTest.step.diagnostics = switchDiagnostics(child.stdout);
   const output = checked(child, 'packaged_startup');
   const raw = JSON.parse(output.trim().split(/\r?\n/).at(-1));
-  if (switchTest?.arch === 'amd64') return x64ProfileEvidence(raw, version, switchTest);
+  const extra = {};
+  if (env.GITHUB_JOB==='woa-x64-guest' || (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='1') ||
+      (env.GITHUB_JOB==='woa-switch' && switchTest?.check==='seeded')) {
+    const update=raw.updates;
+    if(update?.passed!==true || update.architecture!==(arch==='arm64'?'arm64':'x64') ||
+        update.cases!==5 || update.links!==2) fail('update_checks_missing');
+    extra.updates=update;
+  }
+  if (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10') extra.soak=raw.soak;
+  if (switchTest?.arch === 'amd64') return {...x64ProfileEvidence(raw, version, switchTest),...extra};
   const summary = packagedEvidence(raw, version, arch);
   if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
-  return {...summary, acceleratorFallback: checkedFallback(raw)};
+  return {...summary, ...extra, acceleratorFallback: checkedFallback(raw)};
 }
 function checkedFallback({accelerator, acceleratorFallback: cause}) {
   if (cause !== null && (accelerator !== 'tcg' ||
@@ -448,4 +457,4 @@ if (require.main === module) {
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
 module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
-  inventory, install, installedRuntime, launch, removeInstalled, reason, switchDiagnostics, x64ProfileEvidence, checkedFallback};
+  inventory, install, installedRuntime, launch, removeInstalled, reason, checkTools, accelerators, profileGuard, switchDiagnostics, x64ProfileEvidence, checkedFallback};

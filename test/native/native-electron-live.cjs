@@ -127,7 +127,10 @@ async function main(){
     ? JSON.parse(fs.readFileSync(path.join(path.dirname(executable),'resources/native-package.json'),'utf8')).version
     : require('../../package.json').version;
    assert.equal(identity.version,expectedVersion);
-   if(legacy)assert.equal(identity.version,x64Source.version);
+   if(legacy){
+    assert.equal(identity.version,process.env.WOA_HISTORY_VERSION);
+    x64Source.pin(identity.version);
+   }
    // Both packaging jobs launch the configured product EXE. The x64 smoke
    // runs in a minimal fixture without the builder's transitive dependencies.
    assert.equal(identity.name,path.basename(executable,'.exe'));
@@ -204,6 +207,11 @@ async function main(){
        (expected!=='guest_failed'||guide.open) && guide.textContent.includes('-Setup-arm64.exe');
      },hint,{polling:100,timeout:15000});
      evidence.arm64Migration=hint;
+     if(process.env.WOA_CHECK==='seeded'){
+      evidence.checkpoint='updates';
+      evidence.updates=await require('./woa-updates.cjs').checkUpdates(app,preparingOwner,
+        {arch:evidence.electronArchitecture,version:evidence.localVersion});
+     }
      evidence.passed=true;
      return;
     }
@@ -246,6 +254,16 @@ async function main(){
     }),true);
    }
    if(switching)evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
+   const job=process.env.GITHUB_JOB;
+   if(job==='woa-x64-guest' || (job==='woa-stability' && process.env.WOA_CYCLE==='1') ||
+      (switching && job==='woa-switch' && process.env.WOA_CHECK==='seeded')){
+    evidence.checkpoint='updates';
+    evidence.updates=await require('./woa-updates.cjs').checkUpdates(app,owner,
+      {arch:evidence.electronArchitecture,version:evidence.localVersion});
+   }
+   if(job==='woa-stability' && process.env.WOA_CYCLE==='10'){
+    evidence.soak=await require('./woa-soak.cjs').soak(owner,executable,manifest,offlineStartupState);
+   }
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;
    evidence.passed=true;

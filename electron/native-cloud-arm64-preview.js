@@ -164,12 +164,16 @@ function windows(arch) {
   const logDirectory = path.join(ROOT, '.artifacts/cloud-arm64-preview-' + crypto.randomUUID());
   fs.mkdirSync(logDirectory, {recursive: true});
   const logFile = path.join(logDirectory, 'installer.log');
+  const distribution = process.env.AMDL_DUAL_BUILD === '1';
+  if (distribution && (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+      process.env.GITHUB_WORKFLOW !== 'Native Dual Windows Release' || process.env.GITHUB_REF !== 'refs/heads/main' ||
+      require('../native-runtime/release-policy.json').publicReleaseAllowed !== true)) throw Error('native_dual_mode_invalid');
   const descriptor = fs.openSync(logFile, 'wx');
   let built;
   try {
     const result = spawnSync(process.execPath, ['electron/dist-native.js'], {
       cwd: ROOT, shell: false, windowsHide: true,
-      env: {...process.env, AMDL_NATIVE_BUNDLE: bundle, AMDL_PUBLIC_RELEASE: '0'},
+      env: {...process.env, AMDL_NATIVE_BUNDLE: bundle, AMDL_PUBLIC_RELEASE: distribution ? '1' : '0'},
       stdio: ['ignore', descriptor, descriptor],
     });
     if (result.error || result.status !== 0) throw new Error('native_arm64_preview_installer_build_failed');
@@ -191,10 +195,11 @@ function windows(arch) {
   const audited = require('./audit-native-installer').audit(installer);
   if (audited.architecture !== arch || audited.installerSHA256 !== built.installerSHA256) throw new Error('native_arm64_preview_audit_invalid');
 
+  if (built.privateDistributionOnly !== !distribution) throw Error('native_dual_distribution_mismatch');
   const packagedSmoke = arm ? smokePackagedApp(audited) : undefined;
   const evidence = {
     passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: arch, commit, packagedSmoke,
-    host, offlineSmoke,
+    host, offlineSmoke, distribution,
     guestReceiptSHA256: receipt, runtimeBundle: path.relative(ROOT, bundle).split(path.sep).join('/'),
     runtimeManifestSHA256: hash(path.join(bundle, 'bundle.json')), installer: filename,
     installerSHA256: built.installerSHA256, installerBytes: fs.statSync(installer).size,

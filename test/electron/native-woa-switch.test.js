@@ -176,15 +176,15 @@ test('x64 isolated runtime is opt-in and rejects substituted files', t => {
   assert.throws(() => isolatedRuntime(root,path.join(root,'other'),hash(file),'amd64'), /payload_changed/);
 });
 
-function run(t, first, issue, historical = false) {
+function run(t, first, issue, historical = false, sourceVersion = history.version) {
   const work = temporary(t);
   const profile = path.join(work,'profile');
   const data = path.join(profile,'native-v2');
   const jobs = path.join(data,'jobs.db');
   const disk = arch => path.join(data,'runtime',historical && arch==='amd64'?'data.img':'data-'+arch+'.img');
-  const versionOf = arch => historical && arch==='amd64' ? history.version : VERSION;
+  const versionOf = arch => historical && arch==='amd64' ? sourceVersion : VERSION;
   const calls = [];
-  const report = {first,steps:[],mode:historical?'ci-history':'ci-switch'};
+  const report = {first,sourceVersion,steps:[],mode:historical?'ci-history':'ci-switch'};
   if (issue==='existing') fs.mkdirSync(profile);
   function sql(query) {
     const db = new DatabaseSync(jobs);
@@ -267,7 +267,7 @@ function run(t, first, issue, historical = false) {
       if (issue==='last' && report.steps.length===3) sql('DELETE FROM jobs');
     },
   };
-  const invoke = () => roundTrip({amd64:{arch:'amd64'},arm64:{arch:'arm64'}},work,profile,report,ops);
+  const invoke = () => roundTrip({amd64:{arch:'amd64',version:versionOf('amd64')},arm64:{arch:'arm64'}},work,profile,report,ops);
   return {invoke,report,calls};
 }
 
@@ -282,8 +282,10 @@ test('historical migration uses the public stable installer, current ARM64 proof
   assert.equal(input.with['artifact-ids'],'${{ needs.installer.outputs.preview_id }}');
   assert.equal(input.with.path,'.artifacts/woa-switch/arm64');
   const stage = job.steps.find(s=>s.run?.includes('curl.exe'));
-  assert.ok(stage.run.includes('https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v'+history.version+"'"));
-  assert.ok(stage.run.includes("'"+history.name+"', '"+history.name+".sha256'"));
+  assert.deepEqual(job.strategy.matrix.include.map(item=>item.version),['1.0.5','1.1.0-beta.3']);
+  assert.equal(job.env.WOA_HISTORY_VERSION,'${{ matrix.version }}');
+  assert.ok(stage.run.includes('https://github.com/Andrew05213/applemusic-downloader-native/releases/download/v$version'));
+  assert.ok(stage.run.includes('AppleMusicDownloader-$version-Setup.exe'));
   assert.ok(stage.run.includes("'.artifacts/woa-switch/legacy-x64'"));
   const run = job.steps.find(s=>s.id==='history-test');
   assert.ok(job.steps.indexOf(input)<job.steps.indexOf(stage) && job.steps.indexOf(stage)<job.steps.indexOf(run));
@@ -291,13 +293,16 @@ test('historical migration uses the public stable installer, current ARM64 proof
   assert.deepEqual(run.env,{WOA_ARM64_PROOF:'${{ needs.installer.outputs.proof_sha256 }}'});
   const reports = job.steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@'));
   assert.deepEqual(reports.map(s=>s.with.path),['.artifacts/woa-history-report.json']);
-  assert.equal(reports[0].with.name,'native-woa-history-evidence');
+  assert.equal(reports[0].with.name,'${{ matrix.report }}');
+  assert.deepEqual(job.strategy.matrix.include.map(item=>item.report),['native-woa-history-evidence','native-woa-history-beta3-evidence']);
   assert.equal(reports[0].with['retention-days'],7);
   assert.equal(reports[0].with['if-no-files-found'],'error');
 });
 
 test('history requires its hosted ARM64 job and rejects a matching but substituted checksum pair', t => {
-  const hosted = {...env,GITHUB_JOB:'woa-history'};
+  const hosted = {...env,GITHUB_JOB:'woa-history',WOA_HISTORY_VERSION:'1.0.5'};
+  assert.equal(historyContext({...hosted,WOA_HISTORY_VERSION:'1.1.0-beta.3'}).sourceVersion,'1.1.0-beta.3');
+  assert.throws(()=>historyContext({...hosted,WOA_HISTORY_VERSION:'1.1.0-beta.2'}),/version_invalid/);
   delete hosted.WOA_AMD64_PROOF;
   delete hosted.WOA_FIRST;
   assert.deepEqual(historyContext(hosted),{commit:env.GITHUB_SHA,first:'amd64',sourceVersion:'1.0.5',
@@ -319,7 +324,7 @@ test('history requires its hosted ARM64 job and rejects a matching but substitut
 
 test('only verified historical x64 may omit the guide and report a known emulator exit', () => {
   const {x64ProfileEvidence} = require('../native/woa-device.cjs');
-  const legacy = {arch:'amd64',check:'seeded',legacy:true};
+  const legacy = {arch:'amd64',check:'seeded',legacy:true,sourceVersion:history.version};
   const rt = {phase:'failed',stage:'runtime_boot',code:'native_guest_exited',processExitCode:0xc00000ff,accelerator:'tcg'};
   const raw = {scope:history.scope,localVersion:history.version,passed:true,profileCheck:'seeded',
     packagedIdentityVerified:true,isolatedProfileVerified:true,electronArchitecture:'x64',realAccountsUsed:0,
@@ -337,12 +342,12 @@ test('only verified historical x64 may omit the guide and report a known emulato
   }
 });
 
-test('v1.0.5 migrates once, preserving data.img, SQLite history and preferences across both uninstalls', t => {
-  const {invoke,report,calls} = run(t,'amd64',null,true);
+for (const source of ['1.0.5','1.1.0-beta.3']) test(source+' migrates once, preserving data.img, SQLite history and preferences across both uninstalls', t => {
+  const {invoke,report,calls} = run(t,'amd64',null,true,source);
   invoke();
   assert.deepEqual(calls,['install amd64','launch amd64','uninstall amd64','install arm64','launch arm64','uninstall arm64']);
   assert.deepEqual(report.steps.map(s=>[s.version,s.profile,s.preserved,s.uninstall]),
-    [['1.0.5','seeded',true,'removed'],[VERSION,'restored',true,'removed']]);
+    [[source,'seeded',true,'removed'],[VERSION,'restored',true,'removed']]);
   assert.equal(report.steps[0].launch.guestReady,false);
   assert.deepEqual(report.steps[1].launch,smoke('arm64'));
   for (const field of ['legacyDiskPreserved','separateArm64Disk','profilePreserved','disksPreserved',

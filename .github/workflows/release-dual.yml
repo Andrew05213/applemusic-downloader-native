@@ -1,0 +1,53 @@
+name: Native Dual Windows Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_draft:
+        description: Create one new draft prerelease on main after all checks
+        type: boolean
+        default: false
+      public_release:
+        description: Explicitly enable distribution builds for this public repository
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dual-windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: ${{ !inputs.create_draft || (github.ref == 'refs/heads/main' && inputs.public_release) }}
+    uses: ./.github/workflows/preview-arm64.yml
+    with:
+      distribution: ${{ inputs.create_draft && inputs.public_release }}
+  draft:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.create_draft && inputs.public_release && needs.validate.result == 'success' }}
+    needs: validate
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          path: .artifacts/dual-windows
+          merge-multiple: true
+      - name: Recheck both installers and create only a new draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AMDL_CREATE_DRAFT: ${{ inputs.create_draft }}
+          AMDL_PUBLIC_RELEASE: ${{ inputs.public_release && '1' || '0' }}
+          DUAL_MANIFEST_SHA256: ${{ needs.validate.outputs.manifest_sha256 }}
+        run: node electron/native-dual-release.js draft
