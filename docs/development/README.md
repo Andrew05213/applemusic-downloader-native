@@ -156,7 +156,7 @@ npm run dist:native
 
 构建依赖中的 `semver` 分别使用 5.7.3、6.3.2 和 7.8.6。仅对 `app-builder-lib` 的 `~7.7.3` 限制做定向覆盖，避免为修复 [范围解析问题](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 降级打包工具。上游放宽版本范围后可移除该覆盖。
 
-依赖覆盖锁定真实上游 `minimatch 11.0.25`、`glob 14.0.7` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
+依赖覆盖锁定真实上游 `minimatch 11.0.31`、`glob 15.0.20` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
 
 electron-builder 和 node-gyp 仍声明使用 tar 7；该版本线受[解包公告](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6)影响，所以把它们的 tar 7 依赖覆盖到 `tar 8.2.3`（Node.js 22 或更高）。回归测试使用本地压缩包，验证构建工具解包以及 node-gyp 的文件、流式输入和校验失败处理；不需要下载工具链。
 
