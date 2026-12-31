@@ -20,6 +20,10 @@ final class Online: ObservableObject {
     @Published private(set) var jobError = ""
     @Published private(set) var refreshing = false
     @Published private(set) var cancelling: String?
+    @Published private(set) var capabilities: Capabilities?
+    @Published private(set) var capabilitiesLoading = false
+    @Published private(set) var capabilitiesError = ""
+    @Published private(set) var creating = false
     private var catalogTask: Task<Void, Never>?
     private var interactionTask: Task<Void, Never>?
     private var lastRegion = ""
@@ -112,7 +116,7 @@ final class Online: ObservableObject {
     }
 
     func refresh() async {
-        guard !closed, !refreshing, cancelling == nil else { return }
+        guard !closed, !refreshing, !creating, cancelling == nil else { return }
         refreshing = true
         defer { refreshing = false }
         do {
@@ -126,8 +130,56 @@ final class Online: ObservableObject {
         }
     }
 
+    func loadCapabilities() async {
+        guard !closed, !capabilitiesLoading else { return }
+        capabilitiesLoading = true
+        defer { capabilitiesLoading = false }
+        do {
+            let result = try await api.capabilities()
+            guard !closed, !Task.isCancelled else { return }
+            capabilities = result
+            capabilitiesError = ""
+        } catch {
+            if !Task.isCancelled { capabilitiesError = "下载能力刷新失败，请检查本地服务" }
+        }
+    }
+
+    func creationIssue(for quality: String) -> String? {
+        if capabilitiesLoading && capabilities == nil { return "正在检查下载能力…" }
+        if !capabilitiesError.isEmpty { return capabilitiesError }
+        guard let capabilities else { return "下载能力尚未就绪，请刷新" }
+        guard capabilities.queue?.state == "ready" else { return "下载队列暂不可用，请检查本地服务" }
+        guard capabilities.jobExecutorConfigured == true else { return "下载执行器尚未就绪，请检查登录与运行配置" }
+        guard capabilities.qualities?[quality]?.available == true else {
+            return "所选音质暂不可用，请先完成登录或配置所需凭据"
+        }
+        return nil
+    }
+
+    func create(_ request: CreateJobRequest) async throws -> Int {
+        guard !closed else { throw ProbeError("本地服务已停止，请重新连接后再试") }
+        guard !creating else { throw ProbeError("已有任务正在提交，请稍候") }
+        guard !refreshing, cancelling == nil else { throw ProbeError("任务状态正在刷新，请稍后再试") }
+        guard !CommandLine.arguments.contains("--smoke") else {
+            throw ProbeError("自动验收不会创建真实下载任务")
+        }
+        if let issue = request.validationMessage { throw ProbeError(issue) }
+        creating = true
+        defer { creating = false }
+        let result = try await api.createJobs(request)
+        guard !closed else { throw ProbeError("连接已断开，请重新连接后刷新队列核对任务") }
+        guard let created = result.jobs, !created.isEmpty else {
+            throw ProbeError("未收到完整的任务确认，请刷新任务列表")
+        }
+        let ids = Set(created.map(\.id))
+        jobs = created + jobs.filter { !ids.contains($0.id) }
+        jobsRead = true
+        jobError = ""
+        return created.count
+    }
+
     func cancel(_ job: QueueEntry) async {
-        guard !closed, cancelling == nil, !refreshing, job.canCancel,
+        guard !closed, cancelling == nil, !refreshing, !creating, job.canCancel,
               !CommandLine.arguments.contains("--smoke") else { return }
         cancelling = job.id
         defer { cancelling = nil }

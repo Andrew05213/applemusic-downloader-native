@@ -60,6 +60,7 @@ jobs:
           assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark"]
           assert report['settings'] == {'roundTrip': True, 'restored': True, 'reset': True}
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
+          assert report['online']['creation'] == {'validation': 'passed', 'anonymousBlocked': True}
           print('Anonymous catalog and preview', report['online'])
           if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
               print('::warning::Live catalog or preview not verified. See smoke.json.')

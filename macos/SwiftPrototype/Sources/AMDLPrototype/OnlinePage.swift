@@ -163,14 +163,48 @@ private struct SearchView: View {
 
 private struct QueueView: View {
     @ObservedObject var online: Online
+    @EnvironmentObject private var settings: PreferencesStore
     @State private var filter = 0
     @State private var target: QueueEntry?
+    @State private var urlText = ""
+    @State private var quality = "alac"
+    @State private var existingPolicy = "skip"
+    @State private var notice = ""
+    @State private var noticeIsError = false
     private var entries: [QueueEntry] {
         online.jobs.filter { filter == 0 || (filter == 1 ? $0.active : !$0.active) }
     }
+    private var request: CreateJobRequest {
+        CreateJobRequest(urlText: urlText, quality: quality, existingPolicy: existingPolicy)
+    }
+    private var canSubmit: Bool {
+        request.validationMessage == nil && online.creationIssue(for: quality) == nil &&
+            !online.creating && !online.refreshing && online.cancelling == nil
+    }
+    private var statusText: String {
+        if !notice.isEmpty { return notice }
+        if online.creating { return "正在提交下载任务…" }
+        if request.urls.isEmpty {
+            return online.creationIssue(for: quality) ?? "输入 Apple Music 链接后即可加入队列"
+        }
+        if let issue = request.validationMessage { return issue }
+        if let issue = online.creationIssue(for: quality) { return issue }
+        return "已就绪，可加入下载队列"
+    }
+    private var statusIsError: Bool {
+        if !notice.isEmpty { return noticeIsError }
+        if let issue = request.validationMessage { return !request.urls.isEmpty && issue != "" }
+        return online.creationIssue(for: quality) != nil
+    }
+    private var statusIsReady: Bool {
+        notice.isEmpty && !online.creating && request.validationMessage == nil &&
+            online.creationIssue(for: quality) == nil
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+            creator
+            Divider()
             HStack {
                 Picker("任务", selection: $filter) {
                     Text("全部").tag(0)
@@ -178,10 +212,16 @@ private struct QueueView: View {
                     Text("已结束").tag(2)
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 255)
                 Spacer()
-                Button { Task { await online.refresh() } } label: {
+                if online.refreshing { ProgressView().controlSize(.small) }
+                Button {
+                    Task {
+                        await online.loadCapabilities()
+                        await online.refresh()
+                    }
+                } label: {
                     Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                         .frame(width: 32, height: 32).contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(online.refreshing)
+                }.buttonStyle(.plain).disabled(online.refreshing || online.creating)
                     .help("刷新最近 50 条任务，每 5 秒自动更新")
             }
             Divider()
@@ -223,7 +263,16 @@ private struct QueueView: View {
                 }
             }
         }
+        .onAppear {
+            if DownloadChoice.qualities.contains(where: { $0.id == settings.saved.quality }) {
+                quality = settings.saved.quality
+            }
+            if DownloadChoice.policies.contains(where: { $0.id == settings.saved.existing }) {
+                existingPolicy = settings.saved.existing
+            }
+        }
         .task {
+            await online.loadCapabilities()
             while !Task.isCancelled {
                 await online.refresh()
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
@@ -235,5 +284,115 @@ private struct QueueView: View {
             Button("取消任务", role: .destructive) { Task { await online.cancel(job) } }
             Button("保留任务", role: .cancel) {}
         } message: { job in Text(job.title ?? "当前任务") }
+    }
+
+    private var creator: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("新建下载任务").font(.system(size: 18, weight: .semibold))
+                Spacer()
+                Text("最多 100 个链接").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Apple Music 链接").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    ZStack(alignment: .topLeading) {
+                        if urlText.isEmpty {
+                            Text("https://music.apple.com/cn/album/…")
+                                .font(.system(size: 13)).foregroundStyle(.tertiary)
+                                .padding(.leading, 9).padding(.top, 7).allowsHitTesting(false)
+                        }
+                        TextEditor(text: $urlText)
+                            .font(.system(size: 13)).autocorrectionDisabled()
+                            .accessibilityLabel("Apple Music 链接")
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, 2).padding(.vertical, 1)
+                    }
+                    .frame(height: 68)
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.09)))
+                    Text("支持单曲、专辑和歌单；个人资料库歌单需要 Media-User-Token。多个链接请每行填写一个。")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 7) {
+                    option("音质") {
+                        Picker("音质", selection: $quality) {
+                            ForEach(DownloadChoice.qualities) { choice in
+                                Text(choice.title + (online.creationIssue(for: choice.id) == nil ? "" : " · 暂不可用"))
+                                    .tag(choice.id)
+                                    .disabled(online.creationIssue(for: choice.id) != nil)
+                            }
+                        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    option("已有文件") {
+                        Picker("已有文件", selection: $existingPolicy) {
+                            ForEach(DownloadChoice.policies) { choice in
+                                Text(choice.title).tag(choice.id)
+                            }
+                        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Button { submit() } label: {
+                        HStack(spacing: 6) {
+                            if online.creating { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "plus") }
+                            Text(online.creating ? "正在加入…" : "加入队列")
+                        }.frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(!canSubmit)
+                    .help(canSubmit ? "将以上链接加入下载队列" : statusText)
+                }.frame(width: 190)
+            }
+            HStack(spacing: 6) {
+                if online.creating {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: statusIsError ? "exclamationmark.circle" : statusIsReady ? "checkmark.circle.fill" : "info.circle")
+                }
+                Text(statusText).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(statusIsError ? Color.orange : statusIsReady ? Color.green : Color.secondary)
+            .frame(minHeight: 16, alignment: .leading)
+        }
+        .padding(13)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.primary.opacity(0.065)))
+        .onChange(of: urlText) { _, value in if !value.isEmpty { notice = "" } }
+        .onChange(of: quality) { _, _ in notice = "" }
+        .onChange(of: existingPolicy) { _, _ in notice = "" }
+    }
+
+    private func option<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func submit() {
+        let current = request
+        if let issue = current.validationMessage ?? online.creationIssue(for: current.quality) {
+            notice = issue
+            noticeIsError = true
+            return
+        }
+        guard !online.creating else { return }
+        notice = ""
+        noticeIsError = false
+        Task {
+            do {
+                let count = try await online.create(current)
+                urlText = ""
+                notice = "已将 \(count) 个链接加入下载队列。"
+                noticeIsError = false
+            } catch {
+                notice = "创建任务失败：" + ((error as? ProbeError)?.message ?? "请稍后重试")
+                noticeIsError = true
+            }
+        }
     }
 }

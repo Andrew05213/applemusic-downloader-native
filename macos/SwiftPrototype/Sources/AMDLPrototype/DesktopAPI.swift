@@ -57,6 +57,77 @@ struct QueueEntry: Decodable, Identifiable {
 }
 struct QueueResult: Decodable { let jobs: [QueueEntry]? }
 
+struct DownloadChoice: Identifiable, Equatable {
+    let id, title: String
+
+    static let qualities = [
+        DownloadChoice(id: "aac-lc", title: "AAC-LC 256kbps"),
+        DownloadChoice(id: "alac", title: "ALAC 无损"),
+        DownloadChoice(id: "aac", title: "AAC 256kbps"),
+        DownloadChoice(id: "atmos", title: "Dolby Atmos")
+    ]
+    static let policies = [
+        DownloadChoice(id: "skip", title: "跳过有效文件（推荐）"),
+        DownloadChoice(id: "overwrite", title: "验证后覆盖"),
+        DownloadChoice(id: "fail", title: "遇到已有文件即失败")
+    ]
+}
+
+struct CreateJobRequest: Encodable, Equatable {
+    let urls: [String]
+    let quality, existingPolicy: String
+
+    enum CodingKeys: String, CodingKey {
+        case urls, quality, existingPolicy, legacyExistingPolicy = "existing_policy"
+    }
+
+    init(urlText: String, quality: String, existingPolicy: String) {
+        urls = urlText.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        self.quality = quality
+        self.existingPolicy = existingPolicy
+    }
+
+    init(urls: [String], quality: String, existingPolicy: String) {
+        self.urls = urls
+        self.quality = quality
+        self.existingPolicy = existingPolicy
+    }
+
+    var validationMessage: String? {
+        if urls.isEmpty { return "请输入至少一个 Apple Music 链接" }
+        if urls.count > 100 { return "最多输入 100 个 Apple Music 链接" }
+        if !DownloadChoice.qualities.contains(where: { $0.id == quality }) { return "请选择有效音质" }
+        if !DownloadChoice.policies.contains(where: { $0.id == existingPolicy }) { return "请选择有效的已有文件策略" }
+        return nil
+    }
+
+    // main sends the old spelling alongside the canonical v1 field so a rolled
+    // back backend keeps accepting requests from this experimental client.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(urls, forKey: .urls)
+        try container.encode(quality, forKey: .quality)
+        try container.encode(existingPolicy, forKey: .existingPolicy)
+        try container.encode(existingPolicy, forKey: .legacyExistingPolicy)
+    }
+}
+
+struct Capabilities: Decodable, Equatable {
+    struct Queue: Decodable, Equatable {
+        let state: String
+        let errorCode: String?
+    }
+    struct Quality: Decodable, Equatable {
+        let available: Bool
+        let reason, action: String?
+    }
+    let queue: Queue?
+    let qualities: [String: Quality]?
+    let jobExecutorConfigured: Bool?
+}
+
 struct AuthPrompt: Decodable {
     struct Choice: Decodable, Identifiable {
         let id, label: String
@@ -142,7 +213,8 @@ final class DesktopAPI {
     }
 
     private func send<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
-                                    body: Data? = nil, method: String? = nil, cacheKey: String? = nil) async throws -> T {
+                                    body: Data? = nil, method: String? = nil, cacheKey: String? = nil,
+                                    invalidRequest: String? = nil) async throws -> T {
         var parts = URLComponents()
         parts.scheme = "http"
         parts.host = "127.0.0.1"
@@ -174,6 +246,9 @@ final class DesktopAPI {
                 case "job_active": throw ProbeError("请先完成或取消下载任务")
                 case "catalog_timeout": throw ProbeError("曲库请求超时，请稍后重试")
                 case "native_interaction_rejected": throw ProbeError("验证请求已过期，请重新确认")
+                case "invalid_request":
+                    if let invalidRequest { throw ProbeError(invalidRequest) }
+                case "service_maintenance": throw ProbeError("本地服务正在维护，请稍后重试")
                 default: break
                 }
             }
@@ -242,6 +317,14 @@ final class DesktopAPI {
     }
 
     func jobs() async throws -> QueueResult { try await send("/api/v1/jobs") }
+
+    func capabilities() async throws -> Capabilities { try await send("/api/v1/capabilities") }
+
+    func createJobs(_ request: CreateJobRequest) async throws -> QueueResult {
+        if let issue = request.validationMessage { throw ProbeError(issue) }
+        return try await send("/api/v1/jobs", body: try JSONEncoder().encode(request), method: "POST",
+                              invalidRequest: "请检查 Apple Music 链接，或确认音质和已有文件策略有效")
+    }
 
     func cancelJob(_ id: String) async throws -> QueueEntry {
         guard !id.isEmpty, id.utf8.count <= 128, id.utf8.allSatisfy({

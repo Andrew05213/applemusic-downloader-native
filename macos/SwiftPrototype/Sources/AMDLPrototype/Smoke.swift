@@ -152,9 +152,19 @@ enum Smoke {
         library.page = .account
         try await Capture.save("account", in: folder)
         await online.refresh()
+        await online.loadCapabilities()
         guard online.jobsRead, online.jobError.isEmpty, online.jobs.isEmpty else {
             throw ProbeError("新会话队列检查失败")
         }
+        guard online.capabilities != nil, online.capabilitiesError.isEmpty else {
+            throw ProbeError("下载能力检查失败")
+        }
+        let request = CreateJobRequest(
+            urlText: "https://music.apple.com/us/album/example/123\nhttps://music.apple.com/us/song/example/456",
+            quality: "aac", existingPolicy: "overwrite")
+        guard request.validationMessage == nil else { throw ProbeError("新建任务校验失败") }
+        let blocked = online.creationIssue(for: request.quality) != nil
+        guard blocked else { throw ProbeError("匿名会话不应允许提交下载任务") }
         library.page = .downloads
         library.dark = true
         try await Capture.save("downloads", in: folder)
@@ -167,7 +177,8 @@ enum Smoke {
         try await wait(30, "公共曲库") { !online.searching }
         var result: [String: Any] = ["account": "needs_login", "jobs": online.jobs.count,
                                     "songCount": online.songs.count, "preview": "unavailable",
-                                    "catalog": online.searchError.isEmpty ? "ok" : "unavailable"]
+                                    "catalog": online.searchError.isEmpty ? "ok" : "unavailable",
+                                    "creation": ["validation": "passed", "anonymousBlocked": true]]
         if let first = online.songs.firstIndex(where: { $0.clip != nil }),
            let song = online.songs[first].previewSong(index: first) {
             library.select(song, list: [song])
