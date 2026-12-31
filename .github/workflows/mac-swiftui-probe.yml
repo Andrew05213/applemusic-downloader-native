@@ -57,8 +57,11 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-artist","catalog-playlist"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-artist","catalog-playlist","catalog-home","catalog-all","catalog-song"]
           assert all(report['online']['catalogDetails'][kind] > 0 for kind in ('albums', 'artists', 'playlists'))
+          browse = report['online']['browse']
+          assert browse['home'] > 0 and browse['discover'] > 0 and browse['best'] > 0
+          assert browse['categories'] >= 3 and browse['song'] == 1
           assert report['settings'] == {'roundTrip': True, 'restored': True, 'reset': True}
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
           assert report['online']['creation'] == {'validation': 'passed', 'anonymousBlocked': True}
@@ -120,6 +123,9 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/catalog-album.png
             macos/SwiftPrototype/.build/probe.*/catalog-artist.png
             macos/SwiftPrototype/.build/probe.*/catalog-playlist.png
+            macos/SwiftPrototype/.build/probe.*/catalog-home.png
+            macos/SwiftPrototype/.build/probe.*/catalog-all.png
+            macos/SwiftPrototype/.build/probe.*/catalog-song.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

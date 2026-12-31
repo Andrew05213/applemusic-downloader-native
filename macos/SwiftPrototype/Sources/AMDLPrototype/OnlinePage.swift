@@ -17,6 +17,19 @@ struct OnlinePage: View {
                         Text(library.page.rawValue)
                     }
                     Spacer()
+                    if [.home, .discover, .search].contains(library.page) {
+                        Button {
+                            if library.page == .search {
+                                online.term = online.searched
+                                online.search(kind: online.scope, refresh: true)
+                            } else {
+                                let feed = library.page == .home ? online.home : online.discovery
+                                if let key = feed.key { Task { await feed.load(key, api: online.api, refresh: true) } }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
+                        }.buttonStyle(.plain).help("刷新当前目录").keyboardShortcut("r", modifiers: .command)
+                    }
                     if !library.sidebar {
                         Button { library.page = .account } label: {
                             Label("账号与服务", systemImage: "person.crop.circle")
@@ -27,11 +40,15 @@ struct OnlinePage: View {
             }
             switch library.page {
             case .account: AccountView(online: online)
-            case .search:
+            case .home, .discover, .search:
                 if let destination = library.location.detail {
                     CatalogDetailView(destination: destination, reader: online.reader,
                                       library: library, player: player, api: online.api)
                         .id(destination)
+                } else if library.page != .search {
+                    FeedView(source: library.page == .home ? .home : .discover,
+                             feed: library.page == .home ? online.home : online.discovery,
+                             online: online, library: library)
                 } else {
                     SearchView(online: online, library: library, player: player)
                 }
@@ -74,7 +91,6 @@ private struct SearchView: View {
     @ObservedObject var online: Online
     @ObservedObject var library: Library
     @ObservedObject var player: Player
-    private let suggestions = ["Clair de lune", "巴赫", "夜曲", "钢琴"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -82,76 +98,103 @@ private struct SearchView: View {
                 TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.roundedBorder)
                     .onSubmit { online.term = library.searchTerm; online.search() }
             }
-            if online.searched.isEmpty {
-                suggestionsView
-            } else {
-                Picker("搜索分类", selection: Binding(get: { online.scope }, set: { kind in
-                    online.term = online.searched
-                    online.search(kind: kind)
-                })) {
-                    ForEach(CatalogKind.allCases, id: \.self) { kind in Text(kind.title).tag(kind) }
-                }.pickerStyle(.segmented).controlSize(.large).labelsHidden().fixedSize()
-                if !online.searchError.isEmpty {
-                    Label(online.searchError, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.secondary)
-                }
-                if online.matches.isEmpty && !online.searching {
-                    if online.searchError.isEmpty {
-                        ContentUnavailableView("没有匹配的\(online.scope.title)", systemImage: "magnifyingglass",
-                                               description: Text("尝试其他搜索词或切换地区。"))
-                    } else { suggestionsView }
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            if online.scope == .songs {
-                                ForEach(Array(online.songs.enumerated()), id: \.element.id) { index, item in
-                                    result(item, index)
-                                }
-                            } else {
-                                CatalogGrid(items: online.matches, kind: online.scope, library: library)
-                            }
-                            if online.more != nil {
-                                Button("载入更多") { online.search(next: true) }
-                                    .padding(.vertical, 12).disabled(online.searching)
-                            }
-                        }
-                    }.id(online.scope.rawValue + online.searched)
+            Picker("搜索分类", selection: Binding(get: { online.scope }, set: { online.selectScope($0) })) {
+                Text("综合").tag(Optional<CatalogKind>.none)
+                ForEach(CatalogKind.allCases, id: \.self) { kind in Text(kind.title).tag(Optional(kind)) }
+            }.pickerStyle(.segmented).controlSize(.large).labelsHidden().fixedSize()
+            if !online.searchError.isEmpty {
+                HStack {
+                    Text(online.searchError).foregroundStyle(.secondary)
+                    Button("重试") {
+                        online.term = online.searched
+                        online.search(next: online.more != nil, kind: online.scope, refresh: true)
+                    }
                 }
             }
-        }.frame(maxHeight: .infinity, alignment: .top)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let kind = online.scope {
+                        if online.matches.isEmpty { empty }
+                        else if kind == .songs { songs }
+                        else { CatalogGrid(items: online.matches, kind: kind, library: library) }
+                        if online.more != nil {
+                            Button("载入更多") { online.search(next: true) }
+                                .frame(maxWidth: .infinity).padding(.vertical, 12).disabled(online.searching)
+                        }
+                    } else {
+                        combined
+                    }
+                }.padding(.bottom, 12)
+            }.id((online.scope?.rawValue ?? "all") + online.searched)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var suggestionsView: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            ForEach(Array(suggestions.enumerated()), id: \.offset) { i, term in
-                Button {
-                    library.searchTerm = term
-                    online.term = term
-                    online.search()
-                } label: {
-                    ZStack(alignment: .leading) {
-                        Landscape(index: i, wide: true)
-                        Text(term).font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.white).padding(.leading, 18)
-                    }.frame(height: 125).clipShape(RoundedRectangle(cornerRadius: 10))
-                }.buttonStyle(.plain)
+    @ViewBuilder private var empty: some View {
+        if !online.searching && online.searchError.isEmpty {
+            ContentUnavailableView(online.searched.isEmpty ? "搜索音乐" : "没有匹配的结果",
+                                   systemImage: "magnifyingglass")
+        }
+    }
+
+    private var songs: some View {
+        ForEach(Array(online.songs.enumerated()), id: \.element.id) { index, item in result(item, index) }
+    }
+
+    @ViewBuilder private var combined: some View {
+        let index = online.results
+        if index.order.isEmpty && index.best.isEmpty { empty }
+        if !index.best.isEmpty {
+            Text("最佳结果").font(.system(size: 21, weight: .bold)).padding(.bottom, 10)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+                ForEach(index.best, id: \.catalogKey) { item in
+                    if let kind = item.kind {
+                        Button { library.openCatalog(kind, id: item.id) } label: {
+                            HStack(spacing: 12) {
+                                Artwork(url: item.image).frame(width: 54, height: 54)
+                                    .clipShape(RoundedRectangle(cornerRadius: kind == .artists ? 27 : 7))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title).font(.system(size: 16, weight: .semibold))
+                                    Text(kind.title + (kind == .artists || item.artist.isEmpty ? "" : " · " + item.artist))
+                                        .foregroundStyle(.secondary)
+                                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            }.padding(8).background(Color.primary.opacity(0.048), in: RoundedRectangle(cornerRadius: 11))
+                        }.buttonStyle(.plain).help(item.title)
+                    }
+                }
+            }.padding(.bottom, 20)
+        }
+        ForEach(index.order, id: \.self) { kind in
+            if kind == .songs {
+                HStack {
+                    Text(kind.title).font(.system(size: 21, weight: .bold))
+                    Spacer()
+                    Button("显示全部") { online.selectScope(kind) }.buttonStyle(.plain).foregroundStyle(Color.rose)
+                }
+                ForEach(Array(online.songs.prefix(5).enumerated()), id: \.element.id) { i, item in result(item, i) }
+                Color.clear.frame(height: 20)
+            } else {
+                CatalogShelf(items: index.groups[kind] ?? [], title: kind.title, layout: "shelf",
+                             region: library.storefront, library: library,
+                             showAll: { online.selectScope(kind) }).padding(.bottom, 20)
             }
-        }.padding(.top, 7)
+        }
     }
 
     private func result(_ item: CatalogItem, _ index: Int) -> some View {
         let active = item.clip == library.current.id
         return HStack(spacing: 12) {
-            Artwork(url: item.image).frame(width: 44, height: 44)
-                .overlay { MotionCover(region: online.region, songID: item.id, hoverOnly: true) }
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(item.title).font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(active ? Color.rose : Color.primary)
-                Text(item.artist).font(.system(size: 14)).foregroundStyle(.secondary)
-            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .help([item.title, item.artist, item.albumTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .accessibilityHint(Text(item.albumTitle ?? ""))
+            Button { library.openCatalog(.songs, id: item.id) } label: {
+                HStack(spacing: 12) {
+                    Artwork(url: item.image).frame(width: 44, height: 44)
+                        .overlay { MotionCover(region: online.region, songID: item.id, hoverOnly: true) }
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.title).font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(active ? Color.rose : Color.primary)
+                        Text(item.artist).font(.system(size: 14)).foregroundStyle(.secondary)
+                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("查看 " + item.title + " 详情")
             Text(item.duration.map { clockText(Double($0) / 1000) } ?? "—")
                 .font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary).frame(width: 58)
             Button {

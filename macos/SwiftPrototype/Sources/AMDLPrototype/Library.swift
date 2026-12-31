@@ -4,19 +4,21 @@ import UniformTypeIdentifiers
 import AVFoundation
 
 enum SectionID: String, CaseIterable {
-    case music = "主页", favorites = "我的收藏", history = "最近播放", service = "设置与状态"
+    case home = "主页", discover = "新发现", music = "本地音乐", favorites = "我的收藏", history = "最近播放", service = "设置与状态"
     case playlists = "我的歌单", queue = "播放队列"
-    case account = "账号与服务", search = "新发现", downloads = "下载任务"
+    case account = "账号与服务", search = "搜索", downloads = "下载任务"
     var icon: String {
         switch self {
-        case .music: "house"
+        case .home: "house"
+        case .music: "music.note"
+        case .discover: "square.grid.2x2"
         case .playlists: "music.note.list"
         case .queue: "list.bullet"
         case .favorites: "heart"
         case .history: "clock"
         case .service: "gearshape"
         case .account: "person.crop.circle"
-        case .search: "square.grid.2x2"
+        case .search: "magnifyingglass"
         case .downloads: "arrow.down.circle"
         }
     }
@@ -54,7 +56,7 @@ final class Library: ObservableObject {
         let page: SectionID
         var detail: CatalogDestination? = nil
     }
-    @Published private(set) var location = Visit(page: .music)
+    @Published private(set) var location = Visit(page: .home)
     @Published private(set) var back = [Visit]()
     @Published private(set) var forward = [Visit]()
     var page: SectionID {
@@ -70,9 +72,11 @@ final class Library: ObservableObject {
         query = ""
     }
 
-    func openCatalog(_ kind: CatalogKind, id: String) {
-        guard kind != .songs, kind.accepts(id) else { return }
-        visit(Visit(page: .search, detail: CatalogDestination(kind: kind, id: id, region: storefront)))
+    func openCatalog(_ kind: CatalogKind, id: String, region: String? = nil) {
+        guard kind.accepts(id) else { return }
+        let source: SectionID = page == .home || page == .discover ? page : .search
+        visit(Visit(page: source, detail: CatalogDestination(kind: kind, id: id,
+                    region: region ?? location.detail?.region ?? storefront)))
     }
 
     @Published var expanded = false

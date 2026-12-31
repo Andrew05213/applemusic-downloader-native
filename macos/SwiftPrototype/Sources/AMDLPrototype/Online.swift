@@ -4,20 +4,27 @@ import Foundation
 @MainActor
 final class Online: ObservableObject {
     let api: DesktopAPI
-    @Published private(set) var session: Snapshot.Session
+    @Published private(set) var session: Snapshot.Session {
+        didSet {
+            if oldValue.state != session.state || oldValue.region != session.region { home.reset() }
+        }
+    }
     @Published private(set) var signing = false
     @Published var authError = ""
     @Published var prompt: AuthPrompt?
     @Published var term = ""
     @Published var region = "us"
     let reader = CatalogReader()
-    @Published private(set) var scope: CatalogKind = .songs
-    @Published private(set) var matches = [CatalogItem]()
-    var songs: [CatalogItem] { scope == .songs ? matches : [] }
+    let home = CatalogFeed()
+    let discovery = CatalogFeed()
+    @Published private(set) var scope: CatalogKind?
+    @Published private(set) var results = SearchIndex()
+    var matches: [CatalogItem] { results.groups[scope ?? .songs] ?? [] }
+    var songs: [CatalogItem] { results.groups[.songs] ?? [] }
     @Published private(set) var searched = ""
     @Published private(set) var searchError = ""
     @Published private(set) var searching = false
-    @Published private(set) var more: Int?
+    var more: Int? { scope.flatMap { results.cursors[$0] } }
     @Published private(set) var jobs = [QueueEntry]()
     @Published private(set) var jobsRead = false
     @Published private(set) var jobError = ""
@@ -58,6 +65,8 @@ final class Online: ObservableObject {
 
     func close() {
         closed = true
+        home.reset()
+        discovery.reset()
         catalogTask?.cancel()
         interactionTask?.cancel()
         prompt = nil
@@ -104,21 +113,33 @@ final class Online: ObservableObject {
 
     func clearSearch() {
         catalogTask?.cancel()
-        matches = []
-        more = nil
+        results = SearchIndex()
+        scope = nil
         searched = ""
         searchError = ""
         searching = false
     }
 
-    func search(next: Bool = false, kind: CatalogKind? = nil) {
+    func selectScope(_ selected: CatalogKind?) {
+        if results.combined || selected.map({ results.groups[$0] != nil }) == true {
+            catalogTask?.cancel()
+            searching = false
+            searchError = ""
+            scope = selected
+        } else {
+            term = searched
+            search(kind: selected)
+        }
+    }
+
+    func search(next: Bool = false, kind: CatalogKind? = nil, refresh: Bool = false) {
         guard !closed else { return }
         let query = next ? searched : term.trimmingCharacters(in: .whitespacesAndNewlines)
         let storefront = next ? lastRegion : region
         let offset = next ? (more ?? 0) : 0
-        if !next { scope = kind ?? .songs }
+        if next && more == nil { return }
+        if !next { clearSearch(); scope = kind }
         let selected = scope
-        if !next { clearSearch() }
         guard !query.isEmpty, !searching else { return }
         searching = true
         searched = query
@@ -127,12 +148,9 @@ final class Online: ObservableObject {
         catalogTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await api.search(query, region: storefront, offset: offset, publicCache: session.state == "needs_login", kind: selected)
+                let result = try await api.search(query, region: storefront, offset: offset, publicCache: !refresh && session.state == "needs_login", kind: selected)
                 guard !Task.isCancelled else { return }
-                var ids = Set(matches.map(\.id))
-                matches += result.items(selected).filter { ids.insert($0.id).inserted }
-                let cursor = result.nextOffset ?? result.groups?.first(where: { $0.type == selected.rawValue })?.nextOffset
-                more = cursor.flatMap { $0 > offset && $0 <= 100000 ? $0 : nil }
+                results.receive(result, kind: selected, offset: offset)
             } catch {
                 guard !Task.isCancelled else { return }
                 searchError = (error as? ProbeError)?.message ?? "无法连接在线曲库，请稍后再试"

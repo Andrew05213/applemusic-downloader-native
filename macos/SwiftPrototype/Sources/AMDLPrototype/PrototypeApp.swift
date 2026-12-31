@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await Smoke.run(service: service, player: player, resources: Self.resources, library: library) }
         } else {
             library.select(library.current, list: library.tracks, play: false)
+            service.start(resources: Self.resources)
         }
     }
 
@@ -91,7 +92,7 @@ private struct Dashboard: View {
     @ViewBuilder private var content: some View {
         switch library.page {
         case .service: SettingsPane(service: service, player: player, library: library, settings: service.settings)
-        case .account, .search, .downloads:
+        case .home, .discover, .account, .search, .downloads:
             if let online = service.online {
                 OnlinePage(online: online, library: library, player: player)
                     .id(ObjectIdentifier(online))
@@ -118,7 +119,7 @@ private struct Chrome: View {
     @ObservedObject var library: Library
     @ObservedObject var service: Service
     @Environment(\.colorScheme) private var scheme
-    private let regions = ["us": "美国", "cn": "中国大陆", "hk": "中国香港", "jp": "日本", "gb": "英国"]
+    private let regions = ["us": "美国", "cn": "中国大陆", "hk": "中国香港", "tw": "台湾", "kr": "韩国", "jp": "日本", "gb": "英国"]
     var body: some View {
         HStack(spacing: 17) {
             if !library.sidebar {
@@ -138,13 +139,15 @@ private struct Chrome: View {
                     .frame(width: 30, height: 30).contentShape(Rectangle())
             }.help("下载任务")
             Menu {
-                ForEach(["us", "cn", "hk", "jp", "gb"], id: \.self) { code in
+                ForEach(["us", "cn", "hk", "tw", "jp", "kr", "gb"], id: \.self) { code in
                     Button {
                         library.storefront = code
                         if let online = service.online {
                             online.region = code
-                            online.clearSearch()
-                            if library.page == .search { online.search(kind: online.scope) }
+                            if !online.searched.isEmpty {
+                                online.term = online.searched
+                                online.search(kind: online.scope)
+                            }
                         }
                     } label: {
                         if code == library.storefront { Label(regions[code] ?? code, systemImage: "checkmark") }
@@ -192,7 +195,7 @@ private struct Sidebar: View {
                     .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command).help("搜索音乐 ⌘K")
                 TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.plain).focused($focused)
                     .onSubmit {
-                        library.page = .search
+                        library.page = library.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .discover : .search
                         service.online?.region = library.storefront
                         service.online?.term = library.searchTerm
                         service.online?.search()
@@ -200,7 +203,7 @@ private struct Sidebar: View {
                     }
                 if !library.searchTerm.isEmpty {
                     Button {
-                        if library.location.detail != nil { library.page = .search }
+                        if library.page == .search { library.page = .discover }
                         library.searchTerm = ""
                         service.online?.term = ""
                         service.online?.clearSearch()
@@ -212,13 +215,14 @@ private struct Sidebar: View {
                 .padding(.bottom, 13)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
-                    nav(.music)
-                    nav(.search)
+                    nav(.home)
+                    nav(.discover)
                     nav(.playlists)
                     sectionDivider
                     nav(.downloads)
                     nav(.service).keyboardShortcut(",", modifiers: .command)
                     sectionDivider
+                    nav(.music)
                     nav(.favorites)
                     nav(.history)
                     Button { library.openFiles() } label: {
@@ -267,12 +271,7 @@ private struct Sidebar: View {
         return Button {
             if page == .service { service.settings.page = nil }
             library.page = page
-            if page == .search {
-                library.searchTerm = ""
-                service.online?.term = ""
-                service.online?.clearSearch()
-                focused = false
-            }
+            focused = false
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: page.icon).font(.system(size: 15)).frame(width: 20)

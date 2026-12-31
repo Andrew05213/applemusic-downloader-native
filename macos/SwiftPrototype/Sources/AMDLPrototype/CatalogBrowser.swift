@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 enum CatalogKind: String, CaseIterable {
-    case songs, albums, artists, playlists
+    case songs, albums, artists, playlists, videos = "music-videos"
 
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum CatalogKind: String, CaseIterable {
         case .albums: "专辑"
         case .artists: "歌手"
         case .playlists: "歌单"
+        case .videos: "音乐视频"
         }
     }
 
@@ -43,6 +44,7 @@ struct CatalogPage {
         latest = release?.type == "albums" ? release : nil
         hits = Array((reply.artistHome?.topSongs ?? []).filter { $0.type == "songs" }.prefix(9))
         append(reply, offset: 0)
+        if destination.kind == .songs && tracks.isEmpty { tracks = [item] }
     }
 
     mutating func append(_ reply: CatalogResult, offset: Int) {

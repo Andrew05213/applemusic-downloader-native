@@ -175,18 +175,14 @@ enum Smoke {
         online.clearSmokePreview()
         await online.refresh()
         guard online.selectedJobID == nil, online.jobs.isEmpty else { throw ProbeError("详情夹具清理失败") }
-        library.page = .search
-        library.dark = false
-        try await Capture.save("discover", in: folder)
-        library.searchTerm = "Clair de lune"
-        online.term = library.searchTerm
-        online.search()
-        try await wait(30, "公共曲库") { !online.searching }
+        let live = try await browseCheck(online, library, folder)
+        online.selectScope(.songs)
         var result: [String: Any] = ["account": "needs_login", "jobs": online.jobs.count,
                                     "songCount": online.songs.count, "preview": "unavailable",
                                     "catalog": online.searchError.isEmpty ? "ok" : "unavailable",
                                     "detailFixture": "synthetic-running-six-tracks",
                                     "creation": ["validation": "passed", "anonymousBlocked": true]]
+        result["browse"] = live
         if let first = online.songs.firstIndex(where: { $0.clip != nil }),
            let song = online.songs[first].previewSong(index: first) {
             library.select(song, list: [song])
@@ -204,6 +200,57 @@ enum Smoke {
         guard online.session.state == "needs_login" else { throw ProbeError("登录状态变化") }
         player.close()
         return result
+    }
+
+    private static func browseCheck(_ online: Online, _ library: Library, _ folder: URL) async throws -> [String: Int] {
+        var counts = [String: Int]()
+        for source in [FeedSource.home, .discover] {
+            let feed = source == .home ? online.home : online.discovery
+            library.dark = source == .discover
+            library.page = source == .home ? .home : .discover
+            try await wait(35, source.rawValue) {
+                feed.key?.source == source && !feed.loading && (feed.ready || !feed.errorText.isEmpty)
+            }
+            if feed.shelves.isEmpty, let key = feed.key {
+                try await feed.load(key, api: online.api, refresh: true)
+            }
+            guard !feed.shelves.isEmpty else {
+                throw ProbeError(source.rawValue + " 没有返回曲库内容 " + feed.errorText)
+            }
+            counts[source.rawValue] = feed.shelves.count
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            try await Capture.save(source == .home ? "catalog-home" : "discover", in: folder)
+        }
+        library.dark = false
+        library.page = .search
+        for term in ["Daft Punk", "Coldplay"] {
+            library.searchTerm = term
+            online.term = term
+            online.search()
+            try await wait(35, "综合搜索") { !online.searching }
+            if !online.results.best.isEmpty && !online.songs.isEmpty && online.results.order.count >= 3 { break }
+        }
+        guard let song = online.songs.first, !online.results.best.isEmpty, online.results.order.count >= 3
+        else { throw ProbeError("综合搜索结果不完整 " + online.searchError) }
+        counts["best"] = online.results.best.count
+        counts["categories"] = online.results.order.count
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        try await Capture.save("catalog-all", in: folder)
+        library.openCatalog(.songs, id: song.id)
+        guard let target = library.location.detail else { throw ProbeError("单曲导航失败") }
+        let reader = online.reader
+        try await wait(35, "单曲详情") {
+            reader.target == target && !reader.loading && (reader.page?.destination == target || !reader.issue.isEmpty)
+        }
+        guard let page = reader.page, page.destination == target, page.tracks.first?.id == song.id
+        else { throw ProbeError("单曲详情不匹配 " + reader.issue) }
+        counts["song"] = page.tracks.count
+        try await Task.sleep(nanoseconds: 2_800_000_000)
+        try await Capture.save("catalog-song", in: folder)
+        library.navigate(true)
+        guard library.location.detail == nil, library.page == .search, online.scope == nil,
+              online.songs.first?.id == song.id else { throw ProbeError("返回综合搜索失败") }
+        return counts
     }
 
     private static func catalogCheck(_ online: Online, _ library: Library, _ folder: URL) async throws -> [String: Int] {
@@ -339,7 +386,8 @@ enum Smoke {
                                                  "downloads", "job-detail", "discover", "search", "lyrics",
                                                  "playlists", "favorites", "history", "queue",
                                                  "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark",
-                                                 "catalog-results", "catalog-album", "catalog-artist", "catalog-playlist"]
+                                                 "catalog-results", "catalog-album", "catalog-artist", "catalog-playlist",
+                                                 "catalog-home", "catalog-all", "catalog-song"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

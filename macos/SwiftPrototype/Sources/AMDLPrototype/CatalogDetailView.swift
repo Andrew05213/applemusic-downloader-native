@@ -15,7 +15,7 @@ struct CatalogGrid: View {
                             .overlay {
                                 Artwork(url: item.image)
                                     .overlay {
-                                        if kind != .artists {
+                                        if kind == .playlists || kind == .albums {
                                             MotionCover(region: library.storefront, songID: item.id,
                                                         hoverOnly: true, kind: kind)
                                         }
@@ -51,16 +51,24 @@ struct CatalogDetailView: View {
                             artist(page)
                         } else {
                             release(page)
-                            if page.tracks.isEmpty && page.next == nil {
+                            if page.tracks.isEmpty && page.next == nil && destination.kind != .videos {
                                 ContentUnavailableView("暂无曲目", systemImage: "music.note")
                             }
                             tracks(page)
+                            if destination.kind == .songs || destination.kind == .albums {
+                                metadata(page)
+                            }
                         }
                         if !reader.issue.isEmpty { retry }
                         else if reader.loading { progress }
                         else if page.next != nil {
                             Button("载入更多") { load(more: true) }
                                 .controlSize(.large).frame(maxWidth: .infinity)
+                        }
+                        if page.next == nil, let id = page.resource.artistId,
+                           CatalogKind.artists.accepts(id), destination.kind == .albums || destination.kind == .songs {
+                            RelatedAlbums(artistID: id, item: page.resource, region: destination.region,
+                                          api: api, library: library)
                         }
                     }.padding(.bottom, 18)
                 }
@@ -107,8 +115,24 @@ struct CatalogDetailView: View {
         if let genre = item.genres?.first { parts.append(genre) }
         if item.audioVariants?.contains("hi-res-lossless") == true { parts.append("高解析度无损") }
         else if item.audioVariants?.contains("lossless") == true { parts.append("无损") }
-        if item.audioVariants?.contains("atmos") == true { parts.append("Dolby Atmos") }
+        if item.audioVariants?.contains(where: { $0 == "dolby-atmos" || $0 == "atmos" }) == true {
+            parts.append("Dolby Atmos")
+        }
+        if item.contentRating == "explicit" { parts.append("E") }
         return parts.joined(separator: " · ")
+    }
+
+    private func metadata(_ page: CatalogPage) -> some View {
+        let item = page.resource
+        let duration = page.tracks.reduce(0) { $0 + ($1.duration ?? 0) }
+        var parts = [String]()
+        if let album = item.albumTitle, !album.isEmpty && destination.kind == .songs { parts.append(album) }
+        if let date = item.releaseDate, date.count >= 10 { parts.append(String(date.prefix(10))) }
+        if destination.kind == .albums && page.next == nil && duration >= 60000 {
+            parts.append("\(duration / 60000) 分钟")
+        }
+        return Text(parts.joined(separator: " · ")).font(.system(size: 15))
+            .foregroundStyle(.secondary).lineLimit(2).padding(.horizontal, 8)
     }
 
     private func release(_ page: CatalogPage) -> some View {
@@ -116,7 +140,11 @@ struct CatalogDetailView: View {
         return HStack(spacing: 26) {
             Artwork(url: item.image)
                 .frame(width: 186, height: 186)
-                .overlay { MotionCover(region: destination.region, songID: item.id, kind: destination.kind) }
+                .overlay {
+                    if destination.kind != .videos {
+                        MotionCover(region: destination.region, songID: item.id, kind: destination.kind)
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 11))
                 .shadow(color: .black.opacity(0.26), radius: 12, y: 6)
             VStack(alignment: .leading, spacing: 8) {
@@ -126,11 +154,13 @@ struct CatalogDetailView: View {
                     .lineLimit(2).minimumScaleFactor(0.82).help(item.title)
                 credits(item)
                 HStack(spacing: 12) {
-                    Button { start(page.tracks) } label: {
-                        Label("试听", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
-                            .padding(.horizontal, 10)
-                    }.buttonStyle(.borderedProminent).tint(Color.rose)
-                        .disabled(!page.tracks.contains { $0.clip != nil })
+                    if destination.kind != .videos {
+                        Button { start(page.tracks) } label: {
+                            Label("试听", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
+                                .padding(.horizontal, 10)
+                        }.buttonStyle(.borderedProminent).tint(Color.rose)
+                            .disabled(!page.tracks.contains { $0.clip != nil })
+                    }
                     if let url = item.link {
                         Link(destination: url) { Label("Apple Music", systemImage: "arrow.up.right") }
                             .buttonStyle(.bordered).tint(.white)
@@ -228,6 +258,11 @@ struct CatalogDetailView: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(song.clip == nil)
                 .help(song.title + (song.clip == nil ? " · 暂无试听" : " · 试听"))
+            if destination.kind != .songs && song.kind == .songs {
+                Button { library.openCatalog(.songs, id: song.id) } label: {
+                    Image(systemName: "info.circle")
+                }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情")
+            }
             if let url = song.link {
                 Link(destination: url) {
                     Label("在 Apple Music 打开", systemImage: "arrow.up.right.square").labelStyle(.iconOnly)
@@ -296,6 +331,40 @@ struct CatalogDetailView: View {
             CatalogGrid(items: page.albums, kind: .albums, library: library)
         } else if page.latest == nil && page.hits.isEmpty {
             ContentUnavailableView("暂无作品", systemImage: "music.note")
+        }
+    }
+}
+
+private struct RelatedAlbums: View {
+    let artistID: String
+    let item: CatalogItem
+    let region: String
+    let api: DesktopAPI
+    @ObservedObject var library: Library
+    @State private var albums = [CatalogItem]()
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if failed {
+                Button("重新载入相关作品") { attempt += 1 }
+            } else if !albums.isEmpty {
+                CatalogShelf(items: albums, title: "更多" + (item.relatedArtist ?? item.artist) + "的作品",
+                             layout: "shelf", region: region, library: library)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: attempt) {
+            failed = false
+            do {
+                let result = try await api.artistAlbums(region: region, id: artistID)
+                guard !Task.isCancelled else { return }
+                var ids = Set([item.id])
+                albums = result.items(.albums).filter { ids.insert($0.id).inserted }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
         }
     }
 }
