@@ -186,6 +186,44 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
 
+  woa-x64-guest:
+    name: Installed x64 Guest on native Windows x64 (offline)
+    needs: installer-x64
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Prepare the test harness without downloading a separate Electron runtime
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.installer-x64.outputs.preview_id }}
+          path: .artifacts/woa-switch/amd64
+          merge-multiple: true
+      - name: Install, boot the isolated x86_64 Guest through TCG and uninstall
+        id: x64-guest
+        shell: powershell
+        env:
+          WOA_AMD64_PROOF: ${{ needs.installer-x64.outputs.proof_sha256 }}
+        run: ./electron/native-ci-windows.ps1 -WoAX64Guest
+      - name: Upload only the native x64 Guest report
+        if: ${{ !cancelled() && (steps.x64-guest.outcome == 'success' || steps.x64-guest.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-woa-x64-guest-evidence
+          path: .artifacts/woa-x64-guest-report.json
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true
+
   woa-switch:
     name: Full installer round trip from ${{ matrix.first }} (offline)
     needs: [installer, installer-x64]

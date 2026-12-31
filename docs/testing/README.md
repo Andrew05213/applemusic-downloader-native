@@ -117,11 +117,13 @@ Beta Preview 上传升级包后，`woa-tcg` 在独立的 `windows-11-arm` 托管
 
 Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64 测试包，分别使用 `ubuntu-24.04` 和 `windows-2025`。x64 中间产物仅保留 1 天，不进入发行流程。矩阵任务 `woa-switch` 按本次运行的产物 ID 下载两套完整 NSIS 安装器，检查构建证据摘要、提交、版本、架构、安装器哈希和校验文件。
 
-两个独立的 `windows-11-arm` 运行器分别执行 **x64 → ARM64 → x64** 和 **ARM64 → x64 → ARM64**。每一步都在同一用户、同一安装路径下安装、启动并完整卸载。安装后核对注册、PE 架构、ASAR 和运行时清单。卸载后确认目录、注册和快捷方式均已移除。x64 Electron 和 x64 QEMU 依赖 Windows 的 x64 仿真，两版都要求隔离的 Guest 直接通过 TCG 启动至 `ready` 和 `needs_login`。仿真失败、超时或意外回退均会使任务失败。
+两个独立的 `windows-11-arm` 运行器分别执行 **x64 → ARM64 → x64** 和 **ARM64 → x64 → ARM64**。每一步都在同一用户、同一安装路径下安装、启动并完整卸载。安装后核对注册、PE 架构、ASAR 和运行时清单。卸载后确认目录、注册和快捷方式均已移除。WoA 上的 ARM64 应用必须通过 TCG 启动 aarch64 Guest，进入 `ready` 和 `needs_login`。x64 步骤验证实际安装的 x64 Electron、本地服务、资料读写和数据盘。若 x64 QEMU 在仿真下启动退出，报告会保留 `diagnostics.runtime` 和 `guestReady: false`，不计作 Guest 启动成功。服务不可用、设置丢失、意外回退或数据盘异常仍会使验收失败。
+
+独立必过任务 `woa-x64-guest` 在原生 `windows-2025` x64 运行器上安装同一份 x64 安装包。核对 `native-woa-x64-guest-evidence` 中的 `woa-x64-guest-report.json`，其提交和安装包 SHA-256 应与两份重装报告一致。要求 x86_64 Guest 直接通过 TCG 启动，主窗口可见，登录入口出现，运行时为 `ready`，会话为 `needs_login`，卸载结果为 `removed`。这项验证不能证明仿真环境下的 x64 Guest 可用。
 
 脚本只在无已有安装和资料的托管运行器上执行。每轮使用该测试用户的默认 `%APPDATA%\AppleMusicDownloader-v2-test` 目录。首次启动保存语言、并发数、音质和同名文件处理策略。应用退出后，在服务创建的 SQLite 库内写入合成的已完成任务和自定义下载目录，不创建下载请求。后续两次启动均从应用读回资料。重装及卸载后还检查资料标记、`jobs.db` 文件标识、任务和设置内容，核对两个架构数据盘的文件标识、大小、ext4 UUID，并要求未使用的盘内容不变。
 
-查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，保留 7 天。两份报告都应为 `passed`，各有 3 次成功启动、卸载及保留检查，`profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。若 x64 QEMU 在 WoA 仿真下以 `0xC00000FF` 退出，且应用已验证安装身份、未登录状态和设置读回，脚本会继续完成剩余安装和数据检查。此时即使两个保留字段均为 `true`，整体仍会以 `woa_x64_guest_exited` 失败。该任务覆盖同版本两种架构的新盘，旧版 `data.img` 继续由 Go 回归覆盖，WHPX 和故障回退留给实机。
+查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，两份重装报告和原生 x64 报告均保留 7 天，均应为 `passed`。每份重装报告应有 3 次安装、资料检查和卸载，且 `profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该任务覆盖同版本两种架构的新盘，旧版 `data.img` 继续由 Go 回归覆盖，WHPX 和故障回退留给实机。
 
 ## Windows ARM64 实机离线验收
 

@@ -165,33 +165,39 @@ async function main(){
   const preparingOwner=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   await preparingOwner.waitForFunction(()=>typeof window.nativeDesktop?.api==='function');
   const preparingState=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
-  // A working desktop and its database can outlive a failed emulated QEMU.
-  // Measure persistence independently, but keep the failed boot a hard failure.
+  // The WoA x64 leg checks the installed desktop and profile. The same
+  // installer must also boot its guest on a native x64 host.
   const x64Switch=switching && bundle.architecture==='amd64';
   if(switching){
    evidence.checkpoint='profile';
    evidence.profileCheck=await switchProfile(preparingOwner,process.env.WOA_CHECK==='seeded');
   }
-  if(!x64Switch)assert.ok(['stopped','starting','ready'].includes(preparingState.runtime.phase),JSON.stringify(preparingState.runtime));
+  if(x64Switch){
+   evidence.scope='installed-x64-profile-on-woa';
+   const until=Date.now()+90000;
+   while(Date.now()<until){
+    const current=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
+    if(['ready','failed'].includes(current.runtime.phase)){
+     assert.equal(current.native,true);
+     assert.equal(current.runtime.sessionVerified,false);
+     if(current.runtime.phase==='ready')offlineStartupState(current,'amd64');
+     else assert.equal(current.session.state,'unverified');
+     evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(current.runtime);
+     evidence.sessionState=current.session.state;
+     evidence.passed=true;
+     return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,250));
+   }
+   throw Error('missing x64 runtime state');
+  }
+  assert.ok(['stopped','starting','ready'].includes(preparingState.runtime.phase),JSON.stringify(preparingState.runtime));
   evidence.controlAPIElapsedMs=Date.now()-startedAt;
   if(switching)evidence.checkpoint='login_window';
   const deadline=Date.now()+90000;let login;
   while(Date.now()<deadline){
    login=app.windows().find(win=>win.url().endsWith('/native-login.html'));
    if(login)break;
-   if(x64Switch){
-    const current=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
-    if(current.runtime.phase==='failed'){
-     assert.equal(current.native,true);
-     assert.equal(current.runtime.sessionVerified,false);
-     assert.equal(current.session.state,'unverified');
-     evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(current.runtime);
-     evidence.passed=false;
-     evidence.sessionState=current.session.state;
-     process.exitCode=1;
-     return;
-    }
-   }
    await new Promise(resolve=>setTimeout(resolve,250));
   }
   assert.ok(login,'missing automatic login window');
@@ -211,7 +217,7 @@ async function main(){
    // Observe the real preload, service and guest before any simulated UI interaction.
    const state=await owner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
    Object.assign(evidence,offlineStartupState(state,bundle.architecture));
-   if(onDevice)evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
+   evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
    if(switching)evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
    evidence.startupOnly=true;

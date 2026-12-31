@@ -151,7 +151,7 @@ function windows(arch) {
   const manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'bundle.json'), 'utf8'));
   if (manifest.architecture !== arch || manifest.isolated !== false) throw new Error('native_arm64_preview_bundle_invalid');
 
-  // The x64 test package is exercised on WoA by the two switch jobs.
+  // The x64 installer is exercised on native x64 and in both WoA round trips.
   let offlineSmoke;
   if (arm) {
     // Boot a disposable copy with restricted networking before packaging.

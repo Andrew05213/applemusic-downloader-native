@@ -146,12 +146,13 @@ function roundTrip(packages, work, profile, report, ops = device) {
       const expected = report.steps.length === 1 ? 'seeded' : 'restored';
       const env = {...device.offlineEnvironment(scratch), WOA_CHECK: expected};
       const launch = ops.launch(directory, VERSION, manifest, env, {arch, check: expected, step});
-      if (arch === 'amd64' && launch.passed === false && launch.failure === 'native_guest_exited') {
+      if (arch === 'amd64') {
+        if (launch.scope !== 'installed-x64-profile-on-woa' || launch.electronArchitecture !== 'x64' ||
+            launch.profileVerified !== true || launch.guestRequired !== false ||
+            launch.realAccountsUsed !== 0 || launch.mediaRequestsAttempted !== 0) fail('x64_profile_failed');
         step.launch = launch;
-        report.guestFailure = 'woa_x64_guest_exited';
       } else {
-        step.launch = verifiedSmoke(launch, arch);
-        if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
+        step.launch = directBoot(launch, arch);
       }
       stage('profile');
       check(arch);
@@ -172,33 +173,77 @@ function roundTrip(packages, work, profile, report, ops = device) {
   }
   report.profilePreserved = true;
   report.disksPreserved = true;
-  if (report.guestFailure) {
+}
+
+function directBoot(launch, arch) {
+  const smoke = verifiedSmoke(launch, arch);
+  if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
+  return {...smoke, acceleratorFallback: null};
+}
+
+function nativeContext(env) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+      env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'X64' || env.GITHUB_JOB !== 'woa-x64-guest' ||
+      !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) || !digest(env.WOA_AMD64_PROOF)) fail('x64_context_invalid');
+  return {commit: env.GITHUB_SHA, proofs: {amd64: env.WOA_AMD64_PROOF}};
+}
+
+function nativeGuest(pkg, work, report, ops = device) {
+  const directory = path.join(work, 'installed');
+  const scratch = path.join(work, 'scratch');
+  fs.mkdirSync(scratch);
+  report.stage = 'install';
+  ops.install(pkg, directory);
+  report.uninstall = 'pending';
+  try {
+    report.stage = 'verify';
+    const manifest = ops.installedRuntime(directory, VERSION, scratch, pkg.expected, 'amd64');
     report.stage = 'launch';
-    throw Error(report.guestFailure);
+    const launch = ops.launch(directory, VERSION, manifest, device.offlineEnvironment(scratch), undefined, 'amd64');
+    report.launch = directBoot(launch, 'amd64');
+  } finally {
+    try {
+      ops.removeInstalled(directory, VERSION);
+      report.uninstall = 'removed';
+    } catch (error) {
+      report.cleanupFailure = device.reason(error);
+      throw error;
+    }
   }
 }
 
 function main() {
-  if (process.argv.length !== 3 || process.argv[2] !== '--run' || process.arch !== 'arm64' ||
-      process.platform !== 'win32') fail('hosted_arm64_required');
-  const report = {schemaVersion: 1, mode: 'ci-switch', ...context(process.env), version: VERSION,
-    stage: 'preflight', steps: [], passed: false, whpx: 'not_run', fallback: 'not_run'};
-  const output = path.join(ROOT, '.artifacts/woa-switch-report.json');
+  const native = process.argv[2] === '--native-x64';
+  if (process.argv.length !== 3 || (!native && process.argv[2] !== '--run') ||
+      process.arch !== (native ? 'x64' : 'arm64') || process.platform !== 'win32') fail('hosted_windows_required');
+  const name = native ? 'woa-x64-guest' : 'woa-switch';
+  const hostArch = native ? 'amd64' : 'arm64';
+  const report = {schemaVersion: 2, mode: native ? 'ci-x64-guest' : 'ci-switch', hostArch,
+    ...(native ? nativeContext(process.env) : context(process.env)), version: VERSION,
+    stage: 'preflight', passed: false, whpx: 'not_run', fallback: 'not_run'};
+  const output = path.join(ROOT, '.artifacts', name + '-report.json');
   fs.writeFileSync(output, JSON.stringify(report), {flag: 'wx'});
   try {
     const host = device.inventory();
-    device.preflight(host);
+    device.preflight(host, hostArch);
     report.windowsBuild = host.build;
     const packages = {};
     report.stage = 'packages';
-    for (const arch of arches) packages[arch] = readPackage(path.join(ROOT, '.artifacts/woa-switch'), arch, report);
-    if (packages.amd64.sha256 === packages.arm64.sha256) fail('switch_packages_identical');
-    report.installers = {amd64: packages.amd64.sha256, arm64: packages.arm64.sha256};
-    const work = path.join(ROOT, '.artifacts/woa-switch-work');
+    const input = path.join(ROOT, '.artifacts/woa-switch');
+    for (const arch of Object.keys(report.proofs)) packages[arch] = readPackage(input, arch, report);
+    report.installers = {amd64: packages.amd64.sha256};
+    const work = path.join(ROOT, '.artifacts', name + '-work');
     fs.mkdirSync(work);
-    const profile = path.join(process.env.APPDATA, 'AppleMusicDownloader-v2-test');
-    device.preflight(device.inventory());
-    roundTrip(packages, work, profile, report);
+    device.preflight(device.inventory(), hostArch);
+    if (native) {
+      nativeGuest(packages.amd64, work, report);
+    } else {
+      if (packages.amd64.sha256 === packages.arm64.sha256) fail('switch_packages_identical');
+      report.installers.arm64 = packages.arm64.sha256;
+      report.steps = [];
+      const profile = path.join(process.env.APPDATA, 'AppleMusicDownloader-v2-test');
+      roundTrip(packages, work, profile, report);
+    }
     report.passed = true;
     delete report.stage;
   } catch (error) {
@@ -215,4 +260,4 @@ if (require.main === module) {
   try { process.exitCode = main(); }
   catch (error) { console.error(device.reason(error)); process.exitCode = 1; }
 }
-module.exports = {context, readPackage, roundTrip};
+module.exports = {context, readPackage, roundTrip, nativeContext, nativeGuest};

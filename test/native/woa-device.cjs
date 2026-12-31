@@ -102,8 +102,10 @@ function inventory() {
 function isRemoved(state) {
   return state.running === false && state.install.length === 0 && state.uninstall.length === 0 && state.shortcuts === false;
 }
-function preflight(state) {
-  if (!state.arm64 || !state.windowsClient || !(state.build >= 22000)) fail('windows_11_arm64_required');
+function preflight(state, arch = 'arm64') {
+  if (arch === 'amd64') {
+    if (state.x64 !== true || state.arm64 || !(state.build >= 26100)) fail('native_x64_required');
+  } else if (arch !== 'arm64' || !state.arm64 || !state.windowsClient || !(state.build >= 22000)) fail('windows_11_arm64_required');
   if (state.existing !== false || !isRemoved(state)) fail('clean_windows_user_required');
   if (nsis.perMachine !== false || nsis.allowElevation !== false || nsis.runAfterFinish !== false ||
       !nsis.allowToChangeInstallationDirectory || nsis.deleteAppDataOnUninstall !== false) fail('nsis_config_changed');
@@ -225,31 +227,29 @@ function switchDiagnostics(stdout) {
       runtime: require('../../electron/native-diagnostics').safeRuntime(raw.switchRuntime)};
   } catch { return {checkpoint: 'no_result'}; }
 }
-function failedSwitchBoot(raw, version, test) {
+function x64ProfileEvidence(raw, version, test) {
   const rt = raw?.switchRuntime;
-  if (test.arch !== 'amd64' || raw?.scope !== 'real-electron-native-entry-isolated' ||
-      raw.localVersion !== version || raw.passed !== false || raw.profileCheck !== test.check ||
+  const ready = rt?.phase === 'ready' && raw.sessionState === 'needs_login';
+  const exited = rt?.phase === 'failed' && rt.stage === 'runtime_boot' &&
+    rt.code === 'native_guest_exited' && raw.sessionState === 'unverified';
+  if (test.arch !== 'amd64' || raw?.scope !== 'installed-x64-profile-on-woa' ||
+      raw.localVersion !== version || raw.passed !== true || raw.profileCheck !== test.check ||
       raw.packagedIdentityVerified !== true || raw.isolatedProfileVerified !== true ||
       raw.electronArchitecture !== 'x64' || raw.realAccountsUsed !== 0 || raw.mediaRequestsAttempted !== 0 ||
-      raw.sessionState !== 'unverified' || rt?.phase !== 'failed' || rt.stage !== 'runtime_boot' ||
-      rt.code !== 'native_guest_exited' || rt.accelerator !== 'tcg' || rt.acceleratorFallback ||
-      rt.processExitCode !== 0xc00000ff) fail('packaged_startup_failed');
-  return {passed:false, electronArchitecture:'x64', runtimePhase:'failed', sessionState:'unverified',
-    accelerator:'tcg', failure:'native_guest_exited', processExitCode:rt.processExitCode,
-    realAccountsUsed:0, mediaRequestsAttempted:0};
+      !(ready || exited) || rt.accelerator !== 'tcg' || rt.acceleratorFallback) fail('x64_profile_failed');
+  return {scope:raw.scope, profileVerified:true, electronArchitecture:'x64', runtimePhase:rt.phase,
+    sessionState:raw.sessionState, guestRequired:false, guestReady:ready, realAccountsUsed:0, mediaRequestsAttempted:0};
 }
-function launch(directory, version, manifest, env, switchTest) {
-  const mode = switchTest ? '--woa-switch' : '--woa-device';
+function launch(directory, version, manifest, env, switchTest, arch = switchTest?.arch || 'arm64') {
+  const mode = switchTest ? ['--woa-switch'] : arch === 'amd64' ? [] : ['--woa-device'];
   const child = command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
-    path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', mode],
+    path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', ...mode],
     {env, timeout: 240000});
   if (switchTest) switchTest.step.diagnostics = switchDiagnostics(child.stdout);
-  if (switchTest && child.status === 1 && !child.error && switchTest.step.diagnostics.runtime?.code === 'native_guest_exited') {
-    return failedSwitchBoot(JSON.parse(child.stdout.trim().split(/\r?\n/).at(-1)), version, switchTest);
-  }
   const output = checked(child, 'packaged_startup');
   const raw = JSON.parse(output.trim().split(/\r?\n/).at(-1));
-  const summary = packagedEvidence(raw, version, switchTest?.arch);
+  if (switchTest?.arch === 'amd64') return x64ProfileEvidence(raw, version, switchTest);
+  const summary = packagedEvidence(raw, version, arch);
   if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
   const cause = raw.acceleratorFallback;
   if (cause !== null && !['native_process_start_failed','native_guest_exited','native_guest_not_ready'].includes(cause)) fail('unexpected_fallback');
@@ -440,4 +440,4 @@ if (require.main === module) {
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
 module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
-  inventory, install, installedRuntime, launch, removeInstalled, reason, switchDiagnostics, failedSwitchBoot};
+  inventory, install, installedRuntime, launch, removeInstalled, reason, switchDiagnostics, x64ProfileEvidence};

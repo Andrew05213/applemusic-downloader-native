@@ -7,7 +7,7 @@ const os = require('node:os');
 const {DatabaseSync} = require('node:sqlite');
 const {ROOT, hash} = require('../../electron/native-package');
 const {VERSION} = require('../../electron/native-version');
-const {context, readPackage, roundTrip} = require('../native/woa-switch.cjs');
+const {context, readPackage, roundTrip, nativeContext, nativeGuest} = require('../native/woa-switch.cjs');
 const {isolatedRuntime} = require('../../electron/native-cloud-arm64-preview');
 const {makeManifest} = require('../../electron/build-native-runtime');
 const env = {GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted', RUNNER_OS:'Windows',
@@ -17,6 +17,19 @@ const env = {GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted', RUNNER_O
 test('ARM64 preview gates both round trips on separately pinned, same-run full installers', () => {
   const yaml = require('js-yaml');
   const workflow = yaml.load(fs.readFileSync(path.join(ROOT,'.github/workflows/preview-arm64.yml'),'utf8'));
+  const guest = workflow.jobs['woa-x64-guest'];
+  assert.equal(guest.needs,'installer-x64');
+  assert.equal(guest['runs-on'],'windows-2025');
+  assert.doesNotMatch(JSON.stringify(guest),/continue-on-error|CloudRelease|WHPX/);
+  const input = guest.steps.find(s=>s.uses?.startsWith('actions/download-artifact@'));
+  assert.equal(input.with['artifact-ids'],'${{ needs.installer-x64.outputs.preview_id }}');
+  assert.equal(input.with.path,'.artifacts/woa-switch/amd64');
+  const boot = guest.steps.find(s=>s.id==='x64-guest');
+  assert.equal(boot.run,'./electron/native-ci-windows.ps1 -WoAX64Guest');
+  assert.equal(boot.env.WOA_AMD64_PROOF,'${{ needs.installer-x64.outputs.proof_sha256 }}');
+  const reports = guest.steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@'));
+  assert.deepEqual(reports.map(s=>s.with.path),['.artifacts/woa-x64-guest-report.json']);
+  assert.equal(reports[0].with.name,'native-woa-x64-guest-evidence');
   const job = workflow.jobs['woa-switch'];
   assert.deepEqual(job.needs,['installer','installer-x64']);
   assert.equal(job['runs-on'],'windows-11-arm');
@@ -211,7 +224,9 @@ function run(t, first, issue) {
         fs.renameSync(disk(first),disk(first)+'.old');
         fs.writeFileSync(disk(first),bytes);
       }
-      if (issue==='guest' && arch==='amd64') return {passed:false,failure:'native_guest_exited'};
+      if (arch==='amd64') return {scope:'installed-x64-profile-on-woa',profileVerified:true,
+        electronArchitecture:'x64',guestRequired:false,guestReady:false,runtimePhase:'failed',
+        realAccountsUsed:0,mediaRequestsAttempted:0};
       return smoke(arch);
     },
     removeInstalled() {
@@ -226,29 +241,75 @@ function run(t, first, issue) {
   return {invoke,report,calls};
 }
 
-test('only the identified x64 guest failure permits further data checks', () => {
-  const {failedSwitchBoot} = require('../native/woa-device.cjs');
-  const raw = {scope:'real-electron-native-entry-isolated',localVersion:VERSION,passed:false,profileCheck:'restored',
+test('native x64 guest needs its own hosted Windows x64 job and a clean user', () => {
+  const {preflight} = require('../native/woa-device.cjs');
+  const hosted = {...env,RUNNER_ARCH:'X64',GITHUB_JOB:'woa-x64-guest'};
+  assert.deepEqual(nativeContext(hosted),{commit:env.GITHUB_SHA,proofs:{amd64:env.WOA_AMD64_PROOF}});
+  for (const key of ['GITHUB_ACTIONS','RUNNER_ENVIRONMENT','RUNNER_OS','RUNNER_ARCH','GITHUB_JOB','GITHUB_SHA','WOA_AMD64_PROOF']) {
+    assert.throws(()=>nativeContext({...hosted,[key]:undefined}),/x64_context_invalid/);
+  }
+  assert.throws(()=>nativeContext(env),/x64_context_invalid/);
+  const state = {x64:true,arm64:false,windowsClient:false,build:26100,existing:false,
+    running:false,install:[],uninstall:[],shortcuts:false};
+  preflight(state,'amd64');
+  assert.throws(()=>preflight(state),/windows_11_arm64/);
+  assert.throws(()=>preflight({...state,arm64:true},'amd64'),/native_x64_required/);
+  assert.throws(()=>preflight({...state,existing:true},'amd64'),/clean_windows_user/);
+});
+
+test('native x64 installs the pinned payload, requires a full direct TCG boot and always uninstalls after launch', t => {
+  for (const change of [null,{passed:false},{runtimePhase:'failed'},{guestMachine:'aarch64'},
+    {accelerator:'whpx'},{acceleratorFallback:'native_guest_exited'},{realAccountsUsed:1},
+    {mediaRequestsAttempted:1},{visibleMainAndStartupTraceVerified:false},{automaticUnifiedLogin:false}]) {
+    const report = {};
+    const pkg = {expected:{}};
+    const ops = {
+      install(value) { assert.equal(value,pkg); },
+      installedRuntime(_dir,version,_scratch,expected,arch) {
+        assert.equal(version,VERSION);
+        assert.equal(expected,pkg.expected);
+        assert.equal(arch,'amd64');
+        return 'isolated';
+      },
+      launch(_dir,_version,manifest,options,switchTest,arch) {
+        assert.equal(arch,'amd64');
+        assert.equal(switchTest,undefined);
+        assert.equal(manifest,'isolated');
+        assert.equal(options.GOPROXY,'off');
+        return {...smoke(arch),...change};
+      },
+      removeInstalled() { assert.equal(report.uninstall,'pending'); },
+    };
+    const runGuest = ()=>nativeGuest(pkg,temporary(t),report,ops);
+    if (change) assert.throws(runGuest,/smoke_failed|direct_tcg_required/);
+    else {
+      runGuest();
+      assert.deepEqual(report.launch,smoke('amd64'));
+    }
+    assert.equal(report.uninstall,'removed');
+  }
+});
+
+test('WoA x64 profile evidence never counts as a native guest boot', () => {
+  const {x64ProfileEvidence} = require('../native/woa-device.cjs');
+  const raw = {scope:'installed-x64-profile-on-woa',localVersion:VERSION,passed:true,profileCheck:'restored',
     packagedIdentityVerified:true,isolatedProfileVerified:true,electronArchitecture:'x64',realAccountsUsed:0,
     mediaRequestsAttempted:0,sessionState:'unverified',switchRuntime:{phase:'failed',stage:'runtime_boot',
       accelerator:'tcg',code:'native_guest_exited',processExitCode:0xc00000ff}};
-  const read = value=>failedSwitchBoot(value,VERSION,{arch:'amd64',check:'restored'});
-  assert.equal(read(raw).passed,false);
+  const read = value=>x64ProfileEvidence(value,VERSION,{arch:'amd64',check:'restored'});
+  assert.equal(read(raw).guestReady,false);
+  assert.equal(read(raw).guestRequired,false);
+  assert.equal(read({...raw,sessionState:'needs_login',switchRuntime:{phase:'ready',accelerator:'tcg'}}).guestReady,true);
+  assert.throws(()=>require('../../electron/native-cloud-arm64-preview').verifiedSmoke(read(raw),'amd64'),/smoke_failed/);
   for (const change of [{profileCheck:'seeded'},{realAccountsUsed:1},{packagedIdentityVerified:false},
-    {switchRuntime:{...raw.switchRuntime,processExitCode:1}}, {switchRuntime:{...raw.switchRuntime,acceleratorFallback:'native_guest_exited'}}]) {
-    assert.throws(()=>read({...raw,...change}),/packaged_startup_failed/);
+    {electronArchitecture:'arm64'},{passed:false},{mediaRequestsAttempted:1},{sessionState:'needs_login'},
+    {switchRuntime:{...raw.switchRuntime,code:'native_data_invalid'}},
+    {switchRuntime:{...raw.switchRuntime,acceleratorFallback:'native_guest_exited'}}]) {
+    assert.throws(()=>read({...raw,...change}),/x64_profile_failed/);
   }
 });
 
 for (const first of ['amd64','arm64']) {
-  test('a failed x64 guest still fails after all three data preservation checks from '+first, t => {
-    const {invoke,report} = run(t,first,'guest');
-    assert.throws(invoke,/woa_x64_guest_exited/);
-    assert.equal(report.profilePreserved,true);
-    assert.equal(report.disksPreserved,true);
-    assert.equal(report.steps.length,3);
-    assert.ok(report.steps.every(s=>s.preserved && s.uninstall==='removed' && s.launch.passed===(s.arch==='arm64')));
-  });
   test('WoA round trip keeps both disks and the same SQLite history from '+first, t => {
     const {invoke,report,calls} = run(t,first);
     invoke();
@@ -258,6 +319,10 @@ for (const first of ['amd64','arm64']) {
     assert.equal(report.disksPreserved,true);
     assert.deepEqual(report.steps.map(s=>s.profile),['seeded','restored','restored']);
     assert.ok(report.steps.every(s=>s.uninstall==='removed' && s.preserved));
+    for (const step of report.steps) {
+      if (step.arch==='amd64') assert.equal(step.launch.guestReady,false);
+      else assert.deepEqual(step.launch,smoke('arm64'));
+    }
     assert.doesNotMatch(JSON.stringify(report),/woa-history|fr-CA|downloads/);
   });
 }
