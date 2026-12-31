@@ -699,7 +699,7 @@ diff --git a/apple-music-downloader/native_download_directory_test.go b/apple-mu
 index f868289..0e9a772 100644
 --- a/apple-music-downloader/native_download_directory_test.go
 +++ b/apple-music-downloader/native_download_directory_test.go
-@@ -263,3 +263,56 @@ func TestNativeDirectoryMigrationBindsExistingJobsBeforeFirstSwitch(t *testing.T
+@@ -263,3 +263,60 @@ func TestNativeDirectoryMigrationBindsExistingJobsBeforeFirstSwitch(t *testing.T
  		t.Fatal("private local path leaked to public job JSON")
  	}
  }
@@ -740,8 +740,12 @@ index f868289..0e9a772 100644
 +
 +	res := httptest.NewRecorder()
 +	router.ServeHTTP(res, httptest.NewRequest("GET", "/api/native/jobs/"+id+"/location", nil))
++	expected, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(historic)))
++	if err != nil {
++		t.Fatal(err)
++	}
 +	var location struct{ File string }
-+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &location) != nil || location.File != filepath.Join(root, filepath.FromSlash(historic)) {
++	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &location) != nil || location.File != expected {
 +		t.Fatalf("location after template edit: %d %s", res.Code, res.Body.String())
 +	}
 +	res = httptest.NewRecorder()
