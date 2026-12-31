@@ -80,7 +80,7 @@ private final class MainActionStub: URLProtocol {
 
     private func sendJSON(_ value: Any, status: Int = 200) {
         guard let data = try? JSONSerialization.data(withJSONObject: value) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.cannotEncodeContent)); return
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse)); return
         }
         send(status: status, type: "application/json", data: data)
     }
