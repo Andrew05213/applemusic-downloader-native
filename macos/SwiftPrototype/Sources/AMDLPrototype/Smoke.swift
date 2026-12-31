@@ -68,8 +68,9 @@ enum Smoke {
         try await wait(10, "歌词定位") { player.position > 11 && player.initServed }
         try await Capture.save("library-dark", in: folder)
         library.expanded = true
+        let firstLevel = player.level
+        try await wait(3, "音量采样") { player.level != nil && player.level != firstLevel && (player.level ?? 0) > 0 }
         try await Capture.save("lyrics", in: folder)
-        guard player.level != nil else { throw ProbeError("合成曲目缺少音量采样") }
         player.seek(to: 35)
         try await wait(6, "间奏定位") { player.position > 34 }
         try await Capture.save("interlude", in: folder)
@@ -500,6 +501,7 @@ enum Smoke {
                     if attempt == 1, let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
                         try await preview(library, player, URL(fileURLWithPath: output, isDirectory: true))
                         let folder = URL(fileURLWithPath: output, isDirectory: true)
+                        report["audioLevelChanged"] = true
                         report["transport"] = try await transportCheck(library, player, folder)
                         try await settingsCheck(service, library, folder)
                         report["online"] = try await onlineCheck(service, library, player, folder)

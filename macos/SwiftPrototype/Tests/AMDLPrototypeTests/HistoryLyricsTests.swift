@@ -101,6 +101,35 @@ final class HistoryLyricsTests: XCTestCase {
         XCTAssertThrowsError(try LocalState.read(url))
     }
 
+    @MainActor
+    func testRelaunchRestoresLocalQueueAndPreferencesPaused() async throws {
+        let profile = ClientProfile(temporary: true)
+        try profile.acquire()
+        defer { profile.discardTemporary() }
+        let player = Player()
+        let library = Library(player: player, folder: profile.root, silent: false)
+        library.restore(profile)
+        library.toggleFavorite(library.tracks[2])
+        library.select(library.tracks[2], list: library.tracks, play: false)
+        library.moveUpNext(library.order.entries[5].id)
+        library.storefront = "jp"
+        player.setSpeed(1.5)
+        player.volume = 0.51
+        library.saveState()
+        player.close()
+        let newPlayer = Player()
+        let restored = Library(player: newPlayer, folder: profile.root, silent: false)
+        restored.restore(profile)
+        XCTAssertEqual(restored.favorites, library.favorites)
+        XCTAssertEqual(restored.queue, library.queue)
+        XCTAssertEqual(restored.order.position, 2)
+        XCTAssertEqual(restored.storefront, "jp")
+        XCTAssertEqual(newPlayer.speed, 1.5)
+        XCTAssertEqual(newPlayer.volume, 0.51)
+        XCTAssertFalse(newPlayer.playing)
+        newPlayer.close()
+    }
+
     func testBoundedRecovery() {
         var retry = RetryPolicy()
         XCTAssertEqual(retry.next(), 2)

@@ -107,6 +107,7 @@ final class Service: ObservableObject {
     private func launch(resources: URL) throws {
         struct Manifest: Decodable { let guestArch: String; let controlProtocol: Int }
         let manifest = resources.appendingPathComponent("native-runtime/bundle.json")
+        guard FileManager.default.isReadableFile(atPath: manifest.path) else { throw ProbeError("缺少运行组件，请检查应用是否完整。") }
         let config = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifest))
         guard config.guestArch == "arm64", config.controlProtocol == 1 else {
             throw ProbeError("需要 ARM64 Guest 运行包")

@@ -123,15 +123,16 @@ struct LyricPane: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 25) {
+                            let selected = active
                             ForEach(lines.indices, id: \.self) { index in
-                                line(index).id(index)
+                                line(index, current: selected == index).id(index)
                             }
                         }
                         .font(.system(size: min(31, max(23, geo.size.width * 0.071)), weight: .bold))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, geo.size.height * (timed ? 0.44 : 0.14))
                     }
-                    .scrollIndicators(.hidden)
+                    .scrollIndicators(.never)
                     .mask(LinearGradient(colors: [.clear,.black,.black,.clear], startPoint: .top, endPoint: .bottom))
                     .onScrollPhaseChange { _, phase in
                         guard timed else { return }
@@ -179,9 +180,8 @@ struct LyricPane: View {
         withAnimation(reduced ? nil : .easeInOut(duration: 0.32)) { proxy.scrollTo(i, anchor: .center) }
     }
 
-    @ViewBuilder private func line(_ index: Int) -> some View {
+    @ViewBuilder private func line(_ index: Int, current: Bool) -> some View {
         let row = lines[index]
-        let current = active == index
         if row.interlude {
             HStack(spacing: 9) {
                 ForEach(0..<3, id: \.self) { i in

@@ -271,7 +271,12 @@ private struct SearchView: View {
 private struct QueueView: View {
     @ObservedObject var online: Online
     @EnvironmentObject private var settings: PreferencesStore
-    @State private var creatingVisible = true
+    @State private var creatorChoice: Bool?
+    private var creatingVisible: Binding<Bool> {
+        Binding(get: {
+            creatorChoice ?? (online.jobs.isEmpty && online.page.filter == .all && online.page.offset == 0)
+        }, set: { creatorChoice = $0 })
+    }
     @State private var target: QueueEntry?
     @State private var urlText = ""
     @State private var quality = "alac"
@@ -317,7 +322,6 @@ private struct QueueView: View {
             }
         }
         .onAppear {
-            if !online.jobs.isEmpty { creatingVisible = false }
             if DownloadChoice.qualities.contains(where: { $0.id == settings.saved.quality }) {
                 quality = settings.saved.quality
             }
@@ -342,7 +346,7 @@ private struct QueueView: View {
 
     private var queueList: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DisclosureGroup(isExpanded: $creatingVisible) {
+            DisclosureGroup(isExpanded: creatingVisible) {
                 creator
             } label: {
                 Label("新建下载任务", systemImage: "plus.circle").font(.system(size: 17, weight: .semibold))
@@ -435,14 +439,9 @@ private struct QueueView: View {
 
     private var creator: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Apple Music 链接").font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Text("最多 100 个链接").font(.system(size: 12)).foregroundStyle(.secondary)
-            }
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Apple Music 链接").font(.system(size: 12, weight: .medium))
+                    Text("每行一个 Apple Music 链接，最多 100 个").font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                     ZStack(alignment: .topLeading) {
                         if urlText.isEmpty {
@@ -459,9 +458,6 @@ private struct QueueView: View {
                     .frame(height: 68)
                     .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.09)))
-                    Text("支持单曲、专辑和歌单；个人资料库歌单需要 Media-User-Token。多个链接请每行填写一个。")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 7) {
@@ -534,7 +530,8 @@ private struct QueueView: View {
             do {
                 let count = try await online.create(current)
                 urlText = ""
-                notice = "已将 \(count) 个链接加入下载队列。"
+                creatorChoice = false
+                online.jobNotice = "已将 \(count) 个链接加入下载队列。"
                 noticeIsError = false
             } catch {
                 notice = "创建任务失败：" + ((error as? ProbeError)?.message ?? "请稍后重试")
