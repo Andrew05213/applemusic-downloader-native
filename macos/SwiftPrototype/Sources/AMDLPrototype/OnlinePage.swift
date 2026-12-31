@@ -340,7 +340,7 @@ private struct QueueView: View {
                     ZStack(alignment: .topLeading) {
                         if urlText.isEmpty {
                             Text("https://music.apple.com/cn/album/…")
-                                .font(.system(size: 13)).foregroundStyle(Color.primary.opacity(0.28))
+                                .font(.system(size: 13)).foregroundStyle(.secondary)
                                 .padding(.leading, 9).padding(.top, 7).allowsHitTesting(false)
                         }
                         TextEditor(text: $urlText)

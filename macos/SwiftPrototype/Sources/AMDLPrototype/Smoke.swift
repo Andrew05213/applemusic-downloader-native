@@ -208,7 +208,7 @@ enum Smoke {
         let at = Int64(Date().timeIntervalSince1970 * 1000) + 1_000
         let jobJSON = """
         {
-          "id":"fixture-running-001",
+          "id":"a7c3e912",
           "url":"https://music.apple.com/us/album/solstice/123456789",
           "title":"夏至 · Solstice",
           "existingPolicy":"skip",
