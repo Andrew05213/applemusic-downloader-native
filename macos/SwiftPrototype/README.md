@@ -1,4 +1,4 @@
-# AMDL · SwiftUI · Mac 界面预览
+# Apple Music Downloader · SwiftUI · macOS ARM64
 
 这是独立实验分支上的 macOS 客户端。主窗口使用 SwiftUI，播放使用 AVPlayer，使用 1.0.5 Go 服务和原版 ARM64 guest。界面沿用主线专辑页和歌词页的布局。使用 Xcode 26 在 macOS 26 上构建时，悬浮播放栏及导航控件使用 SwiftUI 原生玻璃材质。旧系统或 Xcode 16 使用标准材质。
 
@@ -36,18 +36,27 @@
 
 自动验收使用临时私有目录，两轮启动核对同一个任务库，首次启动前用缺失运行包模拟恢复页面。新增 startup、recovery、interlude、download-history、download-monitor 截图。历史和监视器画面仅使用合成任务，写操作禁用。测试不访问真实用户目录和账号。
 
-## 运行
+## 导航和缓存
 
-需要 Apple Silicon、macOS 15 或更高版本、Xcode 16 或更高版本、Python 3.9+ 和 Go 1.25。请使用可信的 AppleMusicDownloader-1.0.5-macOS-arm64-guest-4.4.dmg，核对 SHA-256 后挂载。进入本目录，在已登录的桌面运行以下命令。
+使用 ⌘[ 和 ⌘] 后退与前进，⌘K 搜索，⌘O 添加音频，⌃⌘S 切换侧栏。窄窗口自动收起侧栏。返回详情时恢复近期加载的页面和滚动位置。悬停或键盘聚焦公开曲库卡片 380 毫秒后预取首屏。启用“减少动态效果”后停用卡片缩放、页面滑动和封面淡入。
+
+封面请求合并，常用数据由目标上限 24 MiB、128 个条目的内存缓存复用。磁盘缓存保存公开曲库详情、新发现、歌手专辑列表、匿名搜索和公开封面。个性化主页、私人歌单和私有封面不进入公共磁盘缓存。检查更新只考虑带 macOS ARM64 DMG 的版本，过滤 trial、guest 和 preview。
+
+## 本地构建与安装
+
+需要 Apple Silicon、macOS 15 或更高版本、Xcode 16 或更高版本、Python 3.9+ 和 Go 1.25。请在项目的 macos/SwiftPrototype 目录执行。准备运行资源时可使用已核对来源的 SwiftUI 安装包内的应用，首次引导也支持 4.4 guest 应用。脚本仅复制运行时、音频工具和许可文件，目标目录须为新目录。
 
 ```bash
-APP="/Volumes/AMDL Mac Trial/Apple Music Downloader Native.app"
-bash run.sh "$APP"
+mkdir -p .build
+bash prepare-runtime.sh "/Applications/Apple Music Downloader.app" "$PWD/.build/arm64-runtime"
+bash run.sh --dmg
 ```
 
-脚本验证原应用的签名，使用其中的 FFmpeg 和仓库已有 Go 测试生成音频分片，运行 XCTest，复制二进制文件、原生运行时和许可文件到单独的临时签名应用。原应用和 Electron 用户资料保持原样。生成的 AMDL Prototype.app 仅供本机试验，未公证。
+run.sh 默认打开应用。--dmg 生成压缩映像，挂载后拷贝至临时安装目录，卸载映像并验证签名、架构和依赖。--smoke 增加 XCTest 和安装后窗口验收，合成音频在应用包外单独生成。安装时将应用拖到 Applications。当前采用临时签名，没有 Developer ID 或 Apple 公证，不作为公开发行包。
 
-- “本地音乐”中的“夏至 · Solstice”沿用主线演示专辑和曲名，六段音频均为程序合成。选择第三首，点击底部封面或歌词按钮，可查看随进度高亮的示例歌词。点击歌词定位，按 Esc 收起。其余曲目不生成歌词。点击歌曲播放，空格暂停或继续，可以前后切歌、定位、单曲循环、调整音量和切换外观。
+Actions 使用已固定摘要的 4.4 归档引导资源。安装包传输仅接受提交末尾 AMDL-DMG-To 指定的收件公钥，未指定时不上传安装包。delivery.cjs 的 recipient 指令在本机创建私钥并输出公钥，seal 封装映像，open 使用本地私钥和 install.json 中的 SHA-256 校验并还原。CI 不持有私钥，未加密的 DMG 不上传。
+
+- 新装后“本地音乐”为空，点击“选择音频文件”添加。底部播放器在选择歌曲后出现。
 - 用 ⌘O 添加本地音频。AVPlayer 直接打开本地文件，文件不复制、不上传。文件仍在原位置时会随本地资料库恢复。
 - “设置与状态”可独立启停后端。启动参数通过私有管道传入，后续请求仅发给此次启动的本地 Go 服务。独立资料目录由同一 SwiftUI 客户端复用。
 - “账号”可登录、填写六位验证码、响应支持的验证提示、重新检查会话及退出登录。手机号要带国际区号。SwiftUI 不保存密码或验证码，提交后清空输入。只在信任原版运行包时使用。需要网页或其他不支持的验证方式时请取消登录。
@@ -67,7 +76,7 @@ bash run.sh "$APP"
 ## 自动验收
 
 ```bash
-bash run.sh --smoke "$APP"
+bash run.sh --smoke
 ```
 
 每次生成独立的 .build/probe.*/ 目录。自动测试静音，所有检查都通过才返回 0。smoke.json 中的 playback 来自独立的 18 秒 440 Hz 测试音。它需要完成起播、暂停、跳至 11 秒、后退到 5 秒和播放结束，并读取初始化数据和至少三个独立分片。Go 生成的合成样本经 Swift 本机 HTTP 服务交给 AVPlayer，不使用完整音轨文件，仅支持零时间偏移。
@@ -78,4 +87,4 @@ bash run.sh --smoke "$APP"
 
 设置测试会保存临时目录、并发数和模板，读取服务返回值，重启验证并恢复默认。另有设置总览、七个分组和两个分段的截图。自动测试不连接真实账号，不触发发布或在线更新检查。
 
-GitHub Actions 仅在实验分支匹配路径有变动时运行。运行依赖原版 4.4 构建产物可用，校验归档和磁盘映像哈希，只上传本轮报告和指定截图。
+GitHub Actions 仅在实验分支匹配路径有变动时运行。运行依赖原版 4.4 构建产物可用，校验归档和磁盘映像哈希，安装结果写入 install.json。home-installed、local-empty、compact-discover 展示安装后首页、本地空资料库和窄窗口。

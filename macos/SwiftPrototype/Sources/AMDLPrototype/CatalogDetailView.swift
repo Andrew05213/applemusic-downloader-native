@@ -27,7 +27,7 @@ struct CatalogGrid: View {
                             Text(item.artist).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).help(item.title)
+                }.buttonStyle(.plain).help(item.title).browseHint(item, region: library.storefront)
             }
         }.padding(.vertical, 4)
     }
@@ -43,6 +43,7 @@ struct CatalogDetailView: View {
     @State private var expanded = false
     @State private var info = false
     @State private var selectingTracks = false
+    @State private var hoveredTrack: Int?
     @State private var selectedTracks = Set<Int>()
 
     var body: some View {
@@ -75,6 +76,8 @@ struct CatalogDetailView: View {
                         }
                     }.padding(.bottom, 18)
                 }
+                .rememberScroll("detail/" + destination.kind.rawValue + "/" + destination.region + "/" + destination.id,
+                                in: library.scrollMemory)
                 .overlay(alignment: .topTrailing) {
                     if online.smokeActionMenu == destination.kind {
                         smokeActionPanel(page)
@@ -397,7 +400,8 @@ struct CatalogDetailView: View {
                         } else if active {
                             Image(systemName: "waveform").foregroundStyle(Color.rose)
                         } else {
-                            Text("\(number)").monospacedDigit().foregroundStyle(.secondary)
+                            if hoveredTrack == index && playable { Image(systemName: "play.fill").foregroundStyle(Color.rose) }
+                            else { Text("\(number)").monospacedDigit().foregroundStyle(.secondary) }
                         }
                     }.frame(width: 30)
                     if cover {
@@ -426,7 +430,7 @@ struct CatalogDetailView: View {
                     Button { library.openCatalog(.songs, id: song.id) } label: {
                         Image(systemName: "info.circle").font(.system(size: 15))
                             .frame(width: 24, height: 30).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情")
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情").accessibilityLabel("查看 " + song.title + " 详情")
                 }
                 Button { singleDownload(song, index: index) } label: {
                     Image(systemName: "arrow.down.circle").font(.system(size: 17))
@@ -438,7 +442,11 @@ struct CatalogDetailView: View {
             }
         }
         .padding(.horizontal, 9).frame(height: cover ? 54 : 44)
-        .background(Color.primary.opacity(index.isMultiple(of: 2) ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.primary.opacity(hoveredTrack == index ? 0.085 : index.isMultiple(of: 2) ? 0.04 : 0),
+                    in: RoundedRectangle(cornerRadius: 8))
+        .onHover { inside in
+            if inside { hoveredTrack = index } else if hoveredTrack == index { hoveredTrack = nil }
+        }
     }
 
     private func trackMenu(_ song: CatalogItem, index: Int, list: [CatalogItem]) -> some View {

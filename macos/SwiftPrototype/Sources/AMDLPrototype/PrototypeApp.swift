@@ -12,6 +12,18 @@ struct PrototypeApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1170, height: 780)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .sidebar) {
+                Button("切换侧边栏") { delegate.library.sidebar.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                Button("搜索音乐") {
+                    delegate.library.expanded = false
+                    if !delegate.library.sidebar { delegate.library.page = .search }
+                    delegate.library.searchFocus += 1
+                }.keyboardShortcut("k", modifiers: .command)
+                Button("打开本地音频…") { delegate.library.openFiles() }.keyboardShortcut("o")
+            }
+        }
     }
 }
 
@@ -19,9 +31,14 @@ struct PrototypeApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let service = Service()
     let player = Player()
-    lazy var library = Library(player: player, folder: AppDelegate.fixture, silent: CommandLine.arguments.contains("--smoke"))
+    lazy var library = Library(player: player, folder: AppDelegate.fixture, silent: PreferencesStore.smoke, includeStudies: false)
     static let resources = Bundle.main.resourceURL!
-    static let fixture = resources.appendingPathComponent("AudioFixture")
+    static var fixture: URL {
+        if PreferencesStore.smoke, let path = ProcessInfo.processInfo.environment["AMDL_FIXTURE_DIR"] {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return resources.appendingPathComponent("AudioFixture")
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let smoke = CommandLine.arguments.contains("--smoke")
@@ -56,6 +73,15 @@ private struct Dashboard: View {
     @ObservedObject var service: Service
     @ObservedObject var player: Player
     @Environment(\.colorScheme) var system
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var compact = false
+    @State private var wasVisible = true
+    private var transition: AnyTransition {
+        guard !reduced else { return .identity }
+        let distance: CGFloat = library.goingBack ? -24 : 24
+        return .asymmetric(insertion: .offset(x: distance).combined(with: .opacity),
+                           removal: .offset(x: -distance).combined(with: .opacity))
+    }
 
     var body: some View {
         Group {
@@ -66,13 +92,24 @@ private struct Dashboard: View {
                     if library.sidebar { Sidebar(library: library, service: service) }
                     VStack(spacing: 0) {
                         Chrome(library: library, service: service)
-                        content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        ZStack {
+                            content.id(library.location).transition(transition)
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped().animation(reduced ? nil : .easeOut(duration: 0.18), value: library.location)
                         if library.hasSelection { Transport(library: library, player: player) }
                     }
                 }
             }
         }
-        .frame(minWidth: 900, minHeight: 630)
+        .frame(minWidth: 850, minHeight: 630)
+        .environment(\.browseService, service.online?.api)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 965 } action: { narrow in
+            if narrow && !compact { wasVisible = library.sidebar; library.sidebar = false }
+            if !narrow && compact { library.sidebar = wasVisible }
+            compact = narrow
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: library.sidebar)
+        .animation(reduced ? nil : .easeInOut(duration: 0.22), value: library.expanded)
         .background((library.dark ?? (system == .dark)) ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
         .background {
             if let online = service.online {
@@ -132,15 +169,15 @@ private struct Chrome: View {
     var body: some View {
         HStack(spacing: 17) {
             if !library.sidebar {
-                Button { library.sidebar = true } label: { Image(systemName: "sidebar.left") }
+                Button { library.sidebar = true } label: { Image(systemName: "sidebar.left") }.accessibilityLabel("显示侧边栏")
             }
             HStack(spacing: 0) {
                 Button { library.navigate(true) } label: {
                     Image(systemName: "chevron.left").frame(width: 35, height: 31)
-                }.disabled(library.back.isEmpty).help("返回")
+                }.disabled(library.back.isEmpty).keyboardShortcut("[", modifiers: .command).accessibilityLabel("返回").help("返回 ⌘[")
                 Button { library.navigate(false) } label: {
                     Image(systemName: "chevron.right").frame(width: 35, height: 31)
-                }.disabled(library.forward.isEmpty).help("前进")
+                }.disabled(library.forward.isEmpty).keyboardShortcut("]", modifiers: .command).accessibilityLabel("前进").help("前进 ⌘]")
             }.padding(.horizontal, 3).nativeGlass()
             Spacer()
             if let online = service.online { PlaylistPreviewBadge(store: online.playlists) }
@@ -194,8 +231,7 @@ private struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                Image(systemName: "music.note").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 25, height: 25).background(Color.rose.gradient, in: RoundedRectangle(cornerRadius: 7))
+                AppMark(size: 26)
                 Text("Music 下载器").font(.system(size: 16, weight: .semibold))
                 Spacer(minLength: 0)
                 Button { library.sidebar = false } label: { Image(systemName: "sidebar.left") }
@@ -203,8 +239,9 @@ private struct Sidebar: View {
             }.padding(.horizontal, 8).padding(.top, 42).padding(.bottom, 17)
             HStack(spacing: 6) {
                 Button { focused = true } label: { Image(systemName: "magnifyingglass") }
-                    .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command).help("搜索音乐 ⌘K")
+                    .buttonStyle(.plain).accessibilityLabel("搜索音乐").help("搜索音乐 ⌘K")
                 TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.plain).focused($focused)
+                    .onChange(of: library.searchFocus) { _, _ in focused = true }
                     .onSubmit {
                         library.page = library.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .discover : .search
                         service.online?.region = library.storefront
@@ -245,7 +282,7 @@ private struct Sidebar: View {
                             Text("打开本地音频")
                             Spacer()
                         }.padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
-                    }.buttonStyle(.plain).keyboardShortcut("o").foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).help("打开音频 ⌘O").foregroundStyle(.secondary)
                 }
             }.scrollIndicators(.hidden)
             Divider().padding(.horizontal, 7).padding(.vertical, 10)

@@ -83,6 +83,7 @@ struct Artwork: View {
     let url: URL?
     var cache = true
     @State private var thumbnail: NSImage?
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         ZStack {
@@ -93,12 +94,13 @@ struct Artwork: View {
         }.clipped().task(id: url) {
             thumbnail = nil
             guard let url, let data = try? await BrowseCache.image(url, cache: cache), !Task.isCancelled else { return }
-            thumbnail = NSImage(data: data)
+            withAnimation(reduced ? nil : .easeOut(duration: 0.14)) { thumbnail = NSImage(data: data) }
         }
     }
 }
 
 private struct SearchView: View {
+    @FocusState private var focused: Bool
     @ObservedObject var online: Online
     @ObservedObject var library: Library
     @ObservedObject var player: Player
@@ -107,6 +109,8 @@ private struct SearchView: View {
         VStack(alignment: .leading, spacing: 14) {
             if !library.sidebar {
                 TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                    .onChange(of: library.searchFocus, initial: true) { _, value in if value > 0 { focused = true } }
                     .onSubmit { online.term = library.searchTerm; online.search() }
             }
             Picker("搜索分类", selection: Binding(get: { online.scope }, set: { online.selectScope($0) })) {
@@ -136,7 +140,8 @@ private struct SearchView: View {
                         combined
                     }
                 }.padding(.bottom, 12)
-            }.id((online.scope?.rawValue ?? "all") + online.searched)
+            }.rememberScroll("search/" + online.region + "/" + (online.scope?.rawValue ?? "all") + "/" + online.searched, in: library.scrollMemory)
+                .id((online.scope?.rawValue ?? "all") + online.searched)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -169,7 +174,7 @@ private struct SearchView: View {
                                         .foregroundStyle(.secondary)
                                 }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                             }.padding(8).background(Color.primary.opacity(0.048), in: RoundedRectangle(cornerRadius: 11))
-                        }.buttonStyle(.plain).help(item.title)
+                        }.buttonStyle(.plain).help(item.title).browseHint(item, region: online.region)
                     }
                 }
             }.padding(.bottom, 20)
@@ -211,7 +216,7 @@ private struct SearchView: View {
                         Text(item.artist).font(.system(size: 14)).foregroundStyle(.secondary)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help("查看 " + item.title + " 详情")
+            }.buttonStyle(.plain).help("查看 " + item.title + " 详情").browseHint(item, region: online.region)
             Text(item.duration.map { clockText(Double($0) / 1000) } ?? "—")
                 .font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary).frame(width: 58)
             Button {

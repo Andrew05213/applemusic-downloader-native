@@ -431,7 +431,7 @@ final class DesktopAPI {
 
     private func send<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                     body: Data? = nil, method: String? = nil, cacheKey: String? = nil,
-                                    invalidRequest: String? = nil, timeout: TimeInterval = 25, emptyResponse: T? = nil) async throws -> T {
+                                    invalidRequest: String? = nil, timeout: TimeInterval = 25, emptyResponse: T? = nil, refresh: Bool = false) async throws -> T {
         var parts = URLComponents()
         parts.scheme = "http"
         parts.host = "127.0.0.1"
@@ -449,7 +449,7 @@ final class DesktopAPI {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
-        if let cacheKey, let cached = await BrowseCache.shared.read(cacheKey, age: 300),
+        if !refresh, let cacheKey, let cached = await BrowseCache.shared.read(cacheKey, age: 300),
            let value = try? JSONDecoder().decode(T.self, from: cached) { return value }
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
@@ -536,7 +536,7 @@ final class DesktopAPI {
     }
 
     func search(_ term: String, region: String, offset: Int = 0, publicCache: Bool = false,
-                kind: CatalogKind? = .songs) async throws -> CatalogResult {
+                kind: CatalogKind? = .songs, refresh: Bool = false) async throws -> CatalogResult {
         let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.unicodeScalars.count <= 200, offset >= 0 else {
             throw ProbeError("请输入 1 至 200 个字符")
@@ -544,11 +544,11 @@ final class DesktopAPI {
         return try await send("/api/v1/catalog/search", query: [
             URLQueryItem(name: "region", value: region), URLQueryItem(name: "type", value: kind?.rawValue ?? ""),
             URLQueryItem(name: "term", value: text), URLQueryItem(name: "offset", value: String(offset))
-        ], cacheKey: publicCache ? "\(kind?.rawValue ?? "all")/\(region)/\(offset)/\(text)" : nil)
+        ], cacheKey: publicCache ? "\(kind?.rawValue ?? "all")/\(region)/\(offset)/\(text)" : nil, refresh: refresh)
     }
 
     func catalogFeed(_ source: FeedSource, region: String, offset: Int = 0,
-                     recommendation: String? = nil) async throws -> CatalogResult {
+                     recommendation: String? = nil, refresh: Bool = false) async throws -> CatalogResult {
         guard region.range(of: #"^[a-z]{2}\z"#, options: .regularExpression) != nil,
               (0...100000).contains(offset),
               source == .home || (offset == 0 && recommendation == nil) else { throw ProbeError("目录参数无效") }
@@ -556,7 +556,8 @@ final class DesktopAPI {
         if source == .home { query.append(URLQueryItem(name: "offset", value: String(offset))) }
         if let recommendation { query.append(URLQueryItem(name: "id", value: recommendation)) }
         let route = recommendation == nil ? source.rawValue : "recommendation"
-        return try await send("/api/v1/catalog/" + route, query: query)
+        return try await send("/api/v1/catalog/" + route, query: query,
+                              cacheKey: source == .discover ? "discover/" + region : nil, refresh: refresh)
     }
 
     func libraryPlaylists(region: String, playlist: String? = nil, offset: Int = 0) async throws -> CatalogResult {
@@ -576,7 +577,7 @@ final class DesktopAPI {
         return try await send("/api/v1/catalog/artist-albums", query: [
             URLQueryItem(name: "region", value: region), URLQueryItem(name: "id", value: id),
             URLQueryItem(name: "offset", value: "0")
-        ])
+        ], cacheKey: "artist-albums/" + region + "/" + id)
     }
 
     func catalogDetail(_ destination: CatalogDestination, offset: Int = 0, cached: Bool = true) async throws -> CatalogResult {
@@ -588,7 +589,7 @@ final class DesktopAPI {
             URLQueryItem(name: "type", value: kind.rawValue),
             URLQueryItem(name: "id", value: destination.id),
             URLQueryItem(name: "offset", value: String(offset))
-        ], cacheKey: cached ? "detail/\(destination.region)/\(kind.rawValue)/\(destination.id)/\(offset)" : nil)
+        ], cacheKey: "detail/\(destination.region)/\(kind.rawValue)/\(destination.id)/\(offset)", refresh: !cached)
     }
 
     func resolveDownload(_ rawURL: String) async throws -> DownloadResolution {

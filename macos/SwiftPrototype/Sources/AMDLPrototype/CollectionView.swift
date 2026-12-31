@@ -58,20 +58,31 @@ struct CollectionView: View {
             let showCredits = list.contains { $0.credit != list.first?.credit }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if library.page == .music && !list.contains(where: { $0.local }) {
+                    if library.page == .music && !library.tracks.isEmpty && !library.tracks.contains(where: { $0.local }) {
                         album(side, list).padding(.bottom, 18)
                     } else {
                         HStack {
                             Text(library.page.rawValue).font(.system(size: 28, weight: .bold))
                                 .accessibilityValue(Text("\(list.count) 首"))
                             Spacer()
-                            if library.page != .queue {
+                            if library.page != .queue && !library.tracks.isEmpty {
                                 TextField("筛选歌曲", text: $library.query).frame(width: 148)
                                     .textFieldStyle(.roundedBorder).controlSize(.large)
                             }
                         }.padding(.bottom, 20)
                     }
-                    if list.isEmpty {
+                    if library.page == .music && library.tracks.isEmpty {
+                        VStack(spacing: 16) {
+                            Image(systemName: "music.note.list")
+                                .font(.system(size: 41, weight: .medium)).foregroundStyle(Color.rose)
+                                .frame(width: 84, height: 84)
+                                .background(Color.rose.opacity(0.09), in: RoundedRectangle(cornerRadius: 22))
+                            Text("添加本地音乐").font(.system(size: 23, weight: .bold))
+                            Text("音频保留在原文件夹").foregroundStyle(.secondary)
+                            Button("选择音频文件…") { library.openFiles() }
+                                .buttonStyle(.borderedProminent).controlSize(.large).help("⌘O")
+                        }.frame(maxWidth: .infinity, minHeight: max(310, proxy.size.height - 135))
+                    } else if list.isEmpty {
                         ContentUnavailableView(library.query.isEmpty ? "暂无歌曲" : "没有匹配的歌曲",
                                                systemImage: library.page.icon)
                             .frame(height: 188)
@@ -142,7 +153,7 @@ struct CollectionView: View {
                             Image(systemName: "waveform").foregroundStyle(Color.rose)
                         } else { Text("\(index + 1)").foregroundStyle(.secondary).monospacedDigit() }
                     }.frame(width: 19)
-                    if library.page != .music {
+                    if library.page != .music || song.local {
                         Cover(song: song).frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 5))
                     }
                     Text(song.title).font(.system(size: 16, weight: .medium))
@@ -178,6 +189,6 @@ struct Favorite: View {
             Image(systemName: liked ? "heart.fill" : "heart").font(.system(size: 14))
                 .foregroundStyle(liked ? Color.rose : Color.secondary)
                 .frame(width: 26, height: 26).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(liked ? "取消收藏" : "收藏")
+        }.buttonStyle(.plain).accessibilityLabel(liked ? "取消收藏" : "收藏").accessibilityValue(song.title).help(liked ? "取消收藏" : "收藏")
     }
 }

@@ -13,6 +13,14 @@ enum Capture {
         try await capture(window, name: name, in: folder, minWidth: 850, minHeight: 600)
     }
 
+    static func compact(_ name: String, in folder: URL) async throws {
+        guard let window = mainWindow() else { throw ProbeError("主窗口不可用") }
+        let frame = window.frame
+        defer { window.setFrame(frame, display: true) }
+        window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 900, height: frame.height), display: true)
+        try await save(name, in: folder)
+    }
+
     static func saveSheet(_ name: String, in folder: URL) async throws {
         guard let host = mainWindow() else { throw ProbeError("找不到承载 Sheet 的 AMDL 主窗口") }
         var sheet: NSWindow?

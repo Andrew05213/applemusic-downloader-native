@@ -60,7 +60,16 @@ struct CacheControls: View {
 enum AppVersion {
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.5" }
     static let project = "Andrew05213/applemusic-downloader-native"
+    struct Asset: Decodable {
+        let name: String
+        var matches: Bool {
+            let lower = name.lowercased()
+            return lower.hasSuffix(".dmg") && lower.contains("macos-arm64") &&
+                !lower.contains("trial") && !lower.contains("guest") && !lower.contains("preview")
+        }
+    }
     struct Release: Decodable {
+        var assets: [Asset]? = nil
         let tag_name: String
         let draft, prerelease: Bool
     }
@@ -93,8 +102,7 @@ enum AppVersion {
     }
 
     static func check() async throws -> String? {
-        let beta = current.contains("-beta.")
-        let suffix = beta ? "?per_page=30" : "/latest"
+        let suffix = "?per_page=30"
         let url = URL(string: "https://api.github.com/repos/\(project)/releases\(suffix)")!
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("AMDL-SwiftUI", forHTTPHeaderField: "User-Agent")
@@ -106,7 +114,7 @@ enum AppVersion {
         if [403, 429].contains(http.statusCode) { throw ProbeError("请求过于频繁，请稍后重试") }
         guard http.statusCode == 200, data.count <= 8 << 20 else { throw ProbeError("暂时无法检查更新") }
         let decoder = JSONDecoder()
-        let releases = beta ? try decoder.decode([Release].self, from: data) : [try decoder.decode(Release.self, from: data)]
+        let releases = try decoder.decode([Release].self, from: data).filter { $0.assets?.contains(where: \.matches) == true }
         return try newest(releases, current: current)
     }
 }
@@ -118,11 +126,10 @@ struct AboutControls: View {
     var body: some View {
         Section {
             HStack(spacing: 16) {
-                Image(systemName: "music.note").font(.system(size: 30, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 58, height: 58).background(Color.rose.gradient, in: RoundedRectangle(cornerRadius: 15))
+                AppMark(size: 62)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Apple Music Downloader Native").font(.system(size: 18, weight: .semibold))
-                    Text("SwiftUI · \(AppVersion.current)").foregroundStyle(.secondary)
+                    Text("macOS · Apple Silicon · \(AppVersion.current)").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(checking ? "正在检查…" : "检查更新") {

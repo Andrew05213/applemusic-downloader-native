@@ -36,6 +36,13 @@ enum Smoke {
     }
 
     private static func preview(_ library: Library, _ player: Player, _ folder: URL) async throws {
+        guard library.tracks.isEmpty, !library.hasSelection,
+              !FileManager.default.fileExists(atPath: AppDelegate.resources.appendingPathComponent("AudioFixture").path)
+        else { throw ProbeError("安装包不应包含演示资料库") }
+        library.page = .music
+        library.dark = false
+        try await Capture.save("local-empty", in: folder)
+        library.installTestAudio(AppDelegate.fixture)
         let songs = library.tracks
         guard songs.count == 6, songs.allSatisfy({ !$0.local && $0.duration > 25 })
         else { throw ProbeError("精选分片缺失") }
@@ -294,6 +301,9 @@ enum Smoke {
             counts[source.rawValue] = feed.shelves.count
             try await Task.sleep(nanoseconds: 2_000_000_000)
             try await Capture.save(source == .home ? "catalog-home" : "discover", in: folder)
+            if source == .discover {
+                try await Capture.compact("compact-discover", in: folder)
+            }
         }
         library.dark = false
         library.page = .search
@@ -499,8 +509,15 @@ enum Smoke {
                         report["databaseReused"] = true
                     }
                     if attempt == 1, let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"] {
-                        try await preview(library, player, URL(fileURLWithPath: output, isDirectory: true))
                         let folder = URL(fileURLWithPath: output, isDirectory: true)
+                        if let online = service.online {
+                            try await wait(45, "主页初始化") { online.home.ready || !online.home.errorText.isEmpty }
+                            try await Task.sleep(for: .seconds(2))
+                            try await Capture.save("home-installed", in: folder)
+                        }
+                        try await preview(library, player, folder)
+                        report["installedApp"] = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent == "installed"
+                        report["emptyInitialLibrary"] = true
                         report["audioLevelChanged"] = true
                         report["transport"] = try await transportCheck(library, player, folder)
                         try await settingsCheck(service, library, folder)
@@ -514,7 +531,8 @@ enum Smoke {
                                                  "catalog-playlist", "catalog-playlist-actions", "catalog-playlist-download",
                                                  "catalog-home", "catalog-all", "catalog-song",
                                                  "player-queue", "player-speed", "player-expanded-queue",
-                                                 "interlude", "download-history", "download-monitor", "startup", "recovery"]
+                                                 "interlude", "download-history", "download-monitor", "startup", "recovery",
+                                                 "local-empty", "home-installed", "compact-discover"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

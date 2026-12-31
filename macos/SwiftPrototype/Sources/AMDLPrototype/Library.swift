@@ -99,11 +99,14 @@ enum CatalogPlaylistBuilder {
 
 @MainActor
 final class Library: ObservableObject {
-    struct Visit: Equatable {
+    struct Visit: Hashable {
         let page: SectionID
         var detail: CatalogDestination? = nil
         var playlistID: String? = nil
     }
+    let scrollMemory = ScrollMemory()
+    var goingBack = false
+    @Published var searchFocus = 0
     @Published private(set) var location = Visit(page: .home)
     @Published private(set) var back = [Visit]()
     @Published private(set) var forward = [Visit]()
@@ -114,7 +117,9 @@ final class Library: ObservableObject {
 
     private func visit(_ next: Visit) {
         guard location != next else { return }
+        goingBack = false
         back.append(location)
+        if back.count > 50 { back.removeFirst() }
         forward.removeAll()
         location = next
         query = ""
@@ -154,6 +159,7 @@ final class Library: ObservableObject {
     }
 
     func navigate(_ previous: Bool) {
+        goingBack = previous
         if previous, let dest = back.popLast() {
             forward.append(location)
             location = dest
@@ -184,13 +190,20 @@ final class Library: ObservableObject {
     private var catalogAPI: DesktopAPI?
     private var allowAuthorizedPlayback = false
 
-    init(player: Player, folder: URL, silent: Bool) {
-        let songs = Song.studies(at: folder)
+    init(player: Player, folder: URL, silent: Bool, includeStudies: Bool = true) {
+        let songs = includeStudies ? Song.studies(at: folder) : []
         self.player = player
         self.silent = silent
         tracks = songs
-        current = songs[0]
+        current = songs.first ?? Song(id: folder, title: "", style: "", cover: 0, local: true, duration: 0)
         order = PlaybackOrder(songs)
+    }
+
+    func installTestAudio(_ folder: URL) {
+        guard silent, PreferencesStore.smoke, tracks.isEmpty else { return }
+        tracks = Song.studies(at: folder)
+        current = tracks[0]
+        order = PlaybackOrder(tracks)
     }
 
     private var stateURL: URL?
@@ -212,7 +225,7 @@ final class Library: ObservableObject {
                 history = state.history.compactMap { lookup[$0] }
                 let playable = state.queue.compactMap { lookup[$0] }
                 let before = state.queue.prefix(max(0, state.position)).compactMap { lookup[$0] }.count
-                order = state.stopped ? PlaybackOrder() : PlaybackOrder(playable.isEmpty ? tracks : playable, at: before)
+                order = state.stopped ? PlaybackOrder() : PlaybackOrder(playable, at: before)
                 if hasSelection { current = order.entries[order.position].song }
                 player.setSpeed(state.speed)
                 player.volume = min(1, max(0, state.volume))

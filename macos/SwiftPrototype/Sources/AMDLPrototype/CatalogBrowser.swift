@@ -67,6 +67,16 @@ final class CatalogReader: ObservableObject {
     @Published private(set) var issue = ""
     @Published private(set) var target: CatalogDestination?
     private var generation = UUID()
+    private var recent = [(page: CatalogPage, date: Date)]()
+
+    func reset() {
+        generation = UUID()
+        page = nil
+        target = nil
+        recent.removeAll()
+        issue = ""
+        loading = false
+    }
 
     func load(_ destination: CatalogDestination, api: DesktopAPI, more: Bool = false, refresh: Bool = false) async {
         let offset: Int
@@ -75,7 +85,22 @@ final class CatalogReader: ObservableObject {
             offset = cursor
         } else {
             if !refresh && page?.destination == destination && !loading { return }
-            if page?.destination != destination { page = nil }
+            if let previous = page, previous.destination != destination {
+                recent.removeAll { $0.page.destination == previous.destination || -$0.date.timeIntervalSinceNow > 300 }
+                if previous.tracks.count + previous.albums.count <= 2000 {
+                    recent.insert((previous, Date()), at: 0)
+                    if recent.count > 6 { recent.removeLast() }
+                }
+                page = nil
+            }
+            if !refresh, let index = recent.firstIndex(where: { $0.page.destination == destination && -$0.date.timeIntervalSinceNow <= 300 }) {
+                generation = UUID()
+                target = destination
+                loading = false
+                issue = ""
+                page = recent.remove(at: index).page
+                return
+            }
             offset = 0
         }
         let request = UUID()

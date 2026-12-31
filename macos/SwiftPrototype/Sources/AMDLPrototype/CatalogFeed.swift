@@ -135,7 +135,7 @@ final class CatalogFeed: ObservableObject {
         defer { if generation == token { loading = false } }
         do {
             let result = try await api.catalogFeed(key.source, region: key.region, offset: offset,
-                                                   recommendation: group?.recommendation)
+                                                   recommendation: group?.recommendation, refresh: refresh)
             guard generation == token, !Task.isCancelled else { return }
             let batch = (result.groups ?? []).compactMap { FeedShelf($0, offset: offset) }
             storefront = result.storefront ?? key.region

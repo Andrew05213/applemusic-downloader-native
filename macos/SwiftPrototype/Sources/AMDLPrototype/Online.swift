@@ -86,6 +86,7 @@ final class Online: ObservableObject {
 
     func close() {
         closed = true
+        reader.reset()
         titleTask?.cancel()
         home.reset()
         discovery.reset()
@@ -173,7 +174,7 @@ final class Online: ObservableObject {
         catalogTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await api.search(query, region: storefront, offset: offset, publicCache: !refresh && session.state == "needs_login", kind: selected)
+                let result = try await api.search(query, region: storefront, offset: offset, publicCache: session.state == "needs_login", kind: selected, refresh: refresh)
                 guard !Task.isCancelled else { return }
                 results.receive(result, kind: selected, offset: offset)
             } catch {

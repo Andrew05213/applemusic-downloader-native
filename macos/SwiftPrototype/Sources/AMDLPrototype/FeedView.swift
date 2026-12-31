@@ -54,7 +54,7 @@ struct FeedView: View {
                                 .frame(maxWidth: .infinity)
                         }
                     }.padding(.bottom, 18)
-                }
+                }.rememberScroll("feed/" + source.rawValue + "/" + library.storefront, in: library.scrollMemory)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,6 +67,7 @@ struct CatalogShelf: View {
     let title, layout, region: String
     @ObservedObject var library: Library
     var showAll: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var position: Int? = 0
 
     private var tracks: Bool { layout == "tracks" }
@@ -112,7 +113,7 @@ struct CatalogShelf: View {
     }
 
     private func move(_ direction: Int) {
-        withAnimation(.easeInOut(duration: 0.23)) {
+        withAnimation(reduced ? nil : .easeInOut(duration: 0.23)) {
             position = min(count - 1, max(0, (position ?? 0) + direction))
         }
     }
@@ -132,7 +133,7 @@ struct CatalogShelf: View {
                     Text(item.artist).foregroundStyle(.secondary)
                 }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(height: 64).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(item.title)
+        }.buttonStyle(.plain).help(item.title).browseHint(item, region: region)
     }
 
     private func card(_ item: CatalogItem) -> some View {
@@ -167,6 +168,6 @@ struct CatalogShelf: View {
                     }
                 }.lineLimit(1).contentShape(Rectangle())
             }
-        }.buttonStyle(.plain).help(item.title)
+        }.buttonStyle(.plain).help(item.title).browseHint(item, region: region)
     }
 }

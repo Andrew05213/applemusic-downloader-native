@@ -2,9 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>io.github.andrew05213.amdl.swiftprobe</string>
-    <key>CFBundleName</key><string>AMDL Prototype</string>
-    <key>CFBundleExecutable</key><string>AMDLPrototype</string>
+    <key>CFBundleIdentifier</key><string>io.github.andrew05213.amdl.swiftui</string>
+    <key>CFBundleName</key><string>Apple Music Downloader</string>
+    <key>CFBundleExecutable</key><string>AMDL</string>
+    <key>CFBundleIconFile</key><string>AMDL.icns</string>
+    <key>CFBundleDisplayName</key><string>Apple Music Downloader</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+    <key>NSHighResolutionCapable</key><true/>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleShortVersionString</key><string>1.0.5</string>
