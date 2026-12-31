@@ -21,4 +21,19 @@ function artifactSuffix(arch = process.arch) {
   return normalizeNativeArch(arch) === 'arm64' ? '-arm64' : '';
 }
 
-module.exports = { normalizeNativeArch, toNodeArch, qemuExecutable, artifactSuffix };
+// The process architecture still selects updates and runtime assets. Only
+// Electron's native translation check can opt a Windows x64 app into guidance.
+function isX64OnArm64(app, platform = process.platform, arch = process.arch) {
+  if (platform !== 'win32' || arch !== 'x64') return false;
+  try { return app.runningUnderARM64Translation === true; }
+  catch { return false; }
+}
+
+function migrationHint(x64OnArm64, session) {
+  if (!x64OnArm64) return {};
+  const failed = session?.state === 'runtime_unavailable' && session.stage === 'runtime_boot' &&
+    ['native_guest_exited', 'native_guest_not_ready', 'native_process_start_failed'].includes(session.code);
+  return {arm64Migration: failed ? 'guest_failed' : 'recommended'};
+}
+
+module.exports = { normalizeNativeArch, toNodeArch, qemuExecutable, artifactSuffix, isX64OnArm64, migrationHint };

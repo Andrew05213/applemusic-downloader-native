@@ -6,6 +6,9 @@ main{display:grid;place-items:center}
 #startup-logo{width:48px;height:48px;animation:startup-breathe 1.8s ease-in-out infinite;transform-origin:center}
 #startup-logo{border-radius:10px}
 #startup-error{position:absolute;top:calc(50% + 64px);left:50%;transform:translateX(-50%);width:min(360px,calc(100% - 40px));text-align:center;color:#aaaab5;font-size:14px;line-height:1.6}
+main:has(#arm64-migration:not([hidden])){display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:22px;padding:24px 16px;overflow:auto}
+main:has(#arm64-migration:not([hidden])) #startup-error{position:static;transform:none;width:100%}
+main:has(#arm64-migration:not([hidden])) #startup-error div{flex-wrap:wrap}
 #startup-error p{margin:0 0 18px}
 #startup-error div{display:flex;justify-content:center;gap:12px}
 button{font:inherit;color:#d8d8df;background:#303033;border:0;border-radius:7px;padding:8px 16px;cursor:pointer}

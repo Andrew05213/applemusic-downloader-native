@@ -293,16 +293,17 @@ test('native x64 installs the pinned payload, requires a full boot with the sele
 
 test('WoA x64 profile evidence never counts as a native guest boot', () => {
   const {x64ProfileEvidence} = require('../native/woa-device.cjs');
-  const raw = {scope:'installed-x64-profile-on-woa',localVersion:VERSION,passed:true,profileCheck:'restored',
+  const raw = {scope:'installed-x64-profile-on-woa',arm64Migration:'guest_failed',localVersion:VERSION,passed:true,profileCheck:'restored',
     packagedIdentityVerified:true,isolatedProfileVerified:true,electronArchitecture:'x64',realAccountsUsed:0,
     mediaRequestsAttempted:0,sessionState:'unverified',switchRuntime:{phase:'failed',stage:'runtime_boot',
       accelerator:'tcg',code:'native_guest_exited',processExitCode:0xc00000ff}};
   const read = value=>x64ProfileEvidence(value,VERSION,{arch:'amd64',check:'restored'});
   assert.equal(read(raw).guestReady,false);
+  assert.equal(read(raw).arm64Migration,'guest_failed');
   assert.equal(read(raw).guestRequired,false);
-  assert.equal(read({...raw,sessionState:'needs_login',switchRuntime:{phase:'ready',accelerator:'tcg'}}).guestReady,true);
+  assert.equal(read({...raw,arm64Migration:'recommended',sessionState:'needs_login',switchRuntime:{phase:'ready',accelerator:'tcg'}}).guestReady,true);
   assert.throws(()=>require('../../electron/native-cloud-arm64-preview').verifiedSmoke(read(raw),'amd64'),/smoke_failed/);
-  for (const change of [{profileCheck:'seeded'},{realAccountsUsed:1},{packagedIdentityVerified:false},
+  for (const change of [{arm64Migration:undefined},{arm64Migration:'recommended'},{profileCheck:'seeded'},{realAccountsUsed:1},{packagedIdentityVerified:false},
     {electronArchitecture:'arm64'},{passed:false},{mediaRequestsAttempted:1},{sessionState:'needs_login'},
     {switchRuntime:{...raw.switchRuntime,code:'native_data_invalid'}},
     {switchRuntime:{...raw.switchRuntime,acceleratorFallback:'native_guest_exited'}}]) {

@@ -222,7 +222,7 @@ function installedRuntime(directory, version, scratch, expected, arch = 'arm64')
 function switchDiagnostics(stdout) {
   try {
     const raw = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
-    const allowed = ['identity','control','login_window','startup_trace','profile'];
+    const allowed = ['identity','control','login_window','startup_trace','profile','migration'];
     return {checkpoint: allowed.includes(raw.checkpoint) ? raw.checkpoint : 'unknown',
       runtime: require('../../electron/native-diagnostics').safeRuntime(raw.switchRuntime)};
   } catch { return {checkpoint: 'no_result'}; }
@@ -236,8 +236,9 @@ function x64ProfileEvidence(raw, version, test) {
       raw.localVersion !== version || raw.passed !== true || raw.profileCheck !== test.check ||
       raw.packagedIdentityVerified !== true || raw.isolatedProfileVerified !== true ||
       raw.electronArchitecture !== 'x64' || raw.realAccountsUsed !== 0 || raw.mediaRequestsAttempted !== 0 ||
+      raw.arm64Migration !== (ready ? 'recommended' : 'guest_failed') ||
       !(ready || exited) || rt.accelerator !== 'tcg' || rt.acceleratorFallback) fail('x64_profile_failed');
-  return {scope:raw.scope, profileVerified:true, electronArchitecture:'x64', runtimePhase:rt.phase,
+  return {scope:raw.scope, arm64Migration:raw.arm64Migration, profileVerified:true, electronArchitecture:'x64', runtimePhase:rt.phase,
     sessionState:raw.sessionState, guestRequired:false, guestReady:ready, realAccountsUsed:0, mediaRequestsAttempted:0};
 }
 function launch(directory, version, manifest, env, switchTest, arch = switchTest?.arch || 'arm64') {

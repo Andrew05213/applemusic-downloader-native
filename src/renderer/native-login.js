@@ -109,6 +109,9 @@
       lastFailure?.stage==='device_login'&&lastFailure?.code===errorCode&&(leafIsCurrent||currentCode===errorCode)
       ? tokenFailureMessage(lastFailure.tokenDiagnostic) : '';
     $('login-error').textContent = state === 'runtime_unavailable' ? runtimeErrors[currentCode] || '' : tokenDetail || errors[errorCode] || '';
+    if (state === 'runtime_unavailable' && value?.arm64Migration === 'guest_failed') {
+      $('login-error').textContent += ' 这台 ARM64 电脑正在仿真运行 x64 版。请返回主窗口查看 ARM64 迁移步骤。';
+    }
     motion?.feedback($('login-error'),$('login-error').textContent);
     const codeReady = state === 'needs_2fa';
     $('account-fields').hidden = state !== 'needs_login'; $('code-field').hidden = !codeReady;

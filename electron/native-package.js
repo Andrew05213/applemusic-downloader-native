@@ -8,7 +8,7 @@ const {normalizeNativeArch, qemuExecutable} = require('./native-arch');
 const {verifyPeMachine} = require('./native-pe');
 const ROOT = path.resolve(__dirname, '..');
 const ELECTRON = '45.0.0';
-const UI_FILES = ['src/main/native-main.js', 'src/preload/native-preload.js', 'src/preload/native-startup-preload.js', 'src/renderer/native-startup.html', 'src/renderer/native-startup.js', 'src/renderer/native-startup.css', 'src/renderer/native-index.html', 'src/renderer/native-login.html', 'src/renderer/native-login.js', 'src/renderer/native-renderer.js', 'src/renderer/native-stream.js', 'src/renderer/native.css', 'src/renderer/native-shell.css', 'electron/native-cache.js', 'electron/native-service.js', 'electron/native-login.js', 'electron/native-startup.js', 'electron/native-version.js', 'electron/native-diagnostics.js'];
+const UI_FILES = ['src/main/native-main.js', 'src/preload/native-preload.js', 'src/preload/native-startup-preload.js', 'src/renderer/native-startup.html', 'src/renderer/native-startup.js', 'src/renderer/native-migration.js', 'src/renderer/native-startup.css', 'src/renderer/native-index.html', 'src/renderer/native-login.html', 'src/renderer/native-login.js', 'src/renderer/native-renderer.js', 'src/renderer/native-stream.js', 'src/renderer/native.css', 'src/renderer/native-shell.css', 'electron/native-cache.js', 'electron/native-service.js', 'electron/native-login.js', 'electron/native-startup.js', 'electron/native-version.js', 'electron/native-diagnostics.js'];
 UI_FILES.push('src/renderer/native-motion.js', 'src/renderer/native-motion.css');
 UI_FILES.push('src/renderer/native-covers.js', 'src/renderer/native-covers.css');
 UI_FILES.push('src/renderer/native-player.js', 'src/renderer/native-player.css');

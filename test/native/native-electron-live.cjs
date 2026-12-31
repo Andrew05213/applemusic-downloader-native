@@ -184,6 +184,15 @@ async function main(){
      else assert.equal(current.session.state,'unverified');
      evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(current.runtime);
      evidence.sessionState=current.session.state;
+     evidence.checkpoint='migration';
+     const hint=current.runtime.phase==='ready'?'recommended':'guest_failed';
+     // The API may report the failure before the next desktop state poll.
+     await preparingOwner.waitForFunction(expected=>{
+      const guide=document.getElementById('arm64-migration');
+      return guide && !guide.hidden && guide.dataset.hint===expected &&
+       (expected!=='guest_failed'||guide.open) && guide.textContent.includes('-Setup-arm64.exe');
+     },hint,{polling:100,timeout:15000});
+     evidence.arm64Migration=hint;
      evidence.passed=true;
      return;
     }
@@ -219,6 +228,12 @@ async function main(){
    Object.assign(evidence,offlineStartupState(state,bundle.architecture));
    evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
+   if(switching || process.env.GITHUB_JOB==='woa-x64-guest'){
+    assert.equal(await owner.evaluate(async()=>{
+     const state=await window.nativeDesktop.getState();
+     return !state.arm64Migration && document.getElementById('arm64-migration')?.hidden===true;
+    }),true);
+   }
    if(switching)evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;

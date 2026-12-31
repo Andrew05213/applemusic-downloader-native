@@ -61,6 +61,7 @@ function sessionCopy(value) {
   const region = state === 'authenticated' && /^[a-z]{2}$/.test(value?.region) ? value.region : undefined;
   if (state === 'authenticated' && !region) return { state: 'unverified' };
   const result = { state, ...(region ? { region } : {}), ...(legacyFactor?{code:'native_login_failed'}:codes.has(value?.code) ? { code: value.code } : {}) };
+  if (['recommended', 'guest_failed'].includes(value?.arm64Migration)) result.arm64Migration = value.arm64Migration;
   if (typeof value?.runtimeReady === 'boolean') result.runtimeReady = value.runtimeReady;
   if(diagnosticStages.has(value?.stage))result.stage=value.stage;
   if(value?.diagnostics){const d=value.diagnostics;const lastFailure=diagnosticEvent(d.lastFailure);result.diagnostics={events:Array.isArray(d.events)?d.events.slice(-128).map(diagnosticEvent).filter(Boolean):[],...(lastFailure?.outcome==='failed'?{lastFailure}:{})};}

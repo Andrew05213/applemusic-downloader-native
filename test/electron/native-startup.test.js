@@ -6,9 +6,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { NativeStartupCoordinator } = require('../../electron/native-startup');
 
-function fixture() {
+function fixture(x64OnArm64 = false) {
   let elapsed; let finishes = 0; const changes = []; const cleared = [];
-  const startup = new NativeStartupCoordinator({ onFinish: () => { finishes++; }, onChange: state => changes.push(state), schedule: (fn, ms) => { assert.equal(ms, 90000); elapsed = fn; return 7; }, unschedule: id => cleared.push(id) });
+  const startup = new NativeStartupCoordinator({ x64OnArm64, onFinish: () => { finishes++; }, onChange: state => changes.push(state), schedule: (fn, ms) => { assert.equal(ms, 90000); elapsed = fn; return 7; }, unschedule: id => cleared.push(id) });
   return { startup, changes, cleared, finishCount: () => finishes, timeout: () => elapsed() };
 }
 for (const state of ['authenticated', 'needs_login', 'needs_2fa']) test(`startup reveals the application exactly once for ${state}`, () => {
@@ -47,6 +47,26 @@ test('a concrete version error can replace a generic startup failure', () => {
   f.startup.observe({state:'runtime_unavailable',code:'native_service_version_mismatch'});
   assert.deepEqual(f.changes,[{phase:'failed'},{phase:'failed',reason:'version_mismatch'}]);
 });
+test('WoA startup recommends migration before service readiness and distinguishes repeated guest failures', () => {
+  const f = fixture(true);
+  assert.deepEqual(f.startup.snapshot(),{phase:'loading',arm64Migration:'recommended'});
+  const failure = {state:'runtime_unavailable',stage:'runtime_boot',code:'native_guest_exited'};
+  f.startup.observe(failure);
+  f.startup.observe(failure);
+  assert.equal(f.changes.length,1);
+  assert.equal(f.startup.snapshot().arm64Migration,'guest_failed');
+  f.startup.observe({...failure,stage:'runtime_state',code:'native_state_invalid'});
+  assert.equal(f.startup.snapshot().arm64Migration,'recommended');
+  f.startup.observe({...failure,stage:'desktop_service',code:'native_service_version_mismatch'});
+  assert.equal(f.startup.snapshot().reason,'version_mismatch');
+  f.startup.observe({state:'needs_login'});
+  assert.equal(f.finishCount(),1);
+  assert.deepEqual(f.startup.snapshot(),{phase:'complete'});
+  const native = fixture();
+  native.startup.observe(failure);
+  assert.deepEqual(native.startup.snapshot(),{phase:'failed',reason:'local_service'});
+});
+
 test('startup preload exposes only fixed presentation actions and copies its state', async () => {
   const calls = []; const listeners = new Map(); let exposed;
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../src/preload/native-startup-preload.js'), 'utf8'), { require: name => {
@@ -60,6 +80,12 @@ test('startup preload exposes only fixed presentation actions and copies its sta
   assert.equal(JSON.stringify(value), '{"phase":"failed"}');
   listeners.get('native:startup-state')({}, { phase: 'failed', reason: 'version_mismatch', token: 'SENTINEL' });
   assert.equal(JSON.stringify(value), '{"phase":"failed","reason":"version_mismatch"}');
+  for (const [phase,arm64Migration,expected] of [['loading','recommended','recommended'],
+    ['failed','guest_failed','guest_failed'],['loading','guest_failed'],['failed','SENTINEL']]) {
+    listeners.get('native:startup-state')({}, {phase,arm64Migration,token:'SENTINEL'});
+    assert.equal(value.arm64Migration,expected);
+    assert.doesNotMatch(JSON.stringify(value),/SENTINEL/);
+  }
   await exposed.enter(); await exposed.quit(); await exposed.exportDiagnostics(); unsubscribe();
   assert.deepEqual(calls, [['native:startup-state'], ['native:startup-enter'], ['native:startup-quit'], ['native:startup-export-diagnostics']]);
   assert.equal(listeners.size, 0);
@@ -67,7 +93,7 @@ test('startup preload exposes only fixed presentation actions and copies its sta
 test('startup resources enter the exact native package whitelist', () => {
   const { UI_FILES } = require('../../electron/native-package');
   const config = require('../../electron-builder.native.cjs');
-  for (const file of ['electron/native-startup.js', 'src/preload/native-startup-preload.js', 'src/renderer/native-startup.html', 'src/renderer/native-startup.js', 'src/renderer/native-startup.css']) {
+  for (const file of ['electron/native-startup.js', 'src/preload/native-startup-preload.js', 'src/renderer/native-startup.html', 'src/renderer/native-startup.js', 'src/renderer/native-migration.js', 'src/renderer/native-startup.css']) {
     assert.ok(UI_FILES.includes(file)); assert.ok(config.files.includes(file)); assert.ok(fs.existsSync(path.resolve(__dirname, '../..', file)));
   }
 });
@@ -111,14 +137,14 @@ test('startup defaults to a movable normal window, not fullscreen or frameless',
   assert.doesNotMatch(options, /fullscreen: true|frame: false/);
 });
 
-function mainFixture() {
+function mainFixture(host) {
   const calls = []; const handlers = new Map();
   const window = name => {
     const frame = { url: '' };
     return { isDestroyed: () => false, webContents: { mainFrame: frame, send() {} }, close: () => calls.push(name + '-close'), show: () => calls.push(name + '-show'), focus: () => calls.push(name + '-focus') };
   };
   const boot = window('splash'); const owner = window('main');
-  const context = vm.createContext({ require: name => name === 'electron' ? { app: { whenReady: () => new Promise(() => {}), on() {}, quit: () => calls.push('quit') }, ipcMain: { handle: (name, action) => handlers.set(name, action) } } : require(name), __dirname: path.resolve(__dirname, '../../src/main'), process, console, URL, setInterval, clearInterval, fixtureBoot: boot, fixtureOwner: owner, fixtureCalls: calls });
+  const context = vm.createContext({ require: name => name === 'electron' ? { app: { runningUnderARM64Translation: host?.translated, whenReady: () => new Promise(() => {}), on() {}, quit: () => calls.push('quit') }, ipcMain: { handle: (name, action) => handlers.set(name, action) } } : require(name), __dirname: path.resolve(__dirname, '../../src/main'), process: host ? {platform:'win32',arch:host.arch,argv:[]} : process, console, URL, setInterval, clearInterval, fixtureBoot: boot, fixtureOwner: owner, fixtureCalls: calls });
   vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../src/main/native-main.js'), 'utf8'), context);
   vm.runInContext('startupWindow=fixtureBoot;owner=fixtureOwner;login={observe(){fixtureCalls.push("login");}};startup={snapshot(){return {phase:"loading"}},finish(){fixtureCalls.push("finish")},observe(value){fixtureCalls.push("startup-"+value.state)}};bindIPC();', context);
   boot.webContents.mainFrame.url = vm.runInContext('startupURL', context);
@@ -191,6 +217,24 @@ test('catalog readiness reflects the guest runtime in both initial snapshots and
   }
   assert.deepEqual(published, [false, true, true, false]);
 });
+test('main snapshots and events after early reveal use host identity, never a service-supplied hint', async () => {
+  for (const host of [{arch:'x64',translated:true},{arch:'x64',translated:false},{arch:'arm64',translated:false}]) {
+    const f = mainFixture(host);
+    const read = () => f.handlers.get('native:state')(f.event(f.owner));
+    const published = [];
+    f.owner.webContents.send = (_channel, snapshot) => published.push(snapshot.arm64Migration);
+    const initial = host.translated ? 'recommended' : undefined;
+    assert.equal((await read()).arm64Migration,initial);
+    await vm.runInContext('mainLoaded=Promise.resolve();revealMain()',f.context);
+    vm.runInContext("runtimeFailed({stage:'runtime_boot',code:'native_guest_exited'})",f.context);
+    const failed = host.translated ? 'guest_failed' : undefined;
+    assert.equal((await read()).arm64Migration,failed);
+    vm.runInContext("observe({state:'needs_login',arm64Migration:'guest_failed'})",f.context);
+    assert.equal((await read()).arm64Migration,initial);
+    assert.deepEqual(published,[failed,initial]);
+  }
+});
+
 test('closing during the pending main-page load cannot reveal windows later', async () => {
   const f = mainFixture(); let release;
   f.context.fixtureLoaded = new Promise(resolve => { release = resolve; });

@@ -39,6 +39,43 @@ async function install(page,{session='authenticated',full=false}={}){
   },{preferences,session,full});
   await page.goto(pathToFileURL(path.join(root,'src/renderer/native-index.html')).href);
 }
+test('a late WoA guest failure expands the guide once and recovery keeps the manual migration option',async({page})=>{
+  await install(page,{session:'checking'});
+  const guide=page.locator('#arm64-migration');
+  await expect(guide).toBeHidden();
+  await page.evaluate(()=>window.sessionUpdate({state:'checking',arm64Migration:'recommended'}));
+  await expect(guide.locator('summary')).toBeVisible();
+  await expect(guide.locator('ol')).toBeHidden();
+  const fail=()=>page.evaluate(()=>window.sessionUpdate({state:'runtime_unavailable',stage:'runtime_boot',
+    runtimeReady:false,code:'native_guest_exited',arm64Migration:'guest_failed'}));
+  await fail();
+  await expect(guide.locator('ol')).toBeVisible();
+  await guide.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await fail();
+  await expect(guide.locator('ol')).toBeHidden();
+  await page.evaluate(()=>window.sessionUpdate({state:'needs_login',runtimeReady:true,arm64Migration:'recommended'}));
+  await expect(guide.locator('summary')).toContainText('迁移步骤');
+  await expect(guide).not.toContainText('启动失败');
+  await guide.locator('summary').click();
+  await expect(guide.locator('ol')).toBeVisible();
+  await page.evaluate(()=>window.sessionUpdate({state:'runtime_unavailable',code:'native_guest_exited'}));
+  await expect(guide).toBeHidden();
+});
+
+test('login keeps the specific guest error and points translated users to the main guide',async({page})=>{
+  await page.addInitScript(()=>{
+    window.nativeDesktop={getState:async()=>({state:'runtime_unavailable',code:'native_guest_exited',
+      stage:'runtime_boot',arm64Migration:'guest_failed'}),onSession(fn){window.update=fn;}};
+  });
+  await page.goto(pathToFileURL(path.join(root,'src/renderer/native-login.html')).href);
+  await expect(page.locator('#login-error')).toContainText('运行组件意外退出');
+  await expect(page.locator('#login-error')).toContainText('ARM64 迁移步骤');
+  await expect(page.locator('#login-recheck')).toBeEnabled();
+  await page.evaluate(()=>window.update({state:'runtime_unavailable',code:'native_guest_exited'}));
+  await expect(page.locator('#login-error')).toHaveText('运行组件意外退出。请导出诊断。');
+});
+
 test('native browse, Enter search supersession, settings and queue receipt',async({page})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));await install(page);
   await expect(page.getByText('Fixture Song',{exact:true})).toBeVisible();
