@@ -10,6 +10,7 @@ final class Online: ObservableObject {
                 home.reset()
                 playlists.reset()
             }
+            if oldValue.state != session.state { Task { [weak self] in await self?.loadCapabilities() } }
         }
     }
     @Published private(set) var signing = false
@@ -39,11 +40,15 @@ final class Online: ObservableObject {
     @Published private(set) var capabilitiesError = ""
     @Published private(set) var creating = false
     @Published private(set) var selectedJobID: String?
+    @Published var downloadDraft: CatalogDownloadDraft?
+    @Published private(set) var smokeActionMenu: CatalogKind?
     private var catalogTask: Task<Void, Never>?
     private var interactionTask: Task<Void, Never>?
     private var selectedJobCache: QueueEntry?
     private var smokePreviewJobs: [QueueEntry]?
     private var smokePreviewItems: [JobItem]?
+    private var smokeCatalogActionsReady = false
+    private var capabilitiesGeneration = 0
     private var lastRegion = ""
     private var closed = false
 
@@ -75,6 +80,8 @@ final class Online: ObservableObject {
         catalogTask?.cancel()
         interactionTask?.cancel()
         prompt = nil
+        downloadDraft = nil
+        smokeActionMenu = nil
     }
 
     func observe(_ state: Snapshot.Session) {
@@ -218,17 +225,81 @@ final class Online: ObservableObject {
         jobError = ""
     }
 
+    func catalogDownloadIssue(for item: CatalogItem, quality: String) -> String? {
+        if smokeCatalogActionsReady { return nil }
+        return CatalogActionPolicy.downloadIssue(for: item, sessionState: session.state,
+                                                 capabilities: capabilities, capabilitiesError: capabilitiesError,
+                                                 quality: quality)
+    }
+
+    func catalogDownloadIssue(for quality: String) -> String? {
+        if smokeCatalogActionsReady { return nil }
+        return CatalogActionPolicy.downloadIssue(sessionState: session.state, capabilities: capabilities,
+                                                 capabilitiesError: capabilitiesError, quality: quality)
+    }
+
+    func catalogQualityAvailable(_ quality: String) -> Bool {
+        smokeCatalogActionsReady || CatalogActionPolicy.qualityAvailable(quality, capabilities: capabilities)
+    }
+
+    func canStartCatalogDownload(_ item: CatalogItem) -> Bool {
+        item.downloadable == true && item.link != nil && ["songs", "albums", "playlists"].contains(item.type) &&
+            (smokeCatalogActionsReady || CatalogActionPolicy.anyDownloadAvailable(
+                sessionState: session.state, capabilities: capabilities, capabilitiesError: capabilitiesError))
+    }
+
+    func presentDownload(_ draft: CatalogDownloadDraft) {
+        guard !draft.targets.isEmpty else { return }
+        downloadDraft = draft
+    }
+
+    func dismissDownload() { downloadDraft = nil }
+
+    func installSmokeCatalogActions() {
+        guard CommandLine.arguments.contains("--smoke") else { return }
+        smokeCatalogActionsReady = true
+    }
+
+    func installSmokeActionMenu(_ kind: CatalogKind) {
+        guard CommandLine.arguments.contains("--smoke"), [.albums, .artists, .playlists].contains(kind) else { return }
+        smokeActionMenu = kind
+    }
+
+    func clearSmokeActionMenu() {
+        guard CommandLine.arguments.contains("--smoke") else { return }
+        smokeActionMenu = nil
+    }
+
+    func clearSmokeCatalogActions() {
+        guard CommandLine.arguments.contains("--smoke") else { return }
+        smokeCatalogActionsReady = false
+        downloadDraft = nil
+    }
+
     func loadCapabilities() async {
-        guard !closed, !capabilitiesLoading else { return }
+        guard !closed else { return }
+        capabilitiesGeneration += 1
+        guard !capabilitiesLoading else { return }
         capabilitiesLoading = true
         defer { capabilitiesLoading = false }
-        do {
-            let result = try await api.capabilities()
-            guard !closed, !Task.isCancelled else { return }
-            capabilities = result
-            capabilitiesError = ""
-        } catch {
-            if !Task.isCancelled { capabilitiesError = "下载能力刷新失败，请检查本地服务" }
+        var generation = capabilitiesGeneration
+        while !closed, !Task.isCancelled {
+            do {
+                let result = try await api.capabilities()
+                guard !closed, !Task.isCancelled else { return }
+                if generation == capabilitiesGeneration {
+                    capabilities = result
+                    capabilitiesError = ""
+                    return
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if generation == capabilitiesGeneration {
+                    capabilitiesError = "下载能力刷新失败，请检查本地服务"
+                    return
+                }
+            }
+            generation = capabilitiesGeneration
         }
     }
 
@@ -242,6 +313,13 @@ final class Online: ObservableObject {
             return "所选音质暂不可用，请先完成登录或配置所需凭据"
         }
         return nil
+    }
+
+    private func applyCreated(_ created: [QueueEntry]) {
+        let ids = Set(created.map(\.id))
+        jobs = created + jobs.filter { !ids.contains($0.id) }
+        jobsRead = true
+        jobError = ""
     }
 
     func create(_ request: CreateJobRequest) async throws -> Int {
@@ -259,10 +337,38 @@ final class Online: ObservableObject {
         guard let created = result.jobs, !created.isEmpty else {
             throw ProbeError("未收到完整的任务确认，请刷新任务列表")
         }
-        let ids = Set(created.map(\.id))
-        jobs = created + jobs.filter { !ids.contains($0.id) }
-        jobsRead = true
-        jobError = ""
+        applyCreated(created)
+        return created.count
+    }
+
+    func createCatalogJobs(draft: CatalogDownloadDraft, quality: String, existingPolicy: String) async throws -> Int {
+        guard !closed else { throw ProbeError("本地服务已停止，请重新连接后再试") }
+        guard !creating else { throw ProbeError("已有任务正在提交，请稍候") }
+        guard !CommandLine.arguments.contains("--smoke") else {
+            throw ProbeError("自动验收不会创建真实下载任务")
+        }
+        guard !draft.targets.isEmpty, draft.targets.count <= 100 else { throw ProbeError("请选择 1 至 100 首曲目") }
+        if let issue = CatalogActionPolicy.downloadIssue(sessionState: session.state, capabilities: capabilities,
+                                                         capabilitiesError: capabilitiesError, quality: quality) {
+            throw ProbeError(issue)
+        }
+        creating = true
+        defer { creating = false }
+        var urls = [String](), titles = [String]()
+        for target in draft.targets {
+            let resolved = try await api.resolveDownload(target.url)
+            urls.append(resolved.url)
+            titles.append(target.title)
+        }
+        let request = CreateJobRequest(urls: urls, titles: titles, quality: quality, existingPolicy: existingPolicy)
+        if let issue = request.validationMessage { throw ProbeError(issue) }
+        let result = try await api.createJobs(request)
+        guard !closed else { throw ProbeError("连接已断开，请重新连接后刷新队列核对任务") }
+        guard let created = result.jobs, created.count == urls.count,
+              zip(created, urls).allSatisfy({ pair in !pair.0.id.isEmpty && pair.0.url == pair.1 }) else {
+            throw ProbeError("未收到完整的任务确认，请刷新任务列表")
+        }
+        applyCreated(created)
         return created.count
     }
 

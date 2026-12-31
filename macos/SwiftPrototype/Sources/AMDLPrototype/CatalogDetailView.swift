@@ -38,9 +38,12 @@ struct CatalogDetailView: View {
     @ObservedObject var reader: CatalogReader
     @ObservedObject var library: Library
     @ObservedObject var player: Player
-    let api: DesktopAPI
+    @ObservedObject var online: Online
+    @EnvironmentObject private var settings: PreferencesStore
     @State private var expanded = false
     @State private var info = false
+    @State private var selectingTracks = false
+    @State private var selectedTracks = Set<Int>()
 
     var body: some View {
         Group {
@@ -68,9 +71,15 @@ struct CatalogDetailView: View {
                         if page.next == nil, let id = page.resource.artistId,
                            CatalogKind.artists.accepts(id), destination.kind == .albums || destination.kind == .songs {
                             RelatedAlbums(artistID: id, item: page.resource, region: destination.region,
-                                          api: api, library: library)
+                                          api: online.api, library: library)
                         }
                     }.padding(.bottom, 18)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if online.smokeActionMenu == destination.kind {
+                        smokeActionPanel(page)
+                            .padding(.top, 6).padding(.trailing, 8)
+                    }
                 }
             } else if reader.target == destination && !reader.issue.isEmpty && !reader.loading {
                 retry
@@ -79,7 +88,7 @@ struct CatalogDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: destination) { await reader.load(destination, api: api) }
+        .task(id: destination) { await reader.load(destination, api: online.api) }
     }
 
     private var progress: some View {
@@ -95,15 +104,62 @@ struct CatalogDetailView: View {
     }
 
     private func load(more: Bool) {
-        Task { await reader.load(destination, api: api, more: more, refresh: !more) }
+        Task { await reader.load(destination, api: online.api, more: more, refresh: !more) }
     }
 
-    private func start(_ songs: [CatalogItem], at index: Int? = nil) {
-        let clips = songs.enumerated().compactMap { $0.element.previewSong(index: $0.offset) }
-        if let index, let selected = songs[index].previewSong(index: index) {
-            if selected.id == library.current.id { library.toggle() }
-            else { library.select(selected, list: clips) }
-        } else if let first = clips.first { library.select(first, list: clips) }
+    private var authenticated: Bool { online.session.state == "authenticated" }
+    private var preferredQuality: String {
+        DownloadChoice.nativeQualities.first(where: { online.catalogQualityAvailable($0.id) })?.id ?? settings.saved.quality
+    }
+
+    private func canPlay(_ item: CatalogItem) -> Bool {
+        CatalogActionPolicy.canPlay(item, sessionState: online.session.state)
+    }
+
+    private func playHelp(_ item: CatalogItem) -> String {
+        if canPlay(item) { return CatalogActionPolicy.canPlayFull(item, sessionState: online.session.state) ? "播放完整歌曲" : "播放公开试听" }
+        if CatalogActionPolicy.canPlayFull(item, sessionState: "authenticated") { return "请先登录后播放完整歌曲" }
+        if !(item.unavailableReason ?? "").isEmpty { return "此歌曲在当前地区不可用" }
+        return "此歌曲没有可用的播放资源"
+    }
+
+    private func play(_ items: [CatalogItem], at index: Int? = nil, shuffled: Bool = false) {
+        library.playCatalog(items, startingAt: index, region: destination.region, api: online.api,
+                            allowFullPlayback: authenticated, shuffled: shuffled)
+    }
+
+    private func song(_ item: CatalogItem, index: Int = 0) -> Song? {
+        item.catalogSong(index: index, region: destination.region)
+    }
+
+    private func queueNext(_ item: CatalogItem, index: Int = 0) {
+        guard let song = song(item, index: index), canPlay(item) else { return }
+        library.playNext(song, api: online.api, allowFullPlayback: authenticated)
+    }
+
+    private func addToQueue(_ item: CatalogItem, index: Int = 0) {
+        guard let song = song(item, index: index), canPlay(item) else { return }
+        library.appendToQueue(song, api: online.api, allowFullPlayback: authenticated)
+    }
+
+    private func isCurrent(_ item: CatalogItem) -> Bool {
+        library.current.catalogID == item.id &&
+            (library.current.authorizedTrack?.region ?? library.current.catalogRegion) == destination.region
+    }
+
+    private func wholeDownload(_ item: CatalogItem) {
+        guard let draft = CatalogDownloadDraft.whole(item) else { return }
+        online.presentDownload(draft)
+    }
+
+    private func singleDownload(_ item: CatalogItem, index: Int) {
+        guard let target = CatalogDownloadTarget(item: item, key: "\(destination.id)-\(index)-\(item.id)") else { return }
+        online.presentDownload(CatalogDownloadDraft(heading: "下载单曲", detail: item.title, targets: [target]))
+    }
+
+    private func downloadHelp(_ item: CatalogItem) -> String {
+        if online.canStartCatalogDownload(item) { return "选择音质和已有文件策略" }
+        return online.catalogDownloadIssue(for: item, quality: preferredQuality) ?? "此内容不可下载"
     }
 
     private func summary(_ page: CatalogPage) -> String {
@@ -115,9 +171,7 @@ struct CatalogDetailView: View {
         if let genre = item.genres?.first { parts.append(genre) }
         if item.audioVariants?.contains("hi-res-lossless") == true { parts.append("高解析度无损") }
         else if item.audioVariants?.contains("lossless") == true { parts.append("无损") }
-        if item.audioVariants?.contains(where: { $0 == "dolby-atmos" || $0 == "atmos" }) == true {
-            parts.append("Dolby Atmos")
-        }
+        if item.audioVariants?.contains(where: { $0 == "dolby-atmos" || $0 == "atmos" }) == true { parts.append("Dolby Atmos") }
         if item.contentRating == "explicit" { parts.append("E") }
         return parts.joined(separator: " · ")
     }
@@ -153,32 +207,7 @@ struct CatalogDetailView: View {
                 Text(item.title).font(.system(size: 30, weight: .bold))
                     .lineLimit(2).minimumScaleFactor(0.82).help(item.title)
                 credits(item)
-                HStack(spacing: 12) {
-                    if destination.kind != .videos {
-                        Button { start(page.tracks) } label: {
-                            Label("试听", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
-                                .padding(.horizontal, 10)
-                        }.buttonStyle(.borderedProminent).tint(Color.rose)
-                            .disabled(!page.tracks.contains { $0.clip != nil })
-                    }
-                    if let url = item.link {
-                        Link(destination: url) { Label("Apple Music", systemImage: "arrow.up.right") }
-                            .buttonStyle(.bordered).tint(.white)
-                    }
-                    Button { info.toggle() } label: {
-                        Label("详情", systemImage: "info.circle").labelStyle(.iconOnly).font(.system(size: 18))
-                    }.buttonStyle(.plain).help("作品信息").popover(isPresented: $info) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(item.title).font(.title2.bold())
-                                Text(summary(page))
-                                if let description = item.description { Text(description) }
-                                if let label = item.recordLabel { Text(label) }
-                                if let copyright = item.copyright { Text(copyright).foregroundStyle(.secondary) }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(20).textSelection(.enabled)
-                        }.frame(width: 360, height: 235).foregroundStyle(.primary)
-                    }
-                }.controlSize(.large).padding(.top, 9)
+                releaseActions(page)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(.white).padding(22)
@@ -193,6 +222,82 @@ struct CatalogDetailView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .environment(\.colorScheme, .dark)
+    }
+
+    private func releaseActions(_ page: CatalogPage) -> some View {
+        let item = page.resource
+        let playable = page.tracks.contains(where: canPlay)
+        let downloadable = online.canStartCatalogDownload(item)
+        let downloadLabel = destination.kind == .albums ? "下载整张专辑" :
+            (destination.kind == .playlists ? "下载整个歌单" : "下载歌曲")
+        return HStack(spacing: 10) {
+            if destination.kind != .videos {
+                Button { play(page.tracks) } label: {
+                    Label("播放", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 10)
+                }.buttonStyle(.borderedProminent).tint(Color.rose)
+                    .disabled(!playable).help(playable ? "按原顺序播放" : "暂无可用播放资源")
+                Button { play(page.tracks, shuffled: true) } label: { Image(systemName: "shuffle") }
+                    .buttonStyle(.plain).font(.system(size: 17, weight: .semibold)).frame(width: 30, height: 30)
+                    .disabled(!playable).help("随机播放").accessibilityLabel("随机播放")
+            }
+            Button { wholeDownload(item) } label: { Image(systemName: "arrow.down.circle") }
+                .buttonStyle(.plain).font(.system(size: 18, weight: .medium)).frame(width: 30, height: 30)
+                .disabled(!downloadable).help(downloadHelp(item))
+                .accessibilityLabel(downloadLabel)
+            if let url = item.link {
+                Link(destination: url) { Label("Apple Music", systemImage: "arrow.up.right") }
+                    .buttonStyle(.bordered).tint(.white)
+            }
+            Button { info.toggle() } label: { Image(systemName: "info.circle").font(.system(size: 18)) }
+                .buttonStyle(.plain).help("作品信息").popover(isPresented: $info) { infoPopover(item, page: page) }
+            collectionMenu(page)
+        }.controlSize(.large).padding(.top, 7)
+    }
+
+    private func infoPopover(_ item: CatalogItem, page: CatalogPage) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(item.title).font(.title2.bold())
+                Text(summary(page))
+                if let description = item.description { Text(description) }
+                if let label = item.recordLabel { Text(label) }
+                if let copyright = item.copyright { Text(copyright).foregroundStyle(.secondary) }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(20).textSelection(.enabled)
+        }.frame(width: 360, height: 235).foregroundStyle(.primary)
+    }
+
+    private func collectionMenu(_ page: CatalogPage) -> some View {
+        let item = page.resource
+        let playable = page.tracks.contains(where: canPlay)
+        let downloadable = page.tracks.contains(where: { $0.downloadable == true && $0.link != nil }) &&
+            online.canStartCatalogDownload(item)
+        let collection = destination.kind == .albums || destination.kind == .playlists
+        let downloadLabel = destination.kind == .albums ? "下载整张专辑…" :
+            (destination.kind == .playlists ? "下载整个歌单…" : "下载歌曲…")
+        return Menu {
+            Button { play(page.tracks) } label: { Label("按顺序播放", systemImage: "play.fill") }
+                .disabled(!playable)
+            Button { play(page.tracks, shuffled: true) } label: { Label("随机播放", systemImage: "shuffle") }
+                .disabled(!playable)
+            Divider()
+            Button { wholeDownload(item) } label: {
+                Label(downloadLabel, systemImage: "arrow.down.circle")
+            }.disabled(!downloadable)
+            if collection {
+                Button { selectingTracks = true; selectedTracks.removeAll() } label: {
+                    Label("选择曲目…", systemImage: "checklist")
+                }.disabled(!downloadable)
+            }
+            if let url = item.link {
+                Divider()
+                Link(destination: url) { Label("在 Apple Music 打开", systemImage: "arrow.up.right.square") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("更多操作").accessibilityLabel("详情页操作菜单")
     }
 
     @ViewBuilder private func credits(_ item: CatalogItem) -> some View {
@@ -219,6 +324,7 @@ struct CatalogDetailView: View {
         let playlist = destination.kind == .playlists
         let multiDisc = list.contains { ($0.discNumber ?? 1) > 1 }
         return LazyVStack(spacing: 0) {
+            if selectingTracks { selectionBar(page) }
             ForEach(Array(list.enumerated()), id: \.offset) { index, song in
                 if !playlist && multiDisc && (index == 0 || list[index - 1].discNumber != song.discNumber) {
                     Text("光盘 \(song.discNumber ?? 1)").font(.system(size: 17, weight: .semibold))
@@ -229,15 +335,70 @@ struct CatalogDetailView: View {
         }
     }
 
-    private func row(_ song: CatalogItem, index: Int, list: [CatalogItem], cover: Bool) -> some View {
-        let active = song.clip == library.current.id
-        let number = cover ? index + 1 : song.trackNumber ?? index + 1
+    private func selectionBar(_ page: CatalogPage) -> some View {
+        let allowed = page.tracks.indices.filter { isDownloadable(page.tracks[$0]) }
+        let ready = allowed.contains { online.canStartCatalogDownload(page.tracks[$0]) }
         return HStack(spacing: 10) {
-            Button { start(list, at: index) } label: {
+            Text(selectedTracks.count >= 100 ? "已选 100 首（上限）" : "已选 \(selectedTracks.count) 首")
+                .font(.system(size: 13, weight: .semibold))
+            Spacer()
+            Button(allowed.count > 100 ? "全选前 100 首" : "全选") { selectedTracks.formUnion(allowed.prefix(100)) }
+                .disabled(allowed.isEmpty)
+            Button("取消选择") { selectingTracks = false; selectedTracks.removeAll() }
+            Button("下载已选…") { downloadSelected(page) }
+                .buttonStyle(.borderedProminent).tint(Color.rose)
+                .disabled(selectedTracks.isEmpty || !ready)
+        }.controlSize(.small).padding(.horizontal, 9).padding(.vertical, 6)
+            .background(Color.rose.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.bottom, 4)
+    }
+
+    private func isDownloadable(_ item: CatalogItem) -> Bool {
+        item.downloadable == true && item.link != nil && ["songs", "albums", "playlists"].contains(item.type)
+    }
+
+    private func downloadSelected(_ page: CatalogPage) {
+        let targets = selectedTracks.sorted().compactMap { index -> CatalogDownloadTarget? in
+            guard page.tracks.indices.contains(index), isDownloadable(page.tracks[index]) else { return nil }
+            let item = page.tracks[index]
+            return CatalogDownloadTarget(item: item, key: "\(destination.id)-\(index)-\(item.id)")
+        }
+        guard !targets.isEmpty else { return }
+        online.presentDownload(CatalogDownloadDraft(heading: "下载所选曲目",
+                                                    detail: "\(page.resource.title) · \(targets.count) 首", targets: targets))
+        selectingTracks = false
+        selectedTracks.removeAll()
+    }
+
+    private func row(_ song: CatalogItem, index: Int, list: [CatalogItem], cover: Bool) -> some View {
+        let active = isCurrent(song)
+        let number = cover ? index + 1 : song.trackNumber ?? index + 1
+        let playable = canPlay(song)
+        let downloadable = isDownloadable(song)
+        let chosen = selectedTracks.contains(index)
+        let rowEnabled = selectingTracks ? downloadable : playable
+        return HStack(spacing: 8) {
+            Button {
+                if selectingTracks {
+                    guard downloadable else { return }
+                    if selectedTracks.contains(index) { selectedTracks.remove(index) }
+                    else if selectedTracks.count < 100 { selectedTracks.insert(index) }
+                } else if active {
+                    library.toggle()
+                } else {
+                    play(list, at: index)
+                }
+            } label: {
                 HStack(spacing: 12) {
                     Group {
-                        if active { Image(systemName: "waveform").foregroundStyle(Color.rose) }
-                        else { Text("\(number)").monospacedDigit().foregroundStyle(.secondary) }
+                        if selectingTracks {
+                            Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(chosen ? Color.rose : Color.secondary)
+                        } else if active {
+                            Image(systemName: "waveform").foregroundStyle(Color.rose)
+                        } else {
+                            Text("\(number)").monospacedDigit().foregroundStyle(.secondary)
+                        }
                     }.frame(width: 30)
                     if cover {
                         Artwork(url: song.image).frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 6))
@@ -252,25 +413,51 @@ struct CatalogDetailView: View {
                     if let duration = song.duration {
                         Text(clockText(Double(duration) / 1000)).monospacedDigit().foregroundStyle(.secondary)
                     }
-                    Image(systemName: song.clip == nil ? "minus" : active && player.playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13)).foregroundStyle(song.clip == nil ? Color.secondary : Color.rose)
-                        .frame(width: 24)
+                    if !selectingTracks {
+                        Image(systemName: active && player.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(playable ? Color.rose : Color.secondary).frame(width: 24)
+                    }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(song.clip == nil)
-                .help(song.title + (song.clip == nil ? " · 暂无试听" : " · 试听"))
-            if destination.kind != .songs && song.kind == .songs {
-                Button { library.openCatalog(.songs, id: song.id) } label: {
-                    Image(systemName: "info.circle")
-                }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情")
-            }
-            if let url = song.link {
-                Link(destination: url) {
-                    Label("在 Apple Music 打开", systemImage: "arrow.up.right.square").labelStyle(.iconOnly)
-                }.buttonStyle(.plain).foregroundStyle(.secondary).help("在 Apple Music 打开")
+            }.buttonStyle(.plain).disabled(!rowEnabled)
+                .help(selectingTracks ? (downloadable ? "选择或取消" : "此曲目不可下载") : playHelp(song))
+            if !selectingTracks {
+                if destination.kind != .songs && song.kind == .songs {
+                    Button { library.openCatalog(.songs, id: song.id) } label: {
+                        Image(systemName: "info.circle").font(.system(size: 15))
+                            .frame(width: 24, height: 30).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情")
+                }
+                Button { singleDownload(song, index: index) } label: {
+                    Image(systemName: "arrow.down.circle").font(.system(size: 17))
+                        .frame(width: 28, height: 30).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(online.canStartCatalogDownload(song) ? Color.rose : Color.secondary)
+                    .disabled(!online.canStartCatalogDownload(song)).help(downloadHelp(song))
+                    .accessibilityLabel("下载 \(song.title)")
+                trackMenu(song, index: index, list: list)
             }
         }
         .padding(.horizontal, 9).frame(height: cover ? 54 : 44)
         .background(Color.primary.opacity(index.isMultiple(of: 2) ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func trackMenu(_ song: CatalogItem, index: Int, list: [CatalogItem]) -> some View {
+        let playable = canPlay(song), downloadable = online.canStartCatalogDownload(song)
+        return Menu {
+            Button { play(list, at: index) } label: { Label("播放", systemImage: "play.fill") }.disabled(!playable)
+            Button { queueNext(song, index: index) } label: { Label("下一首播放", systemImage: "forward.end") }.disabled(!playable)
+            Button { addToQueue(song, index: index) } label: { Label("添加到播放队列", systemImage: "text.badge.plus") }.disabled(!playable)
+            Divider()
+            Button { singleDownload(song, index: index) } label: { Label("下载…", systemImage: "arrow.down.circle") }
+                .disabled(!downloadable)
+            if let url = song.link {
+                Divider()
+                Link(destination: url) { Label("在 Apple Music 打开", systemImage: "arrow.up.right.square") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 26, height: 30).contentShape(Rectangle())
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().foregroundStyle(.secondary)
+            .help("单曲操作").accessibilityLabel("\(song.title) 操作菜单")
     }
 
     @ViewBuilder private func artist(_ page: CatalogPage) -> some View {
@@ -280,15 +467,7 @@ struct CatalogDetailView: View {
                 .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
             VStack(alignment: .leading, spacing: 10) {
                 Text(item.title).font(.system(size: 32, weight: .bold)).lineLimit(2)
-                HStack(spacing: 14) {
-                    if page.hits.contains(where: { $0.clip != nil }) {
-                        Button { start(page.hits) } label: { Label("试听热门歌曲", systemImage: "play.fill") }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
-                    }
-                    if let url = item.link {
-                        Link(destination: url) { Label("Apple Music", systemImage: "arrow.up.right") }
-                    }
-                }
+                artistActions(page)
             }
             Spacer()
         }.padding(18).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
@@ -296,7 +475,7 @@ struct CatalogDetailView: View {
         if page.latest != nil || !page.hits.isEmpty {
             HStack(alignment: .top, spacing: 25) {
                 if let latest = page.latest {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 9) {
                         Text("最新发布").font(.system(size: 20, weight: .bold))
                         Button { library.openCatalog(.albums, id: latest.id) } label: {
                             VStack(alignment: .leading, spacing: 7) {
@@ -307,6 +486,9 @@ struct CatalogDetailView: View {
                                 Text(latest.title).font(.system(size: 15, weight: .medium)).lineLimit(2)
                             }.frame(width: 168, alignment: .leading)
                         }.buttonStyle(.plain).help(latest.title)
+                        Button { wholeDownload(latest) } label: { Label("下载专辑", systemImage: "arrow.down.circle") }
+                            .buttonStyle(.plain).foregroundStyle(online.canStartCatalogDownload(latest) ? Color.rose : Color.secondary)
+                            .disabled(!online.canStartCatalogDownload(latest)).help(downloadHelp(latest))
                     }
                 }
                 if !page.hits.isEmpty {
@@ -332,6 +514,107 @@ struct CatalogDetailView: View {
         } else if page.latest == nil && page.hits.isEmpty {
             ContentUnavailableView("暂无作品", systemImage: "music.note")
         }
+    }
+
+    private func artistActions(_ page: CatalogPage) -> some View {
+        let playable = page.hits.contains(where: canPlay)
+        let downloadable = page.hits.contains { isDownloadable($0) } &&
+            page.hits.contains { online.canStartCatalogDownload($0) }
+        return HStack(spacing: 10) {
+            if !page.hits.isEmpty {
+                Button { play(page.hits) } label: { Label("播放热门歌曲", systemImage: "play.fill") }
+                    .buttonStyle(.borderedProminent).disabled(!playable)
+                    .help(playable ? "播放热门歌曲" : "请先登录或检查播放权限")
+                Button { play(page.hits, shuffled: true) } label: { Image(systemName: "shuffle") }
+                    .buttonStyle(.plain).font(.system(size: 17, weight: .semibold)).frame(width: 30, height: 30)
+                    .disabled(!playable).help("随机播放热门歌曲").accessibilityLabel("随机播放热门歌曲")
+                Button { downloadHits(page) } label: { Image(systemName: "arrow.down.circle") }
+                    .buttonStyle(.plain).font(.system(size: 18)).frame(width: 30, height: 30)
+                    .disabled(!downloadable).help(downloadable ? "下载热门歌曲" : "当前无法下载热门歌曲")
+                    .accessibilityLabel("下载热门歌曲")
+            }
+            if let url = page.resource.link {
+                Link(destination: url) { Label("Apple Music", systemImage: "arrow.up.right") }
+            }
+            artistMenu(page)
+        }.controlSize(.large)
+    }
+
+    private func artistMenu(_ page: CatalogPage) -> some View {
+        let playable = page.hits.contains(where: canPlay)
+        let downloadable = page.hits.contains { isDownloadable($0) } && page.hits.contains { online.canStartCatalogDownload($0) }
+        return Menu {
+            Button { play(page.hits) } label: { Label("播放热门歌曲", systemImage: "play.fill") }.disabled(!playable)
+            Button { play(page.hits, shuffled: true) } label: { Label("随机播放", systemImage: "shuffle") }.disabled(!playable)
+            Divider()
+            Button { downloadHits(page) } label: { Label("下载热门歌曲…", systemImage: "arrow.down.circle") }.disabled(!downloadable)
+            if let url = page.resource.link {
+                Divider()
+                Link(destination: url) { Label("在 Apple Music 打开", systemImage: "arrow.up.right.square") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).frame(width: 30, height: 30)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("歌手页操作菜单")
+            .accessibilityLabel("歌手页操作菜单")
+    }
+
+    private func downloadHits(_ page: CatalogPage) {
+        let targets = page.hits.enumerated().compactMap { index, item -> CatalogDownloadTarget? in
+            guard isDownloadable(item) else { return nil }
+            return CatalogDownloadTarget(item: item, key: "artist-\(destination.id)-\(index)-\(item.id)")
+        }
+        guard !targets.isEmpty else { return }
+        online.presentDownload(CatalogDownloadDraft(heading: "下载热门歌曲",
+                                                    detail: "\(page.resource.title) · \(targets.count) 首", targets: targets))
+    }
+
+    private func smokeActionPanel(_ page: CatalogPage) -> some View {
+        let item = page.resource
+        let playable = destination.kind == .artists ? page.hits.contains(where: canPlay) : page.tracks.contains(where: canPlay)
+        let downloadable = destination.kind == .artists
+            ? page.hits.contains(where: isDownloadable) && page.hits.contains(where: { online.canStartCatalogDownload($0) })
+            : online.canStartCatalogDownload(item)
+        return VStack(alignment: .leading, spacing: 2) {
+            if destination.kind == .artists {
+                smokeMenuButton("播放热门歌曲", "play.fill", disabled: !playable) { play(page.hits) }
+                smokeMenuButton("随机播放", "shuffle", disabled: !playable) { play(page.hits, shuffled: true) }
+                Divider().padding(.vertical, 3)
+                smokeMenuButton("下载热门歌曲…", "arrow.down.circle", disabled: !downloadable) { downloadHits(page) }
+            } else {
+                let album = destination.kind == .albums
+                smokeMenuButton("按顺序播放", "play.fill", disabled: !playable) { play(page.tracks) }
+                smokeMenuButton("随机播放", "shuffle", disabled: !playable) { play(page.tracks, shuffled: true) }
+                Divider().padding(.vertical, 3)
+                smokeMenuButton(album ? "下载整张专辑…" : "下载整个歌单…", "arrow.down.circle", disabled: !downloadable) {
+                    wholeDownload(item)
+                }
+                smokeMenuButton("选择曲目…", "checklist", disabled: !downloadable) {
+                    selectingTracks = true; selectedTracks.removeAll()
+                }
+            }
+            if let url = item.link {
+                Divider().padding(.vertical, 3)
+                Link(destination: url) {
+                    Label("在 Apple Music 打开", systemImage: "arrow.up.right.square")
+                        .font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8).frame(height: 28)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(5).frame(width: 232)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.14)))
+        .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
+        .accessibilityElement(children: .contain).accessibilityLabel("展开的操作菜单")
+    }
+
+    private func smokeMenuButton(_ title: String, _ symbol: String, disabled: Bool,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: 13))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(disabled)
     }
 }
 

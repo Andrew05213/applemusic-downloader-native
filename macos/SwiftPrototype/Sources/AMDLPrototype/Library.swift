@@ -35,8 +35,21 @@ struct Song: Identifiable, Equatable {
     var image: URL? = nil
     var catalogID: String? = nil
     var catalogRegion: String? = nil
-    var isPreview: Bool { !id.isFileURL }
-    var credit: String { isPreview ? (artist ?? "") + " · 试听" : (local ? "本地文件" : "林间回声") }
+    var authorizedTrack: AuthorizedTrack? = nil
+    var isPreview: Bool { authorizedTrack == nil && !id.isFileURL }
+    var credit: String {
+        if authorizedTrack != nil {
+            let performer = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return performer.isEmpty ? "完整播放" : performer + " · 完整播放"
+        }
+        return isPreview ? (artist ?? "") + " · 试听" : (local ? "本地文件" : "林间回声")
+    }
+
+    func transportCredit(mode: String) -> String {
+        guard let authorizedTrack else { return credit }
+        let performer = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return performer.isEmpty ? mode : performer + " · " + mode
+    }
 
     static func studies(at folder: URL) -> [Song] {
         let names = ["第一束光", "在海风里", "夏至 · Solstice", "逆光航线", "橙色地平线", "余晖"]
@@ -47,6 +60,40 @@ struct Song: Identifiable, Equatable {
             return Song(id: dir, title: names[index], style: styles[index],
                         cover: index, local: false, duration: duration)
         }
+    }
+}
+
+extension CatalogItem {
+    func catalogSong(index: Int, region: String) -> Song? {
+        guard type == "songs", CatalogKind.songs.accepts(id),
+              (unavailableReason ?? "").isEmpty,
+              region.range(of: #"^[a-z]{2}\z"#, options: .regularExpression) != nil else { return nil }
+        let identity = link ?? URL(string: "amdl-catalog://song/\(region)/\(id)")!
+        return Song(id: identity, title: title, style: albumTitle ?? "Apple Music", cover: index % 5,
+                    local: false, duration: Double(duration ?? 0) / 1000, artist: artist, image: image,
+                    catalogID: id, catalogRegion: region,
+                    authorizedTrack: AuthorizedTrack(id: id, region: region, preview: clip))
+    }
+}
+
+struct CatalogPlaylistPlan {
+    var songs: [Song]
+    var start: Int
+}
+
+enum CatalogPlaylistBuilder {
+    static func ordered(_ items: [CatalogItem], startingAt: Int? = nil, region: String,
+                        allowFullPlayback: Bool) -> CatalogPlaylistPlan {
+        var songs = [Song]()
+        var start = 0
+        let requested = startingAt ?? 0
+        for (index, item) in items.enumerated() {
+            guard let song = item.catalogSong(index: index, region: region),
+                  allowFullPlayback || item.clip != nil else { continue }
+            if index == requested { start = songs.count }
+            songs.append(song)
+        }
+        return CatalogPlaylistPlan(songs: songs, start: songs.isEmpty ? 0 : min(start, songs.count - 1))
     }
 }
 
@@ -130,6 +177,9 @@ final class Library: ObservableObject {
     @Published private(set) var queue = [Song]()
     private let player: Player
     private let silent: Bool
+    private var catalogAPI: DesktopAPI?
+    private var allowAuthorizedPlayback = false
+    private var queuePosition = 0
 
     init(player: Player, folder: URL, silent: Bool) {
         let songs = Song.studies(at: folder)
@@ -138,6 +188,7 @@ final class Library: ObservableObject {
         tracks = songs
         current = songs[0]
         queue = songs
+        queuePosition = 0
     }
 
     var visible: [Song] {
@@ -159,12 +210,55 @@ final class Library: ObservableObject {
     }
 
     func select(_ song: Song, list: [Song], play: Bool = true) {
-        if song.isPreview {
+        catalogAPI = nil
+        allowAuthorizedPlayback = false
+        loadSelection(song, list: list, play: play, at: list.firstIndex(of: song) ?? 0)
+    }
+
+    func playCatalog(_ items: [CatalogItem], startingAt: Int? = nil, region: String,
+                     api: DesktopAPI, allowFullPlayback: Bool, shuffled: Bool = false) {
+        var plan = CatalogPlaylistBuilder.ordered(items, startingAt: startingAt, region: region,
+                                                  allowFullPlayback: allowFullPlayback)
+        guard !plan.songs.isEmpty else { return }
+        catalogAPI = api
+        allowAuthorizedPlayback = allowFullPlayback
+        if shuffled {
+            plan.songs.shuffle()
+            plan.start = 0
+        }
+        loadSelection(plan.songs[plan.start], list: plan.songs, play: true, at: plan.start)
+    }
+
+    func playNext(_ song: Song, api: DesktopAPI, allowFullPlayback: Bool) {
+        catalogAPI = api
+        allowAuthorizedPlayback = allowFullPlayback
+        guard !queue.isEmpty else {
+            queue = [song]
+            queuePosition = 0
+            return
+        }
+        queue.insert(song, at: min(queue.count, queuePosition + 1))
+    }
+
+    func appendToQueue(_ song: Song, api: DesktopAPI, allowFullPlayback: Bool) {
+        catalogAPI = api
+        allowAuthorizedPlayback = allowFullPlayback
+        queue.append(song)
+    }
+
+    private func loadSelection(_ song: Song, list: [Song], play: Bool, at position: Int) {
+        if song.authorizedTrack == nil, song.isPreview {
             guard CatalogItem.checked(song.id.absoluteString, as: .preview) != nil else { return }
         }
         current = song
         queue = list
-        player.load(song.id, silent: silent, file: song.local || song.isPreview, autoplay: play)
+        queuePosition = max(0, min(position, max(0, list.count - 1)))
+        if let track = song.authorizedTrack {
+            player.loadCatalog(id: track.id, region: track.region, preview: track.preview,
+                               api: allowAuthorizedPlayback ? catalogAPI : nil, silent: silent, autoplay: play)
+        } else {
+            player.load(song.id, silent: silent, file: song.local || song.isPreview, autoplay: play)
+        }
     }
 
     func resume(in list: [Song]) {
@@ -173,23 +267,24 @@ final class Library: ObservableObject {
     }
 
     func toggle() {
-        if player.failure != nil { select(current, list: queue) }
+        if player.failure != nil { loadSelection(current, list: queue, play: true, at: queuePosition) }
         else if player.playing { player.pause() }
         else { player.play() }
     }
 
     func recordPlay() {
-        guard !current.isPreview else { return }
+        guard !current.isPreview, current.authorizedTrack == nil || player.mode == "完整播放" else { return }
         history.removeAll { $0.id == current.id }
         history.insert(current, at: 0)
     }
 
     func move(_ direction: Int, automatic: Bool = false) {
         if automatic && repeatOne { player.play(); return }
-        guard let index = queue.firstIndex(of: current), !queue.isEmpty else { return }
-        if automatic && index == queue.count - 1 { return }
-        let next = (index + direction + queue.count) % queue.count
-        select(queue[next], list: queue)
+        guard !queue.isEmpty else { return }
+        let next = min(queue.count - 1, max(0, queuePosition))
+        if automatic && next == queue.count - 1 { return }
+        let destination = (next + direction + queue.count) % queue.count
+        loadSelection(queue[destination], list: queue, play: true, at: destination)
     }
 
     func openFiles() {

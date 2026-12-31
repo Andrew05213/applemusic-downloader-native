@@ -57,7 +57,7 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-artist","catalog-playlist","catalog-home","catalog-all","catalog-song"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song"]
           assert all(report['online']['catalogDetails'][kind] > 0 for kind in ('albums', 'artists', 'playlists'))
           browse = report['online']['browse']
           assert browse['home'] > 0 and browse['discover'] > 0 and browse['best'] > 0
@@ -66,6 +66,7 @@ jobs:
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
           assert report['online']['creation'] == {'validation': 'passed', 'anonymousBlocked': True}
           assert report['online']['detailFixture'] == 'synthetic-running-six-tracks'
+          assert report['online']['catalogActionFixtures'] == 'confirmation-sheets'
           print('Anonymous catalog and preview', report['online'])
           if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
               print('::warning::Live catalog or preview not verified. See smoke.json.')
@@ -126,8 +127,14 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/settings-dark.png
             macos/SwiftPrototype/.build/probe.*/catalog-results.png
             macos/SwiftPrototype/.build/probe.*/catalog-album.png
+            macos/SwiftPrototype/.build/probe.*/catalog-album-actions.png
+            macos/SwiftPrototype/.build/probe.*/catalog-album-download.png
             macos/SwiftPrototype/.build/probe.*/catalog-artist.png
+            macos/SwiftPrototype/.build/probe.*/catalog-artist-actions.png
+            macos/SwiftPrototype/.build/probe.*/catalog-artist-download.png
             macos/SwiftPrototype/.build/probe.*/catalog-playlist.png
+            macos/SwiftPrototype/.build/probe.*/catalog-playlist-actions.png
+            macos/SwiftPrototype/.build/probe.*/catalog-playlist-download.png
             macos/SwiftPrototype/.build/probe.*/catalog-home.png
             macos/SwiftPrototype/.build/probe.*/catalog-all.png
             macos/SwiftPrototype/.build/probe.*/catalog-song.png

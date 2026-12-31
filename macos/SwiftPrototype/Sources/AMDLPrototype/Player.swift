@@ -13,7 +13,13 @@ final class Player: ObservableObject {
     @Published private(set) var duration = 0.0
     @Published private(set) var ended = false
     @Published private(set) var failure: String?
+    @Published private(set) var mode = "本地"
     private var server: FixtureServer?
+    private var authorizedServer: AuthorizedStreamServer?
+    private var activeAPI: DesktopAPI?
+    private var deletionTask: Task<Void, Never>?
+    private var playbackToken = UUID()
+    private var fullAttempted = false
     private var audio = AVPlayer()
     @Published var volume: Double = 0.25 {
         didSet { audio.volume = Float(volume) }
@@ -22,9 +28,10 @@ final class Player: ObservableObject {
     private var endNote: AnyCancellable?
     var initServed: Bool { server?.servedInit ?? false }
 
-    func load(_ directory: URL, silent: Bool, file: Bool = false, autoplay: Bool = false) {
+    func load(_ directory: URL, silent: Bool, file: Bool = false, autoplay: Bool = false, mode: String? = nil) {
         close()
         failure = nil
+        self.mode = mode ?? (file ? (directory.isFileURL ? "本地" : "试听") : "本地")
         state = "正在载入分片"
         served = []
         ended = false
@@ -90,6 +97,98 @@ final class Player: ObservableObject {
         } catch { fail((error as? ProbeError)?.message ?? "缺少有效的合成音频") }
     }
 
+    func loadCatalog(id: String, region: String, preview: URL?, api: DesktopAPI?,
+                     silent: Bool, autoplay: Bool) {
+        close()
+        failure = nil
+        mode = api == nil ? "试听" : "完整播放"
+        state = api == nil ? "正在载入试听" : "正在准备完整播放…"
+        served = []
+        ended = false
+        position = 0
+        count = 0
+        duration = 0
+        ready = false
+        playing = false
+        guard let api else {
+            guard let preview else {
+                failure = "请先登录后播放完整歌曲，此曲没有可用试听"
+                state = "播放异常"
+                return
+            }
+            load(preview, silent: silent, file: true, autoplay: autoplay, mode: "试听")
+            return
+        }
+        if audio.status == .failed { audio = AVPlayer() }
+        audio.isMuted = silent
+        audio.volume = Float(volume)
+        activeAPI = api
+        fullAttempted = true
+        let token = UUID()
+        playbackToken = token
+        let barrier = deletionTask
+        loop = Task { [weak self] in
+            guard let self else { return }
+            if let barrier { _ = await barrier.value }
+            guard !Task.isCancelled, self.playbackToken == token else { return }
+            do {
+                let receipt = try await api.preparePlayback(id: id, region: region)
+                guard !Task.isCancelled, self.playbackToken == token else { return }
+                let descriptor = try AuthorizedStreamDescriptor(receipt)
+                let source = try AuthorizedStreamServer(descriptor, api: api)
+                guard !Task.isCancelled, self.playbackToken == token else { source.stop(); return }
+                self.authorizedServer = source
+                self.count = descriptor.segments.count
+                self.duration = descriptor.duration
+                let until = Date().addingTimeInterval(25)
+                while !Task.isCancelled, self.playbackToken == token {
+                    if source.failed || (!self.ready && Date() >= until) {
+                        self.fallbackAfterFullFailure(preview, silent: silent, autoplay: autoplay,
+                                                      reason: "完整播放暂不可用，请检查登录、订阅、地区或网络后重试")
+                        return
+                    }
+                    if let url = source.url, self.audio.currentItem == nil {
+                        let item = AVPlayerItem(url: url)
+                        item.preferredForwardBufferDuration = 4
+                        self.endNote = NotificationCenter.default.publisher(
+                            for: AVPlayerItem.didPlayToEndTimeNotification, object: item
+                        ).receive(on: DispatchQueue.main).sink { [weak self] _ in
+                            if self?.audio.currentItem === item { self?.ended = true }
+                        }
+                        self.audio.replaceCurrentItem(with: item)
+                    }
+                    if let item = self.audio.currentItem {
+                        if item.status == .failed || self.audio.status == .failed {
+                            self.fallbackAfterFullFailure(preview, silent: silent, autoplay: autoplay,
+                                                          reason: "完整播放暂不可用，请检查登录、订阅、地区或网络后重试")
+                            return
+                        }
+                        if item.status == .readyToPlay {
+                            if !self.ready {
+                                self.ready = true
+                                if autoplay { self.audio.play() }
+                            }
+                            let seconds = self.audio.currentTime().seconds
+                            if seconds.isFinite { self.position = max(0, min(seconds, self.duration)) }
+                            self.playing = self.audio.timeControlStatus != .paused
+                            if self.ended { self.playing = false; self.state = "播放完成" }
+                            else if self.audio.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                                self.state = "正在缓冲 · 完整播放"
+                            } else {
+                                self.state = self.playing ? "完整播放" : "已暂停"
+                            }
+                        }
+                    }
+                    do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                }
+            } catch {
+                guard !Task.isCancelled, self.playbackToken == token else { return }
+                self.fallbackAfterFullFailure(preview, silent: silent, autoplay: autoplay,
+                                              reason: "完整播放暂不可用，请检查登录、订阅、地区或网络后重试")
+            }
+        }
+    }
+
     func play() {
         guard ready else { return }
         if ended { seek(to: 0) }
@@ -106,13 +205,32 @@ final class Player: ObservableObject {
         audio.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    private func fail(_ reason: String) {
-        failure = reason
-        state = "播放异常"
-        close()
+    private func queueFullStop(_ api: DesktopAPI) {
+        let prior = deletionTask
+        deletionTask = Task {
+            if let prior { _ = await prior.value }
+            _ = try? await api.stopPlayback()
+        }
     }
 
-    func close() {
+    private func releaseFullSession() {
+        authorizedServer?.stop()
+        authorizedServer = nil
+        let api = activeAPI
+        let stop = fullAttempted
+        activeAPI = nil
+        fullAttempted = false
+        if stop, let api { queueFullStop(api) }
+    }
+
+    private func fallbackAfterFullFailure(_ preview: URL?, silent: Bool, autoplay: Bool, reason: String) {
+        releaseFullSession()
+        playbackToken = UUID()
+        if let preview {
+            failure = nil
+            load(preview, silent: silent, file: true, autoplay: autoplay, mode: "试听")
+            return
+        }
         loop?.cancel()
         loop = nil
         endNote = nil
@@ -120,6 +238,28 @@ final class Player: ObservableObject {
         audio.replaceCurrentItem(with: nil)
         server?.stop()
         server = nil
+        ready = false
+        playing = false
+        failure = reason
+        state = "播放异常"
+    }
+
+    private func fail(_ reason: String) {
+        failure = reason
+        state = "播放异常"
+        close()
+    }
+
+    func close() {
+        playbackToken = UUID()
+        loop?.cancel()
+        loop = nil
+        endNote = nil
+        audio.pause()
+        audio.replaceCurrentItem(with: nil)
+        server?.stop()
+        server = nil
+        releaseFullSession()
         ready = false
         playing = false
     }

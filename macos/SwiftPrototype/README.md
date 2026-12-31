@@ -6,9 +6,11 @@
 
 正常打开应用会启动本地服务。主页读取所选地区的热门歌曲和专辑，服务返回个人推荐时按分组展示。新发现按编辑顺序展示精选、新歌、新发行及歌单。⌘R 刷新当前列表，服务在设置中手动停止后不会自动重启。
 
-搜索默认显示最佳结果和分类分组，可切换歌曲、专辑、歌手、歌单、音乐视频。点歌曲标题或封面进入详情，点歌手名可继续浏览。单曲和专辑详情从曲库加载相关作品。打开作品后可试听有公开片段的曲目，或跳转到 Apple Music。专辑与歌单支持分批载入。歌手页显示最新发布、歌曲排行与专辑。窗口的前进、后退按钮可在详情与搜索结果之间切换。
+搜索默认显示最佳结果和分类分组，可切换歌曲、专辑、歌手、歌单、音乐视频。点歌曲标题或封面进入详情，点歌手名可继续浏览。单曲和专辑详情从曲库加载相关作品。专辑与歌单可顺序或随机播放，歌手页可播放或随机播放热门歌曲；单曲菜单支持播放、下一首播放与添加到播放队列。已登录时先通过 wrapper 的 `/api/native/playback` 获取受保护的分片流，再由一次性本机回环地址交给 AVPlayer；未登录、无权限、地区不可用或网络失败时，有公开试听的曲目自动降级为试听。底部播放器同步目录歌曲的封面、标题、歌手、完整播放/试听状态、进度与暂停状态。
 
-自动验收通过本机服务匿名查询公开曲库，保存 catalog-home.png、discover.png、catalog-all.png、catalog-song.png、 catalog-results.png、catalog-album.png、catalog-artist.png、catalog-playlist.png。每类最多尝试两组关键词。详情无内容或返回搜索结果失败会使本项检查失败。smoke.json 的 online.catalogDetails 记录首批专辑曲目、歌手专辑和歌单曲目数量。
+详情页可直接下载整张专辑、整个歌单、单首曲目，或在专辑与歌单内多选后下载。确认 Sheet 提供与主线相同的音质和已有文件策略，并显示当前 wrapper 登录、队列、执行器与音质能力；未登录或能力未就绪时不开放提交。提交时通过 wrapper 的 `/api/v1/browser-download/resolve` 规范链接，再把标题、链接、音质和策略交给 `/api/v1/jobs`；任务立即出现在现有下载队列中。匿名模式只保留公开浏览、试听与 Apple Music 跳转。
+
+自动验收通过本机服务匿名查询公开曲库，保存 catalog-home.png、discover.png、catalog-all.png、catalog-song.png、catalog-results.png、catalog-album.png、catalog-artist.png、catalog-playlist.png，以及三张详情操作页和 catalog-album-download.png、catalog-artist-download.png、catalog-playlist-download.png 三张确认 Sheet。每类最多尝试两组关键词。详情无内容或返回搜索结果失败会使本项检查失败。smoke.json 的 online.catalogDetails 记录首批专辑曲目、歌手专辑和歌单曲目数量。确认 Sheet 截图在 --smoke 中临时模拟能力就绪，截图后立即关闭 Sheet 并清除模拟状态，不会提交真实任务。
 
 ## 我的歌单与个性化推荐
 
@@ -54,7 +56,7 @@ bash run.sh --smoke "$APP"
 
 两轮启动各用新临时目录，等待 ready、aarch64 和 needs_login，随后通过关闭标准输入请求退出。TCG 回退允许通过，不能据此推断物理 Mac 的 HVF 表现。工作流另查有无 Go 和 QEMU 子进程残留。
 
-第一轮服务就绪时，在实际窗口验证搜索、收藏、精选曲目播放、切歌和最近播放。使用 ScreenCaptureKit 限制到当前进程的主窗口。系统拒绝时改用 AppKit 读取该窗口的视图。截图为 library-light.png、library-dark.png 和 service.png。仅在自动测试模式下执行。另有 account.png、downloads.png、job-detail.png、discover.png、search.png、lyrics.png、playlists.png、favorites.png、history.png 和 queue.png。job-detail.png 仅在 --smoke 中注入一首运行中的六曲合成任务，用来核对进度、7.8 MiB/s 速度、曲目状态和逐曲进度；截图后立即清除夹具，真实队列仍校验为空。账号提交、创建与取消任务在自动截图时禁用。XCTest 使用 URLProtocol 模拟身份验证、曲库、下载能力、任务摘要、曲目分页、任务创建和取消。自动测试读取真实的未登录状态、空任务队列和下载能力，再通过本机 Go 接口尝试匿名搜索和公开试听，结果单列在 smoke.json 的 online 中。初始歌曲搜索和试听结果单独报告。不使用真实账号，不验证真实登录、真实任务提交、取消、扬声器或文件选择面板。
+第一轮服务就绪时，在实际窗口验证搜索、收藏、精选曲目播放、切歌和最近播放。使用 ScreenCaptureKit 限制到当前进程的主窗口。系统拒绝时改用 AppKit 读取该窗口的视图。截图为 library-light.png、library-dark.png 和 service.png。仅在自动测试模式下执行。另有 account.png、downloads.png、job-detail.png、discover.png、search.png、lyrics.png、playlists.png、favorites.png、history.png 和 queue.png。job-detail.png 仅在 --smoke 中注入一首运行中的六曲合成任务，用来核对进度、7.8 MiB/s 速度、曲目状态和逐曲进度；截图后立即清除夹具，真实队列仍校验为空。账号提交、创建与取消任务在自动截图时禁用。XCTest 使用 URLProtocol 模拟身份验证、曲库、wrapper 播放回执与分片、播放队列、下载能力、链接解析、任务摘要、曲目分页、批量任务创建和取消。自动测试读取真实的未登录状态、空任务队列和下载能力，再通过本机 Go 接口尝试匿名搜索和公开试听，结果单列在 smoke.json 的 online 中。初始歌曲搜索和试听结果单独报告。不使用真实账号，不验证真实登录、真实任务提交、取消、扬声器或文件选择面板。
 
 设置测试会保存临时目录、并发数和模板，读取服务返回值，重启验证并恢复默认。另有设置总览、七个分组和两个分段的截图。自动测试不连接真实账号，不触发发布或在线更新检查。
 

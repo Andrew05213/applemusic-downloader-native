@@ -38,7 +38,7 @@ struct Cover: View {
     let song: Song
     var body: some View {
         Group {
-            if song.isPreview { Artwork(url: song.image) }
+            if song.isPreview || song.image != nil { Artwork(url: song.image) }
             else if song.local { Landscape(index: song.cover % 5) }
             else { SolsticeArt() }
         }.aspectRatio(1, contentMode: .fit)

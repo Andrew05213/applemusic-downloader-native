@@ -166,7 +166,7 @@ struct Transport: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(library.current.title).font(.system(size: 15, weight: .semibold))
-                        Text(player.failure ?? library.current.credit).font(.system(size: 13))
+                        Text(player.failure ?? library.current.transportCredit(mode: player.mode)).font(.system(size: 13))
                             .foregroundStyle(player.failure == nil ? Color.secondary : Color.red)
                     }.lineLimit(1)
                 }.frame(minWidth: 116, idealWidth: 167, maxWidth: 199, alignment: .leading).contentShape(Rectangle())
@@ -198,7 +198,7 @@ struct NowPlaying: View {
     private let starts: [Double] = [0, 6, 11, 17, 23, 29, 36]
     private var current: Int { starts.lastIndex { player.position >= $0 } ?? 0 }
     private var hasDemo: Bool {
-        !library.current.local && !library.current.isPreview && library.current.cover == 2
+        !library.current.local && !library.current.isPreview && library.current.authorizedTrack == nil && library.current.cover == 2
     }
 
     var body: some View {
@@ -223,7 +223,7 @@ struct NowPlaying: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(library.current.title).font(.system(size: 20, weight: .bold))
-                                Text(library.current.credit).font(.system(size: 14)).foregroundStyle(.secondary)
+                                Text(library.current.transportCredit(mode: player.mode)).font(.system(size: 14)).foregroundStyle(.secondary)
                             }.lineLimit(1)
                             Spacer()
                             if !library.current.isPreview { Favorite(library: library, song: library.current) }
@@ -257,7 +257,7 @@ struct NowPlaying: View {
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(library.current.title).font(.largeTitle.bold())
-                            Text(library.current.credit).font(.title3).foregroundStyle(.secondary)
+                            Text(library.current.transportCredit(mode: player.mode)).font(.title3).foregroundStyle(.secondary)
                             Text("暂无歌词").foregroundStyle(.secondary).padding(.top, 24)
                         }
                     }

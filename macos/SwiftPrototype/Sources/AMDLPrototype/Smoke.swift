@@ -181,6 +181,7 @@ enum Smoke {
                                     "songCount": online.songs.count, "preview": "unavailable",
                                     "catalog": online.searchError.isEmpty ? "ok" : "unavailable",
                                     "detailFixture": "synthetic-running-six-tracks",
+                                    "catalogActionFixtures": "confirmation-sheets",
                                     "creation": ["validation": "passed", "anonymousBlocked": true]]
         result["browse"] = live
         if let first = online.songs.firstIndex(where: { $0.clip != nil }),
@@ -285,6 +286,17 @@ enum Smoke {
                         counts[kind.rawValue] = count
                         try await Task.sleep(nanoseconds: 1_800_000_000)
                         try await Capture.save(filename, in: folder)
+                        online.installSmokeActionMenu(kind)
+                        try await Capture.save("\(filename)-actions", in: folder)
+                        online.clearSmokeActionMenu()
+                        guard let draft = catalogDownloadDraft(kind, page) else {
+                            throw ProbeError("无法建立下载确认夹具：\(kind.title)")
+                        }
+                        online.installSmokeCatalogActions()
+                        online.presentDownload(draft)
+                        try await Capture.saveSheet("\(filename)-download", in: folder)
+                        online.clearSmokeCatalogActions()
+                        try await Task.sleep(nanoseconds: 350_000_000)
                     }
                 }
                 library.navigate(true)
@@ -298,6 +310,17 @@ enum Smoke {
         }
         library.dark = false
         return counts
+    }
+
+    private static func catalogDownloadDraft(_ kind: CatalogKind, _ page: CatalogPage) -> CatalogDownloadDraft? {
+        if kind != .artists { return CatalogDownloadDraft.whole(page.resource) }
+        let targets = page.hits.prefix(4).enumerated().compactMap { index, item -> CatalogDownloadTarget? in
+            guard item.downloadable == true, item.link != nil else { return nil }
+            return CatalogDownloadTarget(item: item, key: "smoke-artist-\(index)-\(item.id)")
+        }
+        guard !targets.isEmpty else { return nil }
+        return CatalogDownloadDraft(heading: "下载热门歌曲",
+                                    detail: "\(page.resource.title) · \(targets.count) 首", targets: targets)
     }
 
     private static func detailFixture() throws -> (job: QueueEntry, items: [JobItem]) {
@@ -387,7 +410,9 @@ enum Smoke {
                                                  "downloads", "job-detail", "discover", "search", "lyrics",
                                                  "playlists", "favorites", "history", "queue",
                                                  "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark",
-                                                 "catalog-results", "catalog-album", "catalog-artist", "catalog-playlist",
+                                                 "catalog-results", "catalog-album", "catalog-album-actions", "catalog-album-download",
+                                                 "catalog-artist", "catalog-artist-actions", "catalog-artist-download",
+                                                 "catalog-playlist", "catalog-playlist-actions", "catalog-playlist-download",
                                                  "catalog-home", "catalog-all", "catalog-song"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)

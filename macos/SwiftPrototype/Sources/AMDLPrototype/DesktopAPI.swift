@@ -11,6 +11,8 @@ struct CatalogItem: Decodable, Identifiable {
     let coverPlaylistId: String?
     let audioVariants, genres: [String]?
     let trackCount, trackNumber, discNumber: Int?
+    let downloadable: Bool?
+    let unavailableReason: String?
 
     enum Asset { case preview, artwork, music }
     static func checked(_ raw: String?, as kind: Asset) -> URL? {
@@ -260,26 +262,40 @@ struct DownloadChoice: Identifiable, Equatable {
         DownloadChoice(id: "overwrite", title: "验证后覆盖"),
         DownloadChoice(id: "fail", title: "遇到已有文件即失败")
     ]
+    static let nativeQualities = [
+        DownloadChoice(id: "alac", title: "ALAC 无损"),
+        DownloadChoice(id: "flac", title: "FLAC 无损（由 ALAC 转换）"),
+        DownloadChoice(id: "mp3", title: "MP3 · 320 kbps（由 ALAC 转换）"),
+        DownloadChoice(id: "aac-lc", title: "AAC-LC"),
+        DownloadChoice(id: "atmos", title: "Dolby Atmos")
+    ]
+    static let allQualities: [DownloadChoice] = {
+        var seen = Set<String>()
+        return (qualities + nativeQualities).filter { seen.insert($0.id).inserted }
+    }()
 }
 
 struct CreateJobRequest: Encodable, Equatable {
     let urls: [String]
+    let titles: [String]?
     let quality, existingPolicy: String
 
     enum CodingKeys: String, CodingKey {
-        case urls, quality, existingPolicy, legacyExistingPolicy = "existing_policy"
+        case urls, titles, quality, existingPolicy, legacyExistingPolicy = "existing_policy"
     }
 
     init(urlText: String, quality: String, existingPolicy: String) {
         urls = urlText.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        titles = nil
         self.quality = quality
         self.existingPolicy = existingPolicy
     }
 
-    init(urls: [String], quality: String, existingPolicy: String) {
+    init(urls: [String], titles: [String]? = nil, quality: String, existingPolicy: String) {
         self.urls = urls
+        self.titles = titles
         self.quality = quality
         self.existingPolicy = existingPolicy
     }
@@ -287,7 +303,8 @@ struct CreateJobRequest: Encodable, Equatable {
     var validationMessage: String? {
         if urls.isEmpty { return "请输入至少一个 Apple Music 链接" }
         if urls.count > 100 { return "最多输入 100 个 Apple Music 链接" }
-        if !DownloadChoice.qualities.contains(where: { $0.id == quality }) { return "请选择有效音质" }
+        if let titles, titles.count != urls.count { return "任务标题与链接数量不一致" }
+        if !DownloadChoice.allQualities.contains(where: { $0.id == quality }) { return "请选择有效音质" }
         if !DownloadChoice.policies.contains(where: { $0.id == existingPolicy }) { return "请选择有效的已有文件策略" }
         return nil
     }
@@ -297,6 +314,7 @@ struct CreateJobRequest: Encodable, Equatable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(urls, forKey: .urls)
+        try container.encodeIfPresent(titles, forKey: .titles)
         try container.encode(quality, forKey: .quality)
         try container.encode(existingPolicy, forKey: .existingPolicy)
         try container.encode(existingPolicy, forKey: .legacyExistingPolicy)
@@ -315,6 +333,13 @@ struct Capabilities: Decodable, Equatable {
     let queue: Queue?
     let qualities: [String: Quality]?
     let jobExecutorConfigured: Bool?
+}
+
+struct DownloadResolution: Decodable, Equatable {
+    let schemaVersion: Int?
+    let url: String
+    let sourceStorefront, targetStorefront: String?
+    let converted: Bool?
 }
 
 struct AuthPrompt: Decodable {
@@ -403,7 +428,7 @@ final class DesktopAPI {
 
     private func send<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                     body: Data? = nil, method: String? = nil, cacheKey: String? = nil,
-                                    invalidRequest: String? = nil) async throws -> T {
+                                    invalidRequest: String? = nil, timeout: TimeInterval = 25) async throws -> T {
         var parts = URLComponents()
         parts.scheme = "http"
         parts.host = "127.0.0.1"
@@ -414,7 +439,7 @@ final class DesktopAPI {
             parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         guard let url = parts.url else { throw ProbeError("请求格式无效") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         if let body {
@@ -438,6 +463,12 @@ final class DesktopAPI {
                 case "catalog_resource_missing": throw ProbeError("这张歌单已不可用，请刷新列表")
                 case "catalog_timeout": throw ProbeError("曲库请求超时，请稍后重试")
                 case "native_interaction_rejected": throw ProbeError("验证请求已过期，请重新确认")
+                case "native_playback_unavailable": throw ProbeError("完整播放暂不可用，可尝试公开试听")
+                case "native_playback_input_invalid": throw ProbeError("歌曲播放信息无效")
+                case "playback_superseded": throw ProbeError("播放请求已取消，请重试")
+                case "native_playback_segment_failed": throw ProbeError("完整播放分片暂不可用")
+                case "browser_region_unavailable": throw ProbeError("未能在下载地区匹配此内容，请检查下载地区和网络")
+                case "native_auth_required", "native_session_unverified": throw ProbeError("登录会话尚未验证，请重新登录")
                 case "invalid_request":
                     if let invalidRequest { throw ProbeError(invalidRequest) }
                 case "service_maintenance": throw ProbeError("本地服务正在维护，请稍后重试")
@@ -467,6 +498,33 @@ final class DesktopAPI {
         return state
     }
     func prompt() async throws -> PromptResult { try await send("/api/native/interaction") }
+
+    func preparePlayback(id: String, region: String) async throws -> PlaybackReceipt {
+        guard CatalogKind.songs.accepts(id), region.range(of: "^[a-z]{2}$", options: .regularExpression) != nil else {
+            throw ProbeError("歌曲播放信息无效")
+        }
+        return try await send("/api/native/playback", body: try JSONEncoder().encode(["id": id, "region": region]),
+                              method: "POST", timeout: 55)
+    }
+
+    func stopPlayback() async throws {
+        let reply: PlaybackStop = try await send("/api/native/playback", method: "DELETE", timeout: 10)
+        guard reply.ok else { throw ProbeError("未能停止完整播放") }
+    }
+
+    func playbackChunk(_ path: String) async throws -> Data {
+        let pattern = #"^/api/native/playback/[a-f0-9]{32}/(?:init|segment/[0-9]{1,4})\z"#
+        guard path.range(of: pattern, options: .regularExpression) != nil,
+              let url = URL(string: "http://127.0.0.1:\(port)" + path) else { throw ProbeError("播放分片地址无效") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.value(forHTTPHeaderField: "Content-Type") == "audio/mp4",
+              !data.isEmpty, data.count <= 8 << 20 else { throw ProbeError("完整播放分片暂不可用") }
+        return data
+    }
 
     func search(_ term: String, region: String, offset: Int = 0, publicCache: Bool = false,
                 kind: CatalogKind? = .songs) async throws -> CatalogResult {
@@ -522,6 +580,17 @@ final class DesktopAPI {
             URLQueryItem(name: "id", value: destination.id),
             URLQueryItem(name: "offset", value: String(offset))
         ], cacheKey: cached ? "detail/\(destination.region)/\(kind.rawValue)/\(destination.id)/\(offset)" : nil)
+    }
+
+    func resolveDownload(_ rawURL: String) async throws -> DownloadResolution {
+        guard rawURL.utf8.count <= 2048, let url = URL(string: rawURL),
+              url.scheme == "https", url.host == "music.apple.com" else { throw ProbeError("Apple Music 链接无效") }
+        let result: DownloadResolution = try await send("/api/v1/browser-download/resolve",
+            body: try JSONEncoder().encode(["url": rawURL]), method: "POST", timeout: 20,
+            invalidRequest: "链接无效或包含不支持的参数")
+        guard result.url.utf8.count <= 2048, let resolved = URL(string: result.url),
+              resolved.scheme == "https", resolved.host == "music.apple.com" else { throw ProbeError("下载链接解析失败") }
+        return result
     }
 
     func preferences(_ options: DownloadOptions? = nil, reset: Bool = false) async throws -> PreferencesReply {

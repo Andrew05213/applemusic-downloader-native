@@ -5,6 +5,7 @@ struct OnlinePage: View {
     @ObservedObject var online: Online
     @ObservedObject var library: Library
     @ObservedObject var player: Player
+    @EnvironmentObject private var settings: PreferencesStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -46,7 +47,7 @@ struct OnlinePage: View {
             case .home, .discover, .search, .playlists:
                 if let destination = library.location.detail {
                     CatalogDetailView(destination: destination, reader: online.reader,
-                                      library: library, player: player, api: online.api)
+                                      library: library, player: player, online: online)
                         .id(destination)
                 } else if library.page == .playlists {
                     PlaylistLibraryView(online: online, library: library, store: online.playlists, player: player)
@@ -71,6 +72,10 @@ struct OnlinePage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task { await online.loadCapabilities() }
+        .sheet(item: $online.downloadDraft) { draft in
+            CatalogDownloadSheet(draft: draft, online: online, settings: settings)
+        }
     }
 }
 
@@ -187,7 +192,13 @@ private struct SearchView: View {
     }
 
     private func result(_ item: CatalogItem, _ index: Int) -> some View {
-        let active = item.clip == library.current.id
+        let active = library.current.catalogID == item.id &&
+            (library.current.authorizedTrack?.region ?? library.current.catalogRegion) == online.region
+        let playable = CatalogActionPolicy.canPlay(item, sessionState: online.session.state)
+        let downloadable = online.canStartCatalogDownload(item)
+        let quality = DownloadChoice.nativeQualities.first(where: { online.catalogQualityAvailable($0.id) })?.id ?? "alac"
+        let downloadHint = downloadable ? "下载 \(item.title)" :
+            (online.catalogDownloadIssue(for: item, quality: quality) ?? "此内容不可下载")
         return HStack(spacing: 12) {
             Button { library.openCatalog(.songs, id: item.id) } label: {
                 HStack(spacing: 12) {
@@ -205,25 +216,55 @@ private struct SearchView: View {
                 .font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary).frame(width: 58)
             Button {
                 if active { library.toggle() }
-                else if let song = item.previewSong(index: index) {
-                    let clips = online.songs.enumerated().compactMap { $0.element.previewSong(index: $0.offset) }
-                    library.select(song, list: clips)
+                else {
+                    library.playCatalog(online.songs, startingAt: index, region: online.region, api: online.api,
+                                        allowFullPlayback: online.session.state == "authenticated")
                 }
             } label: {
                 let pause = active && player.playing
-                Label(pause ? "暂停" : "试听", systemImage: pause ? "pause.fill" : "play.fill")
-                    .labelStyle(.iconOnly).foregroundStyle(Color.rose)
+                Label(pause ? "暂停" : "播放", systemImage: pause ? "pause.fill" : "play.fill")
+                    .labelStyle(.iconOnly).foregroundStyle(playable ? Color.rose : Color.secondary)
                     .frame(width: 34, height: 34).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(item.clip == nil)
-                .help(active && player.playing ? "暂停" : "试听片段")
-            Button {
-                if let url = item.link { NSWorkspace.shared.open(url) }
+            }.buttonStyle(.plain).disabled(!playable)
+                .help(active && player.playing ? "暂停" :
+                        (online.session.state == "authenticated" ? "播放完整歌曲" : "播放公开试听"))
+            Button { openDownload(item, index: index) } label: {
+                Image(systemName: "arrow.down.circle").font(.system(size: 15))
+                    .frame(width: 28, height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!downloadable).help(downloadHint)
+                .accessibilityLabel("下载 \(item.title)")
+            Menu {
+                Button {
+                    library.playCatalog(online.songs, startingAt: index, region: online.region, api: online.api,
+                                        allowFullPlayback: online.session.state == "authenticated")
+                } label: { Label("播放", systemImage: "play.fill") }.disabled(!playable)
+                if let song = item.catalogSong(index: index, region: online.region) {
+                    Button { library.playNext(song, api: online.api, allowFullPlayback: online.session.state == "authenticated") } label: {
+                        Label("下一首播放", systemImage: "forward.end")
+                    }.disabled(!playable)
+                    Button { library.appendToQueue(song, api: online.api, allowFullPlayback: online.session.state == "authenticated") } label: {
+                        Label("添加到播放队列", systemImage: "text.badge.plus")
+                    }.disabled(!playable)
+                }
+                Divider()
+                Button { openDownload(item, index: index) } label: { Label("下载…", systemImage: "arrow.down.circle") }
+                    .disabled(!downloadable)
+                if let url = item.link {
+                    Divider()
+                    Link(destination: url) { Label("在 Apple Music 打开", systemImage: "arrow.up.right.square") }
+                }
             } label: {
-                Image(systemName: "arrow.up.right.square").font(.system(size: 15))
-            }.buttonStyle(.plain).help("在 Apple Music 中打开").disabled(item.link == nil)
+                Image(systemName: "ellipsis").frame(width: 24, height: 34).contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().foregroundStyle(.secondary)
+                .help("单曲操作")
         }.frame(height: 68).padding(.horizontal, 8)
             .background(active ? Color.rose.opacity(0.075) : .clear, in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func openDownload(_ item: CatalogItem, index: Int) {
+        guard let target = CatalogDownloadTarget(item: item, key: "search-\(online.region)-\(index)-\(item.id)") else { return }
+        online.presentDownload(CatalogDownloadDraft(heading: "下载单曲", detail: item.title, targets: [target]))
     }
 }
 
