@@ -173,12 +173,13 @@ final class AuthorizedStreamServer {
         }
         let taskID = UUID(), connectionID = ObjectIdentifier(connection)
         let apiPath = descriptor.path + part
+        let requestedRange = rangeHeader(lines)
         tasks[taskID] = Task { [weak self] in
             do {
                 let data = try await api.playbackChunk(apiPath)
                 guard !Task.isCancelled else { return }
                 DispatchQueue.main.async {
-                    self?.complete(taskID, connectionID, name, method, data, rangeHeader(lines))
+                    self?.complete(taskID, connectionID, name, method, data, requestedRange)
                 }
             } catch {
                 guard !Task.isCancelled else { return }

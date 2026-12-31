@@ -586,8 +586,8 @@ final class DesktopAPI {
         guard rawURL.utf8.count <= 2048, let url = URL(string: rawURL),
               url.scheme == "https", url.host == "music.apple.com" else { throw ProbeError("Apple Music 链接无效") }
         let result: DownloadResolution = try await send("/api/v1/browser-download/resolve",
-            body: try JSONEncoder().encode(["url": rawURL]), method: "POST", timeout: 20,
-            invalidRequest: "链接无效或包含不支持的参数")
+            body: try JSONEncoder().encode(["url": rawURL]), method: "POST",
+            invalidRequest: "链接无效或包含不支持的参数", timeout: 20)
         guard result.url.utf8.count <= 2048, let resolved = URL(string: result.url),
               resolved.scheme == "https", resolved.host == "music.apple.com" else { throw ProbeError("下载链接解析失败") }
         return result
