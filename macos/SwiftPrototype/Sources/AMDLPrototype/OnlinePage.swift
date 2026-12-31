@@ -282,6 +282,16 @@ private struct QueueView: View {
 
     private func queueRow(_ entry: QueueEntry) -> some View {
         let progress = entry.progress(at: now)
+        let progressText: String
+        if progress.known {
+            progressText = progress.percent + "%"
+        } else {
+            progressText = "\(entry.label) · \(entry.done)/\(entry.total)"
+        }
+        let barValue = progress.known ? progress.value : Double(progress.done)
+        let barColor: Color = entry.active ? .rose : .green
+        let speedText = entry.realtimeSpeed(at: now) ?? "—"
+        let phaseText = entry.phaseLabel(at: now)
         return HStack(spacing: 12) {
             Button { online.openJob(entry) } label: {
                 HStack(spacing: 12) {
@@ -291,20 +301,19 @@ private struct QueueView: View {
                         HStack(spacing: 6) {
                             Text(entry.heading).font(.system(size: 14, weight: .medium)).lineLimit(1)
                             Spacer(minLength: 4)
-                            Text(progress.known ? progress.percent + "%" : entry.label + " · " + entry.done + "/" + entry.total)
+                            Text(progressText)
                                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                         }
                         Text("\(entry.qualityLabel) · \(entry.policyLabel)")
                             .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                         if progress.total > 0 {
-                            ProgressView(value: progress.known ? progress.value : Double(progress.done),
-                                         total: Double(progress.total)).tint(entry.active ? Color.rose : Color.green)
+                            ProgressView(value: barValue, total: Double(progress.total)).tint(barColor)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if entry.active {
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(entry.realtimeSpeed(at: now) ?? "—").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                            Text(entry.phaseLabel(at: now)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(speedText).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                            Text(phaseText).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(width: 82, alignment: .trailing)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
