@@ -29,17 +29,49 @@ async function install(page,overrides={}){
  await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
 }
 
+test('beta.3 x64 preferences survive startup and a WoA migration hint without rewriting download defaults',async({page})=>{
+ const saved={
+   'native-v2-theme':'light',
+   'native-v2-accent':'ice',
+   'native-v2-download-defaults':JSON.stringify({quality:'aac-lc',existing:'overwrite'})
+ };
+ await page.addInitScript(values=>{
+   for(const [key,value] of Object.entries(values))localStorage.setItem(key,value);
+ },saved);
+ await install(page);
+ const guide=page.locator('#arm64-migration');
+ await expect(guide).toBeHidden();
+ await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+ await expect(page.locator('html')).toHaveAttribute('data-accent','ice');
+ await expect(page.locator('#accent-picker input[value="ice"]')).toBeChecked();
+ await expect(page.locator('#quality')).toHaveValue('aac-lc');
+ await expect(page.locator('#existing')).toHaveValue('overwrite');
+ await page.setViewportSize({width:760,height:780});
+ await page.evaluate(()=>settingsFixture.setSession({state:'authenticated',region:'us',runtimeReady:true,arm64Migration:'recommended'}));
+ await guide.locator('summary').click();
+ await expect(guide.locator('ol')).toBeVisible();
+ expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await page.evaluate(()=>settingsFixture.setSession({state:'authenticated',region:'us',runtimeReady:true}));
+ await expect(guide).toBeHidden();
+ expect(await page.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),Object.keys(saved))).toEqual(saved);
+ expect(await page.evaluate(()=>settingsFixture.calls.some(c=>c.method==='PUT'))).toBe(false);
+});
+
 test('appearance persists without saving download preferences and updates are opt-in',async({page},info)=>{
  await install(page);
  await expect(page.locator('#app-version')).toHaveText('1.1.0-beta.1');
  await expect(page.locator('#notice')).toBeEmpty();
  expect(await page.evaluate(()=>!!settingsFixture.finishCheck)).toBe(false);
+ await expect(page.getByRole('radio',{name:'苹果红'})).toBeChecked();
+ await page.getByRole('radio',{name:'冰蓝'}).check();
  await page.getByRole('radio',{name:'浅色'}).check();
  await expect(page.locator('body')).toHaveCSS('background-color','rgb(255, 255, 255)');
  expect(await page.evaluate(()=>settingsFixture.calls.some(c=>c.method==='PUT'))).toBe(false);
  await page.reload();
  await page.getByRole('button',{name:'设置与状态',exact:true}).click();
  await expect(page.getByRole('radio',{name:'浅色'})).toBeChecked();
+ await expect(page.getByRole('radio',{name:'冰蓝'})).toBeChecked();
+ await page.getByRole('radio',{name:'苹果红'}).check();
  expect(await page.evaluate(()=>settingsFixture.caption)).toBe('light');
  await page.mouse.move(0,0);
  await page.screenshot({path:info.outputPath('settings.png'),animations:'disabled'});

@@ -12,6 +12,7 @@ const UI_FILES = ['src/main/native-main.js', 'src/preload/native-preload.js', 's
 UI_FILES.push('src/renderer/native-motion.js', 'src/renderer/native-motion.css');
 UI_FILES.push('src/renderer/native-covers.js', 'src/renderer/native-covers.css');
 UI_FILES.push('src/renderer/native-player.js', 'src/renderer/native-player.css');
+UI_FILES.push('src/renderer/native-glass-refine.css', 'src/renderer/native-glass-visual.js');
 UI_FILES.push('electron/native-arch.js', 'electron/native-updates.js', 'src/renderer/native-appearance.js', 'src/renderer/native-appearance.css');
 UI_FILES.push('electron/native-interaction.js', 'src/renderer/native-auth-interaction.js');
 UI_FILES.push('src/renderer/native-auth-presentation.js');

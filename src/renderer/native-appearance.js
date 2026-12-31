@@ -2,7 +2,14 @@
 (() => {
   // These pages share the isolated UI partition. Apply the preference before first paint.
   const key = 'native-v2-theme';
+  const accentKey = 'native-v2-accent';
   const html = document.documentElement;
+  function applyAccent(value) {
+    const accent = value === 'ice' ? 'ice' : 'red';
+    html.dataset.accent = accent;
+    const radio = document.querySelector('#accent-picker input[value="'+accent+'"]');
+    if (radio) radio.checked = true;
+  }
   let theme = 'dark';
   function apply(value) {
     theme = value === 'light' ? 'light' : 'dark';
@@ -16,12 +23,21 @@
     window.nativeDesktop?.setAppearance?.(mode).catch(() => {});
   }
   try { apply(localStorage.getItem(key)); } catch { apply('dark'); }
-  window.addEventListener('storage', e => { if (e.key === key) apply(e.newValue); });
+  try { applyAccent(localStorage.getItem(accentKey)); } catch { applyAccent('red'); }
+  window.addEventListener('storage', e => {
+    if (e.key === key) apply(e.newValue);
+    if (e.key === accentKey) applyAccent(e.newValue);
+  });
   document.addEventListener('DOMContentLoaded', () => {
     const $ = id => document.getElementById(id);
-    const picker = document.querySelector('.theme-picker');
+    const picker = document.querySelector('[aria-labelledby="theme-label"]');
     if (!picker) return;
     apply(theme);
+    applyAccent(html.dataset.accent);
+    $('accent-picker').onchange = event => {
+      applyAccent(event.target.value);
+      try { localStorage.setItem(accentKey,html.dataset.accent); } catch {}
+    };
     document.addEventListener('native-player-change',syncCaption);
     picker.onchange = event => {
       apply(event.target.value);
