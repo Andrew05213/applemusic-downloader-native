@@ -146,8 +146,13 @@ function roundTrip(packages, work, profile, report, ops = device) {
       const expected = report.steps.length === 1 ? 'seeded' : 'restored';
       const env = {...device.offlineEnvironment(scratch), WOA_CHECK: expected};
       const launch = ops.launch(directory, VERSION, manifest, env, {arch, check: expected, step});
-      step.launch = verifiedSmoke(launch, arch);
-      if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
+      if (arch === 'amd64' && launch.passed === false && launch.failure === 'native_guest_exited') {
+        step.launch = launch;
+        report.guestFailure = 'woa_x64_guest_exited';
+      } else {
+        step.launch = verifiedSmoke(launch, arch);
+        if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
+      }
       stage('profile');
       check(arch);
       step.profile = expected;
@@ -167,6 +172,10 @@ function roundTrip(packages, work, profile, report, ops = device) {
   }
   report.profilePreserved = true;
   report.disksPreserved = true;
+  if (report.guestFailure) {
+    report.stage = 'launch';
+    throw Error(report.guestFailure);
+  }
 }
 
 function main() {

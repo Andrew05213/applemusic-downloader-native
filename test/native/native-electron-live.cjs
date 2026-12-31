@@ -165,13 +165,38 @@ async function main(){
   const preparingOwner=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   await preparingOwner.waitForFunction(()=>typeof window.nativeDesktop?.api==='function');
   const preparingState=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
-  assert.ok(['stopped','starting','ready'].includes(preparingState.runtime.phase),JSON.stringify(preparingState.runtime));
+  // A working desktop and its database can outlive a failed emulated QEMU.
+  // Measure persistence independently, but keep the failed boot a hard failure.
+  const x64Switch=switching && bundle.architecture==='amd64';
+  if(switching){
+   evidence.checkpoint='profile';
+   evidence.profileCheck=await switchProfile(preparingOwner,process.env.WOA_CHECK==='seeded');
+  }
+  if(!x64Switch)assert.ok(['stopped','starting','ready'].includes(preparingState.runtime.phase),JSON.stringify(preparingState.runtime));
   evidence.controlAPIElapsedMs=Date.now()-startedAt;
   if(switching)evidence.checkpoint='login_window';
   const deadline=Date.now()+90000;let login;
-  while(Date.now()<deadline){login=app.windows().find(win=>win.url().endsWith('/native-login.html'));if(login)break;await new Promise(resolve=>setTimeout(resolve,250));}
+  while(Date.now()<deadline){
+   login=app.windows().find(win=>win.url().endsWith('/native-login.html'));
+   if(login)break;
+   if(x64Switch){
+    const current=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
+    if(current.runtime.phase==='failed'){
+     assert.equal(current.native,true);
+     assert.equal(current.runtime.sessionVerified,false);
+     assert.equal(current.session.state,'unverified');
+     evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(current.runtime);
+     evidence.passed=false;
+     evidence.sessionState=current.session.state;
+     process.exitCode=1;
+     return;
+    }
+   }
+   await new Promise(resolve=>setTimeout(resolve,250));
+  }
   assert.ok(login,'missing automatic login window');
-  if(switching)evidence.checkpoint='startup_trace';const owner=app.windows().find(win=>win.url().endsWith('/native-index.html'));assert.ok(owner);
+  if(switching)evidence.checkpoint='startup_trace';
+  const owner=app.windows().find(win=>win.url().endsWith('/native-index.html'));assert.ok(owner);
   evidence.automaticLoginElapsedMs=Date.now()-startedAt;
   assert.equal(app.windows().some(win=>win.url().endsWith('/native-startup.html')),false);
   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith('/native-index.html')).isVisible()),true);
@@ -188,11 +213,7 @@ async function main(){
    Object.assign(evidence,offlineStartupState(state,bundle.architecture));
    if(onDevice)evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
-   if(switching){
-    evidence.checkpoint='profile';
-    evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
-    evidence.profileCheck=await switchProfile(owner,process.env.WOA_CHECK==='seeded');
-   }
+   if(switching)evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;
    evidence.passed=true;

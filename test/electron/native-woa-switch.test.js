@@ -211,6 +211,7 @@ function run(t, first, issue) {
         fs.renameSync(disk(first),disk(first)+'.old');
         fs.writeFileSync(disk(first),bytes);
       }
+      if (issue==='guest' && arch==='amd64') return {passed:false,failure:'native_guest_exited'};
       return smoke(arch);
     },
     removeInstalled() {
@@ -225,7 +226,29 @@ function run(t, first, issue) {
   return {invoke,report,calls};
 }
 
+test('only the identified x64 guest failure permits further data checks', () => {
+  const {failedSwitchBoot} = require('../native/woa-device.cjs');
+  const raw = {scope:'real-electron-native-entry-isolated',localVersion:VERSION,passed:false,profileCheck:'restored',
+    packagedIdentityVerified:true,isolatedProfileVerified:true,electronArchitecture:'x64',realAccountsUsed:0,
+    mediaRequestsAttempted:0,sessionState:'unverified',switchRuntime:{phase:'failed',stage:'runtime_boot',
+      accelerator:'tcg',code:'native_guest_exited',processExitCode:0xc00000ff}};
+  const read = value=>failedSwitchBoot(value,VERSION,{arch:'amd64',check:'restored'});
+  assert.equal(read(raw).passed,false);
+  for (const change of [{profileCheck:'seeded'},{realAccountsUsed:1},{packagedIdentityVerified:false},
+    {switchRuntime:{...raw.switchRuntime,processExitCode:1}}, {switchRuntime:{...raw.switchRuntime,acceleratorFallback:'native_guest_exited'}}]) {
+    assert.throws(()=>read({...raw,...change}),/packaged_startup_failed/);
+  }
+});
+
 for (const first of ['amd64','arm64']) {
+  test('a failed x64 guest still fails after all three data preservation checks from '+first, t => {
+    const {invoke,report} = run(t,first,'guest');
+    assert.throws(invoke,/woa_x64_guest_exited/);
+    assert.equal(report.profilePreserved,true);
+    assert.equal(report.disksPreserved,true);
+    assert.equal(report.steps.length,3);
+    assert.ok(report.steps.every(s=>s.preserved && s.uninstall==='removed' && s.launch.passed===(s.arch==='arm64')));
+  });
   test('WoA round trip keeps both disks and the same SQLite history from '+first, t => {
     const {invoke,report,calls} = run(t,first);
     invoke();

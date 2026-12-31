@@ -121,7 +121,7 @@ Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64
 
 脚本只在无已有安装和资料的托管运行器上执行。每轮使用该测试用户的默认 `%APPDATA%\AppleMusicDownloader-v2-test` 目录。首次启动保存语言、并发数、音质和同名文件处理策略。应用退出后，在服务创建的 SQLite 库内写入合成的已完成任务和自定义下载目录，不创建下载请求。后续两次启动均从应用读回资料。重装及卸载后还检查资料标记、`jobs.db` 文件标识、任务和设置内容，核对两个架构数据盘的文件标识、大小、ext4 UUID，并要求未使用的盘内容不变。
 
-查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，保留 7 天。两份报告都应为 `passed`，各有 3 次成功启动、卸载及保留检查，`profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该任务覆盖同版本两种架构的新盘，旧版 `data.img` 继续由 Go 回归覆盖，WHPX 和故障回退留给实机。
+查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，保留 7 天。两份报告都应为 `passed`，各有 3 次成功启动、卸载及保留检查，`profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。若 x64 QEMU 在 WoA 仿真下以 `0xC00000FF` 退出，且应用已验证安装身份、未登录状态和设置读回，脚本会继续完成剩余安装和数据检查。此时即使两个保留字段均为 `true`，整体仍会以 `woa_x64_guest_exited` 失败。该任务覆盖同版本两种架构的新盘，旧版 `data.img` 继续由 Go 回归覆盖，WHPX 和故障回退留给实机。
 
 ## Windows ARM64 实机离线验收
 
