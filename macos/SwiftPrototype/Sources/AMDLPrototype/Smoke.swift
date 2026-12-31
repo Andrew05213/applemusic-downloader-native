@@ -168,6 +168,13 @@ enum Smoke {
         library.page = .downloads
         library.dark = true
         try await Capture.save("downloads", in: folder)
+        let fixture = try detailFixture()
+        online.installSmokePreview(job: fixture.job, items: fixture.items)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        try await Capture.save("job-detail", in: folder)
+        online.clearSmokePreview()
+        await online.refresh()
+        guard online.selectedJobID == nil, online.jobs.isEmpty else { throw ProbeError("详情夹具清理失败") }
         library.page = .search
         library.dark = false
         try await Capture.save("discover", in: folder)
@@ -178,6 +185,7 @@ enum Smoke {
         var result: [String: Any] = ["account": "needs_login", "jobs": online.jobs.count,
                                     "songCount": online.songs.count, "preview": "unavailable",
                                     "catalog": online.searchError.isEmpty ? "ok" : "unavailable",
+                                    "detailFixture": "synthetic-running-six-tracks",
                                     "creation": ["validation": "passed", "anonymousBlocked": true]]
         if let first = online.songs.firstIndex(where: { $0.clip != nil }),
            let song = online.songs[first].previewSong(index: first) {
@@ -194,6 +202,52 @@ enum Smoke {
         guard online.session.state == "needs_login" else { throw ProbeError("登录状态变化") }
         player.close()
         return result
+    }
+
+    private static func detailFixture() throws -> (job: QueueEntry, items: [JobItem]) {
+        let at = Int64(Date().timeIntervalSince1970 * 1000) + 1_000
+        let jobJSON = """
+        {
+          "id":"fixture-running-001",
+          "url":"https://music.apple.com/us/album/solstice/123456789",
+          "title":"夏至 · Solstice",
+          "existingPolicy":"skip",
+          "quality":"alac",
+          "status":"running",
+          "attempt":1,
+          "total":6,
+          "succeeded":2,
+          "failed":0,
+          "skipped":0,
+          "unavailable":0,
+          "itemCount":6,
+          "itemsRevision":"7",
+          "waitingForSession":false,
+          "transfer":{
+            "bytes":67108864,
+            "bytesPerSecond":8179712,
+            "at":\(at),
+            "phase":"downloading",
+            "items":[
+              {"sourceId":"solstice-03","bytes":15938355,"totalBytes":33554432,"processedBytes":18874368,"progress":0.68,"phase":"downloading"},
+              {"sourceId":"solstice-04","bytes":12058624,"totalBytes":33554432,"processedBytes":13631488,"progress":0.36,"phase":"downloading"}
+            ],
+            "totals":{"bytes":67108864,"totalBytes":201326592,"processedBytes":88080384,"items":6,"unknownItems":0,"estimated":false,"progress":0.4375}
+          }
+        }
+        """
+        let itemsJSON = """
+        [
+          {"id":"item-01","sourceId":"solstice-01","name":"第一束光","status":"succeeded"},
+          {"id":"item-02","sourceId":"solstice-02","name":"在海风里","status":"succeeded"},
+          {"id":"item-03","sourceId":"solstice-03","name":"夏至 · Solstice","status":"running"},
+          {"id":"item-04","sourceId":"solstice-04","name":"逆光航线","status":"running"},
+          {"id":"item-05","sourceId":"solstice-05","name":"橙色地平线","status":"queued"},
+          {"id":"item-06","sourceId":"solstice-06","name":"余晖","status":"queued"}
+        ]
+        """
+        return (try JSONDecoder().decode(QueueEntry.self, from: Data(jobJSON.utf8)),
+                try JSONDecoder().decode([JobItem].self, from: Data(itemsJSON.utf8)))
     }
 
     static func run(service: Service, player: Player, resources: URL, library: Library) async {
@@ -234,7 +288,7 @@ enum Smoke {
                         try await settingsCheck(service, library, folder)
                         report["online"] = try await onlineCheck(service, library, player, folder)
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
-                                                 "downloads", "discover", "search", "lyrics",
+                                                 "downloads", "job-detail", "discover", "search", "lyrics",
                                                  "playlists", "favorites", "history", "queue",
                                                  "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark"]
                     } else if attempt == 2 {

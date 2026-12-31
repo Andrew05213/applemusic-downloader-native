@@ -29,7 +29,16 @@ private final class Stub: URLProtocol {
             json = #"{"groups":[{"type":"songs","items":[{"id":"1","type":"songs","artist":"Artist","title":"Song","previewUrl":"https://audio-ssl.itunes.apple.com/preview.m4a"}],"nextOffset":25}]}"#
         case ("GET", "/api/v1/jobs"):
             status = 200
-            json = #"{"jobs":[{"id":"a-1","quality":"aac","status":"running","total":3,"succeeded":1,"failed":0,"skipped":1,"unavailable":0}]}"#
+            guard url.query?.contains("summary=true") == true else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            json = #"{"jobs":[{"id":"a-1","url":"https://music.apple.com/us/album/example/1","title":"Example","existingPolicy":"skip","quality":"aac","status":"running","attempt":1,"total":3,"succeeded":1,"failed":0,"skipped":1,"unavailable":0,"itemCount":3,"itemsRevision":"8","waitingForSession":false,"transfer":{"bytes":600,"bytesPerSecond":524288,"at":1700000000000,"phase":"downloading","items":[{"sourceId":"s3","bytes":300,"totalBytes":400,"processedBytes":350,"progress":0.75,"phase":"downloading"}],"totals":{"bytes":600,"totalBytes":1000,"processedBytes":700,"items":3,"unknownItems":0,"estimated":false,"progress":0.8}}}]}"#
+        case ("GET", "/api/v1/jobs/a-1/items"):
+            status = 200
+            guard url.query?.contains("offset=0") == true, url.query?.contains("limit=50") == true else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            json = #"{"items":[{"id":"i1","sourceId":"s1","name":"First","status":"succeeded"},{"id":"i2","sourceId":"s2","name":"Second","status":"skipped"},{"id":"i3","sourceId":"s3","name":"Third","status":"running"}],"total":3,"revision":"8"}"#
         case ("GET", "/api/v1/capabilities"):
             status = 200
             json = #"{"queue":{"state":"ready"},"jobExecutorConfigured":true,"qualities":{"alac":{"available":true},"aac-lc":{"available":false,"action":"Configure MEDIA_USER_TOKEN."}}}"#
@@ -86,6 +95,32 @@ final class OnlineTests: XCTestCase {
         let job = try XCTUnwrap(list.jobs?.first)
         XCTAssertTrue(job.canCancel)
         XCTAssertEqual(job.done, 2)
+        XCTAssertEqual(job.heading, "Example")
+        let freshAt: Int64 = 1_700_000_001_000
+        let progress = job.progress(at: freshAt)
+        XCTAssertTrue(progress.known)
+        XCTAssertTrue(progress.weighted)
+        XCTAssertEqual(progress.total, 3)
+        XCTAssertEqual(progress.value, 2.4, accuracy: 0.0001)
+        XCTAssertEqual(progress.percent, "80")
+        XCTAssertEqual(job.realtimeSpeed(at: freshAt), "512.0 KiB/s")
+        XCTAssertEqual(job.transferAmount(at: freshAt), "已下载 600 B / 总量 1000 B")
+        XCTAssertEqual(job.liveProgress(for: "s3", at: freshAt)?.progress, 0.75)
+        let stale = job.progress(at: freshAt + 5_000)
+        XCTAssertTrue(stale.known)
+        XCTAssertFalse(stale.weighted)
+        XCTAssertEqual(stale.value, 2)
+        XCTAssertNil(job.realtimeSpeed(at: freshAt + 5_000))
+        XCTAssertEqual(job.phaseLabel(at: freshAt), "正在下载")
+        XCTAssertEqual(job.phaseLabel(at: freshAt + 5_000), "等待传输状态")
+        let items = try await api.jobItems(job.id, offset: 0)
+        XCTAssertEqual(items.total, 3)
+        XCTAssertEqual(items.revision, "8")
+        XCTAssertEqual(items.items.map(\.title), ["First", "Second", "Third"])
+        do {
+            _ = try await api.jobItems("../jobs", offset: 0)
+            XCTFail("Invalid identifier")
+        } catch { XCTAssertTrue(error is ProbeError) }
         let result = try await api.cancelJob(job.id)
         XCTAssertFalse(result.active)
         do {
@@ -122,7 +157,7 @@ final class OnlineTests: XCTestCase {
         XCTAssertEqual(capabilities.qualities?["aac-lc"]?.available, false)
         let result = try await api.createJobs(request)
         XCTAssertEqual(result.jobs?.first?.id, "b-2")
-        XCTAssertEqual(result.jobs?.first?.label, "等待中")
+        XCTAssertEqual(result.jobs?.first?.label, "排队中")
     }
 
     @MainActor

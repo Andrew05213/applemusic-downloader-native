@@ -8,7 +8,7 @@ struct OnlinePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if library.page != .account {
+            if library.page != .account && !(library.page == .downloads && online.selectedJobID != nil) {
                 HStack(spacing: 12) {
                     if library.page == .search && !online.searched.isEmpty {
                         Text(online.searched).lineLimit(1).help(online.searched)
@@ -174,6 +174,7 @@ private struct QueueView: View {
     private var entries: [QueueEntry] {
         online.jobs.filter { filter == 0 || (filter == 1 ? $0.active : !$0.active) }
     }
+    private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private var request: CreateJobRequest {
         CreateJobRequest(urlText: urlText, quality: quality, existingPolicy: existingPolicy)
     }
@@ -202,6 +203,37 @@ private struct QueueView: View {
     }
 
     var body: some View {
+        Group {
+            if let job = online.selectedJob {
+                DownloadDetailView(online: online, initial: job)
+            } else {
+                queueList
+            }
+        }
+        .onAppear {
+            if DownloadChoice.qualities.contains(where: { $0.id == settings.saved.quality }) {
+                quality = settings.saved.quality
+            }
+            if DownloadChoice.policies.contains(where: { $0.id == settings.saved.existing }) {
+                existingPolicy = settings.saved.existing
+            }
+        }
+        .task(id: online.selectedJobID) {
+            await online.loadCapabilities()
+            while !Task.isCancelled {
+                await online.refresh()
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+            }
+        }
+        .confirmationDialog("确定取消此下载任务？", isPresented: Binding(
+            get: { target != nil }, set: { if !$0 { target = nil } }
+        ), presenting: target) { job in
+            Button("取消任务", role: .destructive) { Task { await online.cancel(job) } }
+            Button("保留任务", role: .cancel) {}
+        } message: { job in Text(job.title ?? "当前任务") }
+    }
+
+    private var queueList: some View {
         VStack(alignment: .leading, spacing: 12) {
             creator
             Divider()
@@ -222,7 +254,7 @@ private struct QueueView: View {
                     Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                         .frame(width: 32, height: 32).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(online.refreshing || online.creating)
-                    .help("刷新最近 50 条任务，每 5 秒自动更新")
+                    .help("刷新最近 50 条任务，每秒自动更新")
             }
             Divider()
             if !online.jobError.isEmpty {
@@ -239,51 +271,50 @@ private struct QueueView: View {
                 ScrollView {
                     LazyVStack {
                         ForEach(entries) { entry in
-                            HStack(spacing: 14) {
-                                Image(systemName: entry.active ? "arrow.down.circle" : "music.note")
-                                    .font(.title2).foregroundStyle(Color.rose)
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(entry.title ?? "任务 " + String(entry.id.prefix(8))).lineLimit(1)
-                                    Text("\(entry.quality.uppercased()) · \(entry.label) · \(entry.done)/\(entry.total)")
-                                        .font(.system(size: 14)).foregroundStyle(.secondary)
-                                    if entry.total > 0 {
-                                        ProgressView(value: Double(min(entry.total, max(0, entry.done))),
-                                                     total: Double(entry.total))
-                                    }
-                                }
-                                Spacer()
-                                if entry.canCancel {
-                                    Button("取消任务") { target = entry }
-                                        .disabled(online.cancelling != nil || online.refreshing)
-                                }
-                            }.padding(.vertical, 10)
+                            queueRow(entry)
                             Divider()
                         }
                     }
                 }
             }
         }
-        .onAppear {
-            if DownloadChoice.qualities.contains(where: { $0.id == settings.saved.quality }) {
-                quality = settings.saved.quality
+    }
+
+    private func queueRow(_ entry: QueueEntry) -> some View {
+        let progress = entry.progress(at: now)
+        return HStack(spacing: 12) {
+            Button { online.openJob(entry) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: entry.active ? "arrow.down.circle" : "music.note")
+                        .font(.title2).foregroundStyle(entry.active ? Color.rose : Color.secondary)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(entry.heading).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(progress.known ? progress.percent + "%" : entry.label + " · " + entry.done + "/" + entry.total)
+                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Text("\(entry.qualityLabel) · \(entry.policyLabel)")
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        if progress.total > 0 {
+                            ProgressView(value: progress.known ? progress.value : Double(progress.done),
+                                         total: Double(progress.total)).tint(entry.active ? Color.rose : Color.green)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.active {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(entry.realtimeSpeed(at: now) ?? "—").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                            Text(entry.phaseLabel(at: now)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }.frame(width: 82, alignment: .trailing)
+                    }
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("查看任务详情、实时速度和曲目明细")
+            if entry.canCancel {
+                Button("取消任务") { target = entry }
+                    .controlSize(.small).disabled(online.cancelling != nil || online.refreshing)
             }
-            if DownloadChoice.policies.contains(where: { $0.id == settings.saved.existing }) {
-                existingPolicy = settings.saved.existing
-            }
-        }
-        .task {
-            await online.loadCapabilities()
-            while !Task.isCancelled {
-                await online.refresh()
-                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
-            }
-        }
-        .confirmationDialog("确定取消此下载任务？", isPresented: Binding(
-            get: { target != nil }, set: { if !$0 { target = nil } }
-        ), presenting: target) { job in
-            Button("取消任务", role: .destructive) { Task { await online.cancel(job) } }
-            Button("保留任务", role: .cancel) {}
-        } message: { job in Text(job.title ?? "当前任务") }
+        }.padding(.vertical, 8)
     }
 
     private var creator: some View {
@@ -300,7 +331,7 @@ private struct QueueView: View {
                     ZStack(alignment: .topLeading) {
                         if urlText.isEmpty {
                             Text("https://music.apple.com/cn/album/…")
-                                .font(.system(size: 13)).foregroundStyle(.tertiary)
+                                .font(.system(size: 13)).foregroundStyle(Color.primary.opacity(0.28))
                                 .padding(.leading, 9).padding(.top, 7).allowsHitTesting(false)
                         }
                         TextEditor(text: $urlText)

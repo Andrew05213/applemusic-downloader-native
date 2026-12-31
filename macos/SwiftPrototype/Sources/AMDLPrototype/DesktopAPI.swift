@@ -43,19 +43,187 @@ struct CatalogResult: Decodable {
     var more: Int? { nextOffset ?? groups?.first(where: { $0.type == "songs" })?.nextOffset }
 }
 
+struct JobProblem: Decodable, Equatable {
+    let errorCode, errorMessage: String?
+}
+
+struct TransferTotals: Decodable, Equatable {
+    let bytes, totalBytes, processedBytes: Int64
+    let items, unknownItems: Int
+    let estimated: Bool
+    let progress: Double
+
+    var isValid: Bool {
+        items > 0 && items <= 100_000 && unknownItems >= 0 && unknownItems <= items &&
+            bytes >= 0 && totalBytes >= 0 && bytes <= totalBytes && processedBytes >= 0 &&
+            processedBytes <= totalBytes && progress.isFinite && (0...0.99).contains(progress) &&
+            (unknownItems == 0 || estimated)
+    }
+}
+
+struct TransferItem: Decodable, Equatable {
+    let sourceId: String
+    let bytes, totalBytes: Int64
+    let estimated: Bool?
+    let processedBytes: Int64
+    let progress: Double
+    let phase: String
+
+    var isValid: Bool {
+        !sourceId.isEmpty && sourceId.utf8.count <= 200 && bytes >= 0 && totalBytes >= 0 &&
+            processedBytes >= 0 && progress.isFinite && progress >= 0 && progress <= 0.99 &&
+            Self.phases.contains(phase) && (estimated != true || totalBytes > 0)
+    }
+    static let phases: Set<String> = ["preparing", "downloading", "processing", "decrypting", "tagging", "publish"]
+}
+
+struct JobTransfer: Decodable, Equatable {
+    let bytes, bytesPerSecond, at: Int64
+    let phase: String
+    let items: [TransferItem]?
+    let totals: TransferTotals?
+
+    var isValid: Bool {
+        bytes >= 0 && bytesPerSecond >= 0 && at > 0 && TransferItem.phases.contains(phase) &&
+            (items?.count ?? 0) <= 64 && (totals?.isValid ?? true)
+    }
+    func isFresh(at now: Int64) -> Bool {
+        isValid && now - at <= 4_000 && at - now <= 2_000
+    }
+}
+
+struct QueueProgress: Equatable {
+    let total, done: Int
+    let value: Double
+    let known, weighted: Bool
+
+    var fraction: Double { total > 0 ? max(0, min(1, value / Double(total))) : 0 }
+    var percent: String {
+        guard total > 0 else { return "0" }
+        let text = String(format: "%.1f", value / Double(total) * 100)
+        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+    }
+}
+
 struct QueueEntry: Decodable, Identifiable {
     let id, status, quality: String
-    let title: String?
+    let url, title, existingPolicy: String?
     let total, succeeded, skipped, failed, unavailable: Int
+    let attempt: Int?
+    let errorCode, errorMessage: String?
+    let transfer: JobTransfer?
+    let itemCount: Int?
+    let itemsRevision: String?
+    let waitingForSession: Bool?
+    let firstFailedItem: JobProblem?
+
     var canCancel: Bool { ["queued", "running"].contains(status) }
     var active: Bool { canCancel || status == "cancelling" }
     var done: Int { succeeded + skipped + failed + unavailable }
     var label: String {
-        ["queued": "等待中", "running": "下载中", "cancelling": "取消中", "succeeded": "已完成",
+        ["queued": "排队中", "running": "下载中", "cancelling": "正在取消", "succeeded": "已完成",
          "partial": "部分完成", "failed": "失败", "cancelled": "已取消", "interrupted": "已中断"][status] ?? "未知状态"
+    }
+    var qualityLabel: String { DownloadChoice.qualities.first(where: { $0.id == quality })?.title ?? quality.uppercased() }
+    var policyLabel: String {
+        DownloadChoice.policies.first(where: { $0.id == (existingPolicy ?? "skip") })?.title ?? "跳过已有文件"
+    }
+    var heading: String {
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
+        if let url, let link = URL(string: url) {
+            let parts = link.pathComponents.filter { $0 != "/" }
+            let selected = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?
+                .first(where: { $0.name == "i" })?.value
+            let kind = ["album": "专辑", "song": "歌曲", "playlist": "歌单", "library": "私人歌单",
+                        "music-video": "音乐视频"][parts.count > 1 ? parts[1] : ""]
+            if let kind, let identifier = selected ?? parts.last, !identifier.isEmpty { return kind + " · " + identifier }
+        }
+        return "下载任务 · " + String(id.prefix(8))
+    }
+
+    private func transferItems(at now: Int64) -> [TransferItem] {
+        guard active, let value = transfer, value.isFresh(at: now) else { return [] }
+        var seen = Set<String>()
+        return (value.items ?? []).filter { item in
+            item.isValid && item.progress < 0.99 && seen.insert(item.sourceId).inserted
+        }
+    }
+
+    func liveProgress(for sourceId: String, at now: Int64) -> TransferItem? {
+        transferItems(at: now).first(where: { $0.sourceId == sourceId })
+    }
+
+    func progress(at now: Int64) -> QueueProgress {
+        let fresh = transfer?.isFresh(at: now) == true
+        let budget = fresh ? transfer?.totals : nil
+        let total = max(self.total, budget?.items ?? 0)
+        let done = min(total, self.done)
+        let activeItems = transferItems(at: now)
+        let weighted = budget != nil || !activeItems.isEmpty
+        var value = Double(done) + activeItems.reduce(0) { $0 + $1.progress }
+        if active, let budget, budget.items == total, budget.totalBytes > 0, budget.unknownItems == 0 {
+            value = Double(total) * budget.progress
+        }
+        if active { value = min(value, Double(total) * 0.99) }
+        value = max(0, min(Double(total), value))
+        let unknown = budget.map { $0.unknownItems > 0 } ??
+            activeItems.contains(where: { $0.totalBytes <= 0 && $0.progress == 0 })
+        return QueueProgress(total: total, done: done, value: value,
+                             known: total > 0 && !unknown && !(active && weighted && !fresh), weighted: weighted)
+    }
+
+    func transferAmount(at now: Int64) -> String? {
+        guard let transfer, transfer.isFresh(at: now) else { return nil }
+        if let budget = transfer.totals, budget.isValid {
+            let received = DownloadFormat.bytes(budget.bytes)
+            if budget.unknownItems > 0 { return "已下载 \(received) · 总量待确认" }
+            return "已下载 \(received) / " + (budget.estimated ? "预计总量 " : "总量 ") +
+                DownloadFormat.bytes(budget.totalBytes)
+        }
+        let items = transferItems(at: now)
+        guard !items.isEmpty else { return nil }
+        let received = items.reduce(Int64(0)) { $0 + $1.bytes }
+        let unknown = items.contains(where: { $0.totalBytes == 0 })
+        if unknown { return "当前已接收 \(DownloadFormat.bytes(received)) · 总量待确认" }
+        let total = items.reduce(Int64(0)) { $0 + $1.totalBytes }
+        return "当前已接收 \(DownloadFormat.bytes(received)) / \(DownloadFormat.bytes(total))"
+    }
+
+    func realtimeSpeed(at now: Int64) -> String? {
+        guard active, let transfer, transfer.isFresh(at: now), transfer.phase == "downloading" else { return nil }
+        return DownloadFormat.bytes(max(0, transfer.bytesPerSecond)) + "/s"
+    }
+
+    func phaseLabel(at now: Int64) -> String {
+        if status == "queued" { return label }
+        if status == "cancelling" { return label }
+        guard active else { return label }
+        guard let transfer, transfer.isFresh(at: now) else { return "等待传输状态" }
+        return DownloadFormat.phase(transfer.phase)
     }
 }
 struct QueueResult: Decodable { let jobs: [QueueEntry]? }
+
+struct JobItem: Decodable, Identifiable, Equatable {
+    let id, sourceId, status: String
+    let name, errorCode, errorMessage, firstErrorCode: String?
+
+    var title: String {
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        return sourceId.isEmpty ? "未命名曲目" : sourceId
+    }
+    var label: String {
+        ["queued": "等待中", "running": "下载中", "succeeded": "已完成", "failed": "失败",
+         "skipped": "已跳过", "unavailable": "不可用", "interrupted": "已中断", "cancelled": "已取消"][status]
+            ?? "未知状态"
+    }
+}
+
+struct JobItemsPage: Decodable {
+    let items: [JobItem]
+    let total: Int
+    let revision: String
+}
 
 struct DownloadChoice: Identifiable, Equatable {
     let id, title: String
@@ -316,7 +484,9 @@ final class DesktopAPI {
         return data
     }
 
-    func jobs() async throws -> QueueResult { try await send("/api/v1/jobs") }
+    func jobs() async throws -> QueueResult {
+        try await send("/api/v1/jobs", query: [URLQueryItem(name: "summary", value: "true")])
+    }
 
     func capabilities() async throws -> Capabilities { try await send("/api/v1/capabilities") }
 
@@ -326,10 +496,24 @@ final class DesktopAPI {
                               invalidRequest: "请检查 Apple Music 链接，或确认音质和已有文件策略有效")
     }
 
+    func jobItems(_ id: String, offset: Int, limit: Int = 50) async throws -> JobItemsPage {
+        guard offset >= 0, (1...100).contains(limit) else { throw ProbeError("曲目分页无效") }
+        let id = try checkedJobID(id)
+        return try await send("/api/v1/jobs/" + id + "/items", query: [
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "limit", value: String(limit))
+        ])
+    }
+
     func cancelJob(_ id: String) async throws -> QueueEntry {
+        let id = try checkedJobID(id)
+        return try await send("/api/v1/jobs/" + id + "/cancel", body: Data("{}".utf8))
+    }
+
+    private func checkedJobID(_ id: String) throws -> String {
         guard !id.isEmpty, id.utf8.count <= 128, id.utf8.allSatisfy({
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
         }) else { throw ProbeError("任务编号无效") }
-        return try await send("/api/v1/jobs/" + id + "/cancel", body: Data("{}".utf8))
+        return id
     }
 }

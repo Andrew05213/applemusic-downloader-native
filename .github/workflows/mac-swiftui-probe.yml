@@ -57,10 +57,11 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark"]
           assert report['settings'] == {'roundTrip': True, 'restored': True, 'reset': True}
           assert report['online']['account'] == 'needs_login' and report['online']['jobs'] == 0
           assert report['online']['creation'] == {'validation': 'passed', 'anonymousBlocked': True}
+          assert report['online']['detailFixture'] == 'synthetic-running-six-tracks'
           print('Anonymous catalog and preview', report['online'])
           if report['online']['catalog'] != 'ok' or report['online']['preview'] != 'playing':
               print('::warning::Live catalog or preview not verified. See smoke.json.')
@@ -96,6 +97,7 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/service.png
             macos/SwiftPrototype/.build/probe.*/account.png
             macos/SwiftPrototype/.build/probe.*/downloads.png
+            macos/SwiftPrototype/.build/probe.*/job-detail.png
             macos/SwiftPrototype/.build/probe.*/discover.png
             macos/SwiftPrototype/.build/probe.*/search.png
             macos/SwiftPrototype/.build/probe.*/lyrics.png

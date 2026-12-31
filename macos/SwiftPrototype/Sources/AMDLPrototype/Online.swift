@@ -24,14 +24,33 @@ final class Online: ObservableObject {
     @Published private(set) var capabilitiesLoading = false
     @Published private(set) var capabilitiesError = ""
     @Published private(set) var creating = false
+    @Published private(set) var selectedJobID: String?
     private var catalogTask: Task<Void, Never>?
     private var interactionTask: Task<Void, Never>?
+    private var selectedJobCache: QueueEntry?
+    private var smokePreviewJobs: [QueueEntry]?
+    private var smokePreviewItems: [JobItem]?
     private var lastRegion = ""
     private var closed = false
 
     init(api: DesktopAPI, session: Snapshot.Session) {
         self.api = api
         self.session = session
+    }
+
+    var selectedJob: QueueEntry? {
+        guard let selectedJobID else { return nil }
+        return jobs.first(where: { $0.id == selectedJobID }) ?? selectedJobCache
+    }
+
+    func openJob(_ job: QueueEntry) {
+        selectedJobCache = job
+        selectedJobID = job.id
+    }
+
+    func closeJob() {
+        selectedJobID = nil
+        selectedJobCache = nil
     }
 
     func close() {
@@ -117,17 +136,57 @@ final class Online: ObservableObject {
 
     func refresh() async {
         guard !closed, !refreshing, !creating, cancelling == nil else { return }
+        if let smokePreviewJobs {
+            jobs = smokePreviewJobs
+            jobsRead = true
+            jobError = ""
+            return
+        }
         refreshing = true
         defer { refreshing = false }
         do {
             let result = try await api.jobs()
             guard !closed, !Task.isCancelled else { return }
             jobs = result.jobs ?? []
+            if let selectedJobID, let current = jobs.first(where: { $0.id == selectedJobID }) {
+                selectedJobCache = current
+            }
             jobsRead = true
             jobError = ""
         } catch {
             if !Task.isCancelled { jobError = "任务列表刷新失败，请检查本地服务" }
         }
+    }
+
+    func jobItems(_ id: String, offset: Int, limit: Int = 50) async throws -> JobItemsPage {
+        guard !closed else { throw ProbeError("本地服务已停止，请重新连接后再试") }
+        if let smokePreviewJobs, smokePreviewJobs.contains(where: { $0.id == id }) {
+            let all = smokePreviewItems ?? []
+            let start = min(max(0, offset), all.count)
+            let end = min(all.count, start + max(1, limit))
+            let revision = smokePreviewJobs.first(where: { $0.id == id })?.itemsRevision ?? "preview"
+            return JobItemsPage(items: Array(all[start..<end]), total: all.count, revision: revision)
+        }
+        return try await api.jobItems(id, offset: offset, limit: limit)
+    }
+
+    func installSmokePreview(job: QueueEntry, items: [JobItem]) {
+        guard CommandLine.arguments.contains("--smoke") else { return }
+        smokePreviewJobs = [job]
+        smokePreviewItems = items
+        jobs = [job]
+        jobsRead = true
+        jobError = ""
+        openJob(job)
+    }
+
+    func clearSmokePreview() {
+        guard CommandLine.arguments.contains("--smoke") else { return }
+        smokePreviewJobs = nil
+        smokePreviewItems = nil
+        closeJob()
+        jobs = []
+        jobError = ""
     }
 
     func loadCapabilities() async {
