@@ -113,6 +113,16 @@ Beta Preview 上传升级包后，`woa-tcg` 在独立的 `windows-11-arm` 托管
 
 物理 ARM64 设备仍需验证 WHPX 启动和 WHPX 失败后自动回退到 TCG。若托管运行器的加速能力发生变化，实际启动走 WHPX 或发生回退都会使直接 TCG 验收失败。
 
+### x64 与 ARM64 双向卸载重装
+
+Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64 测试包，分别使用 `ubuntu-24.04` 和 `windows-2025`。x64 中间产物仅保留 1 天，不进入发行流程。矩阵任务 `woa-switch` 按本次运行的产物 ID 下载两套完整 NSIS 安装器，检查构建证据摘要、提交、版本、架构、安装器哈希和校验文件。
+
+两个独立的 `windows-11-arm` 运行器分别执行 **x64 → ARM64 → x64** 和 **ARM64 → x64 → ARM64**。每一步都在同一用户、同一安装路径下安装、启动并完整卸载。安装后核对注册、PE 架构、ASAR 和运行时清单。卸载后确认目录、注册和快捷方式均已移除。x64 Electron 和 x64 QEMU 依赖 Windows 的 x64 仿真，两版都要求隔离的 Guest 直接通过 TCG 启动至 `ready` 和 `needs_login`。仿真失败、超时或意外回退均会使任务失败。
+
+脚本只在无已有安装和资料的托管运行器上执行。每轮使用该测试用户的默认 `%APPDATA%\AppleMusicDownloader-v2-test` 目录。首次启动保存语言、并发数、音质和同名文件处理策略。应用退出后，在服务创建的 SQLite 库内写入合成的已完成任务和自定义下载目录，不创建下载请求。后续两次启动均从应用读回资料。重装及卸载后还检查资料标记、`jobs.db` 文件标识、任务和设置内容，核对两个架构数据盘的文件标识、大小、ext4 UUID，并要求未使用的盘内容不变。
+
+查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，保留 7 天。两份报告都应为 `passed`，各有 3 次成功启动、卸载及保留检查，`profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该任务覆盖同版本两种架构的新盘，旧版 `data.img` 继续由 Go 回归覆盖，WHPX 和故障回退留给实机。
+
 ## Windows ARM64 实机离线验收
 
 见[实机准备、运行和报告判读](woa-device.md)。`npm run test:woa-device` 使用完整安装器验证安装、跨版本升级和卸载，并分别检查 WHPX 启动、受控超时后回退到 TCG。默认只预检，传入 `--run` 才安装。单包测试或仅能直接启动 TCG 的主机会报告未完成。

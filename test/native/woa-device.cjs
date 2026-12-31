@@ -194,15 +194,17 @@ function accelerators(manifest, env) {
   return acceleratorResults(result);
 }
 
-function installedRuntime(directory, version, scratch, expected) {
+function installedRuntime(directory, version, scratch, expected, arch = 'arm64') {
   const {verifyPackage, readArchiveFile} = require('../../electron/verify-native-package');
   const resources = path.join(directory, 'resources');
   const receipt = JSON.parse(fs.readFileSync(path.join(resources, 'native-package.json'), 'utf8'));
-  if (receipt.version !== version || receipt.architecture !== 'arm64' || receipt.schemaVersion !== 1) fail('receipt_invalid');
+  if (receipt.version !== version || receipt.architecture !== arch || receipt.schemaVersion !== 1) fail('receipt_invalid');
   if (expected && (receipt.runtimeManifestSHA256 !== expected.runtimeManifestSHA256 ||
       hash(path.join(resources, 'app.asar')) !== expected.archiveSHA256)) fail('installed_kit_mismatch');
   if (version === VERSION) {
     verifyPackage(directory);
+  } else if (arch !== 'arm64') {
+    fail('target_version_mismatch');
   } else {
     // The full current verifier pins today's version, UI inventory and notices.
     // Check the baseline against its own ASAR and receipt instead.
@@ -211,14 +213,16 @@ function installedRuntime(directory, version, scratch, expected) {
     verifyPeMachine(path.join(directory, productName + '.exe'), 'arm64');
     verifyArchitectureBinaries(resources, 'arm64');
   }
-  return isolatedRuntime(path.join(resources, 'native-runtime'), path.join(scratch, 'runtime-' + version), receipt.runtimeManifestSHA256);
+  return isolatedRuntime(path.join(resources, 'native-runtime'), path.join(scratch, 'runtime-' + version), receipt.runtimeManifestSHA256, arch);
 }
-function launch(directory, version, manifest, env) {
+function launch(directory, version, manifest, env, switchTest) {
+  const mode = switchTest ? '--woa-switch' : '--woa-device';
   const output = checked(command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
-    path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', '--woa-device'],
+    path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', mode],
     {env, timeout: 240000}), 'packaged_startup');
   const raw = JSON.parse(output.trim().split(/\r?\n/).at(-1));
-  const summary = packagedEvidence(raw, version);
+  const summary = packagedEvidence(raw, version, switchTest?.arch);
+  if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
   const cause = raw.acceleratorFallback;
   if (cause !== null && !['native_process_start_failed','native_guest_exited','native_guest_not_ready'].includes(cause)) fail('unexpected_fallback');
   return {...summary, acceleratorFallback: cause};
@@ -407,4 +411,5 @@ if (require.main === module) {
   try { process.exitCode = main(process.argv.slice(2)); }
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
-module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment};
+module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
+  inventory, install, installedRuntime, launch, removeInstalled, reason};

@@ -24,11 +24,46 @@ function offlineStartupState(state,architecture){
  return {guestMachine:state.runtime.guestMachine,accelerator:state.runtime.accelerator,
   runtimePhase:state.runtime.phase,sessionState:state.session.state};
 }
+// Only the disposable switch job exercises the real default Windows profile.
+// Save preferences through the installed app, then read them back on both reinstalls.
+async function switchProfile(owner,seed){
+ const result=await owner.evaluate(async seed=>{
+  const api=window.nativeDesktop.api;
+  const key='native-v2-download-defaults';
+  if(seed){
+   const {settings}=await api('/api/v1/settings/download');
+   await api('/api/v1/settings/download',{method:'PUT',body:{...settings,language:'fr-CA'}});
+   await api('/api/v1/settings/download-concurrency',{method:'PUT',body:{downloadConcurrency:2}});
+   localStorage.setItem(key,JSON.stringify({quality:'flac',existing:'fail'}));
+  }
+  const prefs=await api('/api/v1/settings/download');
+  const parallel=await api('/api/v1/settings/download-concurrency');
+  const jobs=await api('/api/v1/jobs?limit=30&summary=true');
+  const state=await api('/api/native/state');
+  return {settings:prefs.overridden && prefs.settings.language==='fr-CA' &&
+    parallel.overridden && parallel.downloadConcurrency===2,
+   defaults:JSON.parse(localStorage.getItem(key)||'null'),directory:state.downloadDirectory,
+   history:jobs.jobs.some(job=>job.id==='woa-history' && job.status==='succeeded')};
+ },seed);
+ assert.equal(result.settings,true);
+ assert.deepEqual(result.defaults,{quality:'flac',existing:'fail'});
+ if(!seed){
+  assert.equal(result.history,true);
+  assert.equal(result.directory,path.join(require('node:os').tmpdir(),'downloads'));
+ }
+ return seed?'seeded':'restored';
+}
 async function main(){
  const { _electron:electron }=require('playwright');
  const {expect}=require('@playwright/test');
  const [executable,manifest,mode,option,device]=process.argv.slice(2);
- const onDevice=device==='--woa-device';
+ const switching=device==='--woa-switch';
+ const onDevice=device==='--woa-device'||switching;
+ if(switching){
+  assert.equal(process.env.GITHUB_JOB,'woa-switch');
+  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  assert.ok(['seeded','restored'].includes(process.env.WOA_CHECK));
+ }
  if(onDevice){
   assert.equal(option,'--startup-only');
   assert.equal(process.arch,'arm64');
@@ -40,10 +75,11 @@ async function main(){
   assert.equal(mode,'--packaged');
   assert.ok(['x64','arm64'].includes(process.arch));
   assert.equal(bundle.controlProtocol,1);
-  assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
+  if(switching)assert.ok(['amd64','arm64'].includes(bundle.architecture));
+  else assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
  }
  const temp=require('node:os').tmpdir();
- const profile=onDevice ? path.join(temp,'profile') : startupOnly ? fs.mkdtempSync(path.join(temp,'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
+ const profile=switching ? path.join(process.env.APPDATA,'AppleMusicDownloader-v2-test') : onDevice ? path.join(temp,'profile') : startupOnly ? fs.mkdtempSync(path.join(temp,'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
  if(onDevice){
   // Both installed versions must use the disposable profile created by the same run.
   assert.equal(fs.readFileSync(path.join(profile,'.native-fixture'),'utf8'),'synthetic-only\n');
@@ -63,9 +99,9 @@ async function main(){
  ];
  if(!startupOnly)new DiagnosticJournal(path.join(profile,'auth-diagnostics.json')).observe({diagnostics:{events:synthetic}});
  const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,TEMP:process.env.TEMP,TMP:process.env.TMP,PATH:'',LOCALAPPDATA:process.env.LOCALAPPDATA,APPDATA:process.env.APPDATA};
- if(startupOnly)Object.assign(env,{APPDATA:profile,LOCALAPPDATA:profile});
+ if(startupOnly&&!switching)Object.assign(env,{APPDATA:profile,LOCALAPPDATA:profile});
  const startedAt=Date.now();
- const app=await electron.launch({executablePath:executable,args:[...(mode==='--packaged'?[]:[path.join(root,'src/main/native-main.js')]),'--native-manifest',path.resolve(manifest),'--native-fixture-profile',profile],env,timeout:30000});
+ const app=await electron.launch({executablePath:executable,args:[...(mode==='--packaged'?[]:[path.join(root,'src/main/native-main.js')]),'--native-manifest',path.resolve(manifest),...(switching?[]:['--native-fixture-profile',profile])],env,timeout:30000});
  let exited=false;app.on('close',()=>{exited=true;});
  const evidence={scope:'real-electron-native-entry-isolated',realAccountsUsed:0,mediaRequestsAttempted:0};
  try{
@@ -84,11 +120,12 @@ async function main(){
    // Both packaging jobs launch the configured product EXE. The x64 smoke
    // runs in a minimal fixture without the builder's transitive dependencies.
    assert.equal(identity.name,path.basename(executable,'.exe'));
-   assert.equal(path.resolve(identity.profile),path.resolve(profile));
+   if(switching)assert.equal(fs.realpathSync.native(identity.profile),fs.realpathSync.native(profile));
+   else assert.equal(path.resolve(identity.profile),path.resolve(profile));
    assert.equal(identity.electron,'45.0.0');
    assert.ok(identity.path.endsWith('app.asar'));
    if(startupOnly){
-    assert.equal(identity.arch,process.arch);
+    assert.equal(identity.arch,switching && bundle.architecture==='amd64'?'x64':process.arch);
     assert.equal(path.relative(path.dirname(executable),identity.path),path.join('resources','app.asar'));
    }
    evidence.packagedIdentityVerified=true;
@@ -147,6 +184,7 @@ async function main(){
    Object.assign(evidence,offlineStartupState(state,bundle.architecture));
    if(onDevice)evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
+   if(switching)evidence.profileCheck=await switchProfile(owner,process.env.WOA_CHECK==='seeded');
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;
    evidence.passed=true;
@@ -321,4 +359,4 @@ async function main(){
  }finally{if(!exited)await app.close();fs.writeFileSync(path.join(profile,'evidence.json'),JSON.stringify(evidence,null,2)+'\n');process.stdout.write(JSON.stringify({...evidence,evidence:path.join(profile,'evidence.json')})+'\n');}
 }
 if(require.main===module)main().catch(error=>{process.stderr.write('native_electron_fixture_failed: '+error.message+'\n');process.exitCode=1;});
-module.exports={assertStartupTrace,offlineStartupState};
+module.exports={assertStartupTrace,offlineStartupState,switchProfile};

@@ -95,8 +95,8 @@ test('preview launches the audited EXE with an independently verified, disposabl
 
 test('ARM64 beta preview builds a native installer and records host identity without creating a release', () => {
   const script = read('electron/native-cloud-arm64-preview.js');
-  assert.match(script, /buildGuest\(\{output: GUEST_DIR, arch: 'arm64'\}\)/);
-  assert.match(script, /arch: 'arm64', isolated: false/);
+  assert.match(script, /buildGuest\(\{output: guest, arch\}\)/);
+  assert.match(script, /receiptSHA256: receipt, arch, isolated: false/);
   const smoke = script.indexOf('test/native/native-arm64-guest-smoke.cjs');
   assert.ok(smoke > 0 && smoke < script.indexOf('electron/dist-native.js'));
   assert.ok(script.includes("path.join(bundle, manifest.qemu)"));
@@ -108,7 +108,7 @@ test('ARM64 beta preview builds a native installer and records host identity wit
     assert.ok(script.includes(evidence), evidence);
   }
   assert.match(script, /require\('\.\/audit-native-installer'\)\.audit\(installer\)/);
-  const packaged = script.indexOf('const packagedSmoke = smokePackagedApp(audited)');
+  const packaged = script.indexOf('const packagedSmoke = arm ? smokePackagedApp(audited) : undefined');
   assert.ok(packaged > script.indexOf('.audit(installer)') && packaged < script.indexOf('writeEvidence(evidence)'));
   assert.match(script, /passed: true, preview: true, releaseCreated: false/);
   assert.match(script, /installerSHA256: built\.installerSHA256/);
@@ -128,8 +128,8 @@ test('ARM64 beta preview workflow is branch-scoped, least privilege and uploads 
   assert.match(workflow, /cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|workflow_run:|branches: \[(?:main|master)\]/);
   assert.match(workflow, /permissions:\r?\n  contents: read/);
-  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'windows-11-arm', 'windows-11-arm']);
-  for (const job of ['verify', 'verify-arm64', 'guest', 'installer', 'woa-tcg']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
+  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'ubuntu-24.04', 'windows-2025', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm']);
+  for (const job of ['verify', 'verify-arm64', 'guest', 'guest-x64', 'installer', 'installer-x64', 'woa-switch', 'woa-tcg']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify\.yml/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify-arm64\.yml/);
   assert.match(workflow, /needs: \[verify, verify-arm64, guest\]/);

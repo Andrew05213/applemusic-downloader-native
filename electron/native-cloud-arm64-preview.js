@@ -11,8 +11,8 @@ const {hash, copyTree, verifyGuestSources} = require('./native-package');
 const {buildGuest, buildNativeRuntime, makeManifest} = require('./build-native-runtime');
 const {sealGuestExport, verifyGuestExport} = require('./native-cloud-guest');
 
-const GUEST_DIR = path.join(ROOT, '.artifacts/cloud-guest-arm64');
-const EVIDENCE_FILE = path.join(ROOT, '.artifacts/native-arm64-preview-evidence.json');
+const {artifactSuffix, toNodeArch} = require('./native-arch');
+const guestDirectory = arch => path.join(ROOT, '.artifacts/cloud-guest-' + arch);
 
 function run(executable, args, options = {}) {
   const result = spawnSync(executable, args, {
@@ -54,51 +54,55 @@ function arm64HostIdentity() {
 }
 
 function writeEvidence(value) {
+  const EVIDENCE_FILE = path.join(ROOT, '.artifacts/native-' + value.architecture + '-preview-evidence.json');
   fs.mkdirSync(path.dirname(EVIDENCE_FILE), {recursive: true});
-  fs.writeFileSync(EVIDENCE_FILE, JSON.stringify(value, null, 2) + '\n');
+  fs.writeFileSync(EVIDENCE_FILE, JSON.stringify(value, null, 2) + '\n', {flag: 'wx'});
+  appendOutput({proof_sha256: hash(EVIDENCE_FILE)});
 }
 
-function linux() {
+function linux(arch) {
+  const guest = guestDirectory(arch);
   if (process.platform !== 'linux') throw new Error('native_arm64_preview_linux_required');
-  if (fs.existsSync(GUEST_DIR)) throw new Error('native_arm64_preview_guest_output_exists');
+  if (fs.existsSync(guest)) throw new Error('native_arm64_preview_guest_output_exists');
   const commit = sourceIdentity();
-  const output = buildGuest({output: GUEST_DIR, arch: 'arm64'});
+  const output = buildGuest({output: guest, arch});
   const receipt = sealGuestExport(output, commit, ROOT);
   appendOutput({guest_receipt_sha256: receipt});
-  const result = {passed: true, phase: 'guest', architecture: 'arm64', commit, guestReceiptSHA256: receipt};
+  const result = {passed: true, phase: 'guest', architecture: arch, commit, guestReceiptSHA256: receipt};
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 
 // Only the network mode may change. Rehash the copy against the installer
 // manifest to verify every guest file, blank disk and QEMU DLL.
-function isolatedRuntime(runtime, destination, expectedHash) {
+function isolatedRuntime(runtime, destination, expectedHash, arch = 'arm64') {
   const file = path.join(runtime, 'bundle.json');
   if (hash(file) !== expectedHash) throw new Error('native_arm64_preview_manifest_changed');
   const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (manifest.architecture !== 'arm64' || manifest.controlProtocol !== 1 || manifest.isolated !== false) {
+  if (manifest.architecture !== arch || manifest.controlProtocol !== 1 || manifest.isolated !== false) {
     throw new Error('native_arm64_preview_bundle_invalid');
   }
   fs.mkdirSync(destination);
   for (const name of ['guest', 'qemu', 'notices']) copyTree(path.join(runtime, name), path.join(destination, name));
-  const offline = makeManifest(destination, {arch: 'arm64', isolated: true});
+  const offline = makeManifest(destination, {arch, isolated: true});
   if (JSON.stringify(offline) !== JSON.stringify({...manifest, isolated: true})) throw new Error('native_arm64_preview_payload_changed');
   const target = path.join(destination, 'bundle.json');
   fs.writeFileSync(target, JSON.stringify(offline, null, 2) + '\n', {flag: 'wx'});
   return target;
 }
 
-function packagedEvidence(result, expectedVersion = VERSION) {
+function packagedEvidence(result, expectedVersion = VERSION, arch = 'arm64') {
   if (result?.scope !== 'real-electron-native-entry-isolated' || result.localVersion !== expectedVersion) {
     throw new Error('native_arm64_preview_packaged_smoke_failed');
   }
-  return verifiedSmoke(result);
+  return verifiedSmoke(result, arch);
 }
 
-function verifiedSmoke(result) {
-  if (result?.passed !== true || result.startupOnly !== true || result.electronArchitecture !== 'arm64' ||
+function verifiedSmoke(result, arch = 'arm64') {
+  const guest = arch === 'arm64' ? 'aarch64' : 'x86_64';
+  if (result?.passed !== true || result.startupOnly !== true || result.electronArchitecture !== toNodeArch(arch) ||
       result.packagedIdentityVerified !== true || result.isolatedProfileVerified !== true ||
       result.visibleMainAndStartupTraceVerified !== true || result.automaticUnifiedLogin !== true ||
-      result.runtimePhase !== 'ready' || result.guestMachine !== 'aarch64' || !['tcg', 'whpx'].includes(result.accelerator) ||
+      result.runtimePhase !== 'ready' || result.guestMachine !== guest || !['tcg', 'whpx'].includes(result.accelerator) ||
       result.sessionState !== 'needs_login' || result.realAccountsUsed !== 0 || result.mediaRequestsAttempted !== 0) {
     throw new Error('native_arm64_preview_packaged_smoke_failed');
   }
@@ -129,25 +133,33 @@ function smokePackagedApp(audited, runner = run) {
   }
 }
 
-function windows() {
+function windows(arch) {
+  const guest = guestDirectory(arch);
+  const arm = arch === 'arm64';
   if (process.platform !== 'win32') throw new Error('native_arm64_preview_windows_required');
-  const host = arm64HostIdentity();
+  if (process.arch !== toNodeArch(arch)) throw new Error('native_preview_arch_mismatch');
+  const host = arm ? arm64HostIdentity() : {nodeArchitecture: process.arch};
   const commit = sourceIdentity();
   const receipt = process.env.AMDL_GUEST_RECEIPT_SHA256 || '';
   if (!/^[a-f0-9]{64}$/.test(receipt)) throw new Error('native_arm64_preview_guest_receipt_missing');
-  if (!fs.existsSync(GUEST_DIR)) throw new Error('native_arm64_preview_guest_missing');
-  const source = verifyGuestSources(GUEST_DIR, ROOT);
-  if (source.architecture !== 'arm64') throw new Error('native_arm64_preview_guest_arch_invalid');
-  verifyGuestExport(GUEST_DIR, commit, receipt, ROOT);
+  if (!fs.existsSync(guest)) throw new Error('native_arm64_preview_guest_missing');
+  const source = verifyGuestSources(guest, ROOT);
+  if (source.architecture !== arch) throw new Error('native_arm64_preview_guest_arch_invalid');
+  verifyGuestExport(guest, commit, receipt, ROOT);
 
-  const bundle = buildNativeRuntime({guestInput: GUEST_DIR, commit, receiptSHA256: receipt, arch: 'arm64', isolated: false});
+  const bundle = buildNativeRuntime({guestInput: guest, commit, receiptSHA256: receipt, arch, isolated: false});
   const manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'bundle.json'), 'utf8'));
-  if (manifest.architecture !== 'arm64' || manifest.isolated !== false) throw new Error('native_arm64_preview_bundle_invalid');
+  if (manifest.architecture !== arch || manifest.isolated !== false) throw new Error('native_arm64_preview_bundle_invalid');
 
-  // Boot a disposable copy with restricted networking before packaging.
-  const smoke = JSON.parse(run(process.execPath, ['test/native/native-arm64-guest-smoke.cjs',
-    bundle, '--qemu', path.join(bundle, manifest.qemu)], {capture: true}));
-  if (smoke.passed !== true || !smoke.markers?.includes('lite_offline_ready')) throw new Error('native_arm64_preview_smoke_failed');
+  // The x64 test package is exercised on WoA by the two switch jobs.
+  let offlineSmoke;
+  if (arm) {
+    // Boot a disposable copy with restricted networking before packaging.
+    const smoke = JSON.parse(run(process.execPath, ['test/native/native-arm64-guest-smoke.cjs',
+      bundle, '--qemu', path.join(bundle, manifest.qemu)], {capture: true}));
+    if (smoke.passed !== true || !smoke.markers?.includes('lite_offline_ready')) throw new Error('native_arm64_preview_smoke_failed');
+    offlineSmoke = {accelerator: 'tcg', seconds: smoke.seconds, markers: smoke.markers};
+  }
 
   const logDirectory = path.join(ROOT, '.artifacts/cloud-arm64-preview-' + crypto.randomUUID());
   fs.mkdirSync(logDirectory, {recursive: true});
@@ -172,17 +184,17 @@ function windows() {
 
   const installer = path.resolve(built.installer || '');
   const relative = path.relative(path.join(ROOT, '.artifacts/installers'), installer);
-  const filename = 'AppleMusicDownloader-' + VERSION + '-Setup-arm64.exe';
+  const filename = 'AppleMusicDownloader-' + VERSION + '-Setup' + artifactSuffix(arch) + '.exe';
   if (relative.startsWith('..') || path.isAbsolute(relative) || path.basename(installer) !== filename ||
-      built.architecture !== 'arm64' || hash(installer) !== built.installerSHA256 ||
+      built.architecture !== arch || hash(installer) !== built.installerSHA256 ||
       fs.readFileSync(installer + '.sha256', 'utf8') !== built.installerSHA256 + '  ' + filename + '\n') throw new Error('native_arm64_preview_installer_invalid');
   const audited = require('./audit-native-installer').audit(installer);
-  if (audited.architecture !== 'arm64' || audited.installerSHA256 !== built.installerSHA256) throw new Error('native_arm64_preview_audit_invalid');
+  if (audited.architecture !== arch || audited.installerSHA256 !== built.installerSHA256) throw new Error('native_arm64_preview_audit_invalid');
 
-  const packagedSmoke = smokePackagedApp(audited);
+  const packagedSmoke = arm ? smokePackagedApp(audited) : undefined;
   const evidence = {
-    passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: 'arm64', commit, packagedSmoke,
-    host, offlineSmoke: {accelerator: 'tcg', seconds: smoke.seconds, markers: smoke.markers},
+    passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: arch, commit, packagedSmoke,
+    host, offlineSmoke,
     guestReceiptSHA256: receipt, runtimeBundle: path.relative(ROOT, bundle).split(path.sep).join('/'),
     runtimeManifestSHA256: hash(path.join(bundle, 'bundle.json')), installer: filename,
     installerSHA256: built.installerSHA256, installerBytes: fs.statSync(installer).size,
@@ -196,8 +208,9 @@ function windows() {
 const step = process.argv[2];
 if (require.main === module) {
   try {
-    if (process.argv.length !== 3 || !['linux', 'windows'].includes(step)) throw new Error('native_arm64_preview_arguments_invalid');
-    if (step === 'linux') linux(); else windows();
+    if (process.argv.length !== 3 || !['linux', 'windows', 'linux-x64', 'windows-x64'].includes(step)) throw new Error('native_arm64_preview_arguments_invalid');
+    const arch = step.endsWith('-x64') ? 'amd64' : 'arm64';
+    if (step.startsWith('linux')) linux(arch); else windows(arch);
   } catch (error) {
     process.stderr.write((/^native_[a-z0-9_-]+$/.test(error.message) ? error.message : 'native_arm64_preview_failed') + '\n');
     process.exitCode = 1;
