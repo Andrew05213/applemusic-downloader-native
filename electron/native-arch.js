@@ -23,7 +23,7 @@ function artifactSuffix(arch = process.arch) {
 
 // The process architecture still selects updates and runtime assets. Only
 // Electron's native translation check can opt a Windows x64 app into guidance.
-function isX64OnArm64(app, platform = process.platform, arch = process.arch) {
+function isX64OnArm64(app, platform, arch) {
   if (platform !== 'win32' || arch !== 'x64') return false;
   try { return app.runningUnderARM64Translation === true; }
   catch { return false; }

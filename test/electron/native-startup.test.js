@@ -144,7 +144,7 @@ function mainFixture(host) {
     return { isDestroyed: () => false, webContents: { mainFrame: frame, send() {} }, close: () => calls.push(name + '-close'), show: () => calls.push(name + '-show'), focus: () => calls.push(name + '-focus') };
   };
   const boot = window('splash'); const owner = window('main');
-  const context = vm.createContext({ require: name => name === 'electron' ? { app: { runningUnderARM64Translation: host?.translated, whenReady: () => new Promise(() => {}), on() {}, quit: () => calls.push('quit') }, ipcMain: { handle: (name, action) => handlers.set(name, action) } } : require(name), __dirname: path.resolve(__dirname, '../../src/main'), process: host ? {platform:'win32',arch:host.arch,argv:[]} : process, console, URL, setInterval, clearInterval, fixtureBoot: boot, fixtureOwner: owner, fixtureCalls: calls });
+  const context = vm.createContext({ require: name => name === 'electron' ? { app: { runningUnderARM64Translation: host?.translated, whenReady: () => new Promise(() => {}), on() {}, quit: () => calls.push('quit') }, ipcMain: { handle: (name, action) => handlers.set(name, action) } } : require(name), __dirname: path.resolve(__dirname, '../../src/main'), process: host ? {platform:host.platform,arch:host.arch,argv:[]} : process, console, URL, setInterval, clearInterval, fixtureBoot: boot, fixtureOwner: owner, fixtureCalls: calls });
   vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../src/main/native-main.js'), 'utf8'), context);
   vm.runInContext('startupWindow=fixtureBoot;owner=fixtureOwner;login={observe(){fixtureCalls.push("login");}};startup={snapshot(){return {phase:"loading"}},finish(){fixtureCalls.push("finish")},observe(value){fixtureCalls.push("startup-"+value.state)}};bindIPC();', context);
   boot.webContents.mainFrame.url = vm.runInContext('startupURL', context);
@@ -218,16 +218,23 @@ test('catalog readiness reflects the guest runtime in both initial snapshots and
   assert.deepEqual(published, [false, true, true, false]);
 });
 test('main snapshots and events after early reveal use host identity, never a service-supplied hint', async () => {
-  for (const host of [{arch:'x64',translated:true},{arch:'x64',translated:false},{arch:'arm64',translated:false}]) {
+  for (const host of [
+    {platform:'win32',arch:'x64',translated:true,showGuide:true},
+    {platform:'win32',arch:'x64',translated:false},
+    {platform:'win32',arch:'arm64',translated:false},
+    {platform:'win32',arch:'arm64',translated:true},
+    {platform:'darwin',arch:'x64',translated:true},
+    {platform:'linux',arch:'x64',translated:true},
+  ]) {
     const f = mainFixture(host);
     const read = () => f.handlers.get('native:state')(f.event(f.owner));
     const published = [];
     f.owner.webContents.send = (_channel, snapshot) => published.push(snapshot.arm64Migration);
-    const initial = host.translated ? 'recommended' : undefined;
+    const initial = host.showGuide ? 'recommended' : undefined;
     assert.equal((await read()).arm64Migration,initial);
     await vm.runInContext('mainLoaded=Promise.resolve();revealMain()',f.context);
     vm.runInContext("runtimeFailed({stage:'runtime_boot',code:'native_guest_exited'})",f.context);
-    const failed = host.translated ? 'guest_failed' : undefined;
+    const failed = host.showGuide ? 'guest_failed' : undefined;
     assert.equal((await read()).arm64Migration,failed);
     vm.runInContext("observe({state:'needs_login',arm64Migration:'guest_failed'})",f.context);
     assert.equal((await read()).arm64Migration,initial);

@@ -15,7 +15,7 @@ const { NativeLoginCoordinator, safeSession } = require('../../electron/native-l
 const authInteraction = require('../../electron/native-interaction');
 const { VERSION } = require('../../electron/native-version');
 const { isX64OnArm64, migrationHint } = require('../../electron/native-arch');
-const x64OnArm64 = isX64OnArm64(app);
+const x64OnArm64 = isX64OnArm64(app, process.platform, process.arch);
 const { createUpdates } = require('../../electron/native-updates');
 const { NativeCache, catalogTarget, artworkHandler } = require('../../electron/native-cache');
 protocol?.registerSchemesAsPrivileged?.([{scheme:'amdl-artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
