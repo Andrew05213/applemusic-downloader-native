@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   swiftui:
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[macos-15]') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 32
     env:
       GOTOOLCHAIN: local
@@ -29,6 +29,14 @@ jobs:
           set -euo pipefail
           test "$(uname -sm)" = "Darwin arm64"
           sw_vers
+          if [[ "$(sw_vers -productVersion)" == 15.* ]]; then
+            for xcode in /Applications/Xcode_26*.app; do
+              if [[ -d "$xcode/Contents/Developer" ]]; then
+                export DEVELOPER_DIR="$xcode/Contents/Developer"
+              fi
+            done
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           swift --version
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
