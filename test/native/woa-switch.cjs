@@ -145,7 +145,7 @@ function roundTrip(packages, work, profile, report, ops = device) {
       stage('launch');
       const expected = report.steps.length === 1 ? 'seeded' : 'restored';
       const env = {...device.offlineEnvironment(scratch), WOA_CHECK: expected};
-      const launch = ops.launch(directory, VERSION, manifest, env, {arch, check: expected});
+      const launch = ops.launch(directory, VERSION, manifest, env, {arch, check: expected, step});
       step.launch = verifiedSmoke(launch, arch);
       if (launch.accelerator !== 'tcg' || launch.acceleratorFallback !== null) fail('direct_tcg_required');
       stage('profile');

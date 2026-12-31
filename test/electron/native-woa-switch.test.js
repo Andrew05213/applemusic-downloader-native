@@ -79,6 +79,17 @@ test('installed UI must read back saved defaults, history and download settings 
   await assert.rejects(switchProfile(owner,false),assert.AssertionError);
 });
 
+test('switch diagnostics keep only known checkpoints and safe guest state on failure', () => {
+  const {switchDiagnostics} = require('../native/woa-device.cjs');
+  const runtime = {phase:'failed',stage:'runtime_boot',code:'native_guest_exited',
+    accelerator:'tcg',guestBootEvent:'init_start',processExitCode:1};
+  const raw = {checkpoint:'login_window',failure:'private error',evidence:'private path',
+    switchRuntime:{...runtime,private:'private diagnostic'}};
+  assert.deepEqual(switchDiagnostics('log\n'+JSON.stringify(raw)),{checkpoint:'login_window',runtime});
+  assert.deepEqual(switchDiagnostics('no JSON'),{checkpoint:'no_result'});
+  assert.doesNotMatch(JSON.stringify(switchDiagnostics(JSON.stringify({...raw,checkpoint:'private'}))),/private/);
+});
+
 function temporary(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woa-switch-'));
   t.after(() => fs.rmSync(dir, {recursive:true, force:true}));

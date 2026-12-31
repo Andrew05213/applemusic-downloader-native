@@ -104,6 +104,7 @@ async function main(){
  const app=await electron.launch({executablePath:executable,args:[...(mode==='--packaged'?[]:[path.join(root,'src/main/native-main.js')]),'--native-manifest',path.resolve(manifest),...(switching?[]:['--native-fixture-profile',profile])],env,timeout:30000});
  let exited=false;app.on('close',()=>{exited=true;});
  const evidence={scope:'real-electron-native-entry-isolated',realAccountsUsed:0,mediaRequestsAttempted:0};
+ if(switching)evidence.checkpoint='identity';
  try{
   if(startupOnly){
    // Playwright may attach after the short splash. Check it in the main process trace below.
@@ -160,14 +161,17 @@ async function main(){
      evidence.startupCloseExits=true;evidence.passed=true;return;
    }
   }
+  if(switching)evidence.checkpoint='control';
   const preparingOwner=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   await preparingOwner.waitForFunction(()=>typeof window.nativeDesktop?.api==='function');
   const preparingState=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
   assert.ok(['stopped','starting','ready'].includes(preparingState.runtime.phase),JSON.stringify(preparingState.runtime));
   evidence.controlAPIElapsedMs=Date.now()-startedAt;
+  if(switching)evidence.checkpoint='login_window';
   const deadline=Date.now()+90000;let login;
   while(Date.now()<deadline){login=app.windows().find(win=>win.url().endsWith('/native-login.html'));if(login)break;await new Promise(resolve=>setTimeout(resolve,250));}
-  assert.ok(login,'missing automatic login window');const owner=app.windows().find(win=>win.url().endsWith('/native-index.html'));assert.ok(owner);
+  assert.ok(login,'missing automatic login window');
+  if(switching)evidence.checkpoint='startup_trace';const owner=app.windows().find(win=>win.url().endsWith('/native-index.html'));assert.ok(owner);
   evidence.automaticLoginElapsedMs=Date.now()-startedAt;
   assert.equal(app.windows().some(win=>win.url().endsWith('/native-startup.html')),false);
   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith('/native-index.html')).isVisible()),true);
@@ -184,7 +188,11 @@ async function main(){
    Object.assign(evidence,offlineStartupState(state,bundle.architecture));
    if(onDevice)evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
-   if(switching)evidence.profileCheck=await switchProfile(owner,process.env.WOA_CHECK==='seeded');
+   if(switching){
+    evidence.checkpoint='profile';
+    evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
+    evidence.profileCheck=await switchProfile(owner,process.env.WOA_CHECK==='seeded');
+   }
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;
    evidence.passed=true;
@@ -353,6 +361,12 @@ async function main(){
   evidence.failure=error.message;
   const page=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   try{evidence.failureState=await page.evaluate(async()=>{try{const state=await window.nativeDesktop.api('/api/native/state');return {runtime:state.runtime?.phase,code:state.runtime?.code,session:state.session?.state};}catch(error){return {apiError:error.message};}});}catch{evidence.failureState={apiError:'fixture_state_unavailable'};}
+  if(switching && page){
+   try{
+    const runtime=await page.evaluate(async()=>(await window.nativeDesktop.api('/api/native/state')).runtime);
+    evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(runtime);
+   }catch{ /* An unavailable service cannot provide a runtime snapshot. */ }
+  }
   const visible=app.windows().find(win=>win.url().endsWith('/native-startup.html'))||page;
   if(visible)await visible.screenshot({path:path.join(profile,'failure.png')}).catch(()=>{});
   throw error;

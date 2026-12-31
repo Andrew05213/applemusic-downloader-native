@@ -215,11 +215,23 @@ function installedRuntime(directory, version, scratch, expected, arch = 'arm64')
   }
   return isolatedRuntime(path.join(resources, 'native-runtime'), path.join(scratch, 'runtime-' + version), receipt.runtimeManifestSHA256, arch);
 }
+// A failed child may emit raw error text, screenshots and user paths. Retain
+// only the fixed checkpoints and the desktop's allowlisted runtime fields.
+function switchDiagnostics(stdout) {
+  try {
+    const raw = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
+    const allowed = ['identity','control','login_window','startup_trace','profile'];
+    return {checkpoint: allowed.includes(raw.checkpoint) ? raw.checkpoint : 'unknown',
+      runtime: require('../../electron/native-diagnostics').safeRuntime(raw.switchRuntime)};
+  } catch { return {checkpoint: 'no_result'}; }
+}
 function launch(directory, version, manifest, env, switchTest) {
   const mode = switchTest ? '--woa-switch' : '--woa-device';
-  const output = checked(command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
+  const child = command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
     path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', mode],
-    {env, timeout: 240000}), 'packaged_startup');
+    {env, timeout: 240000});
+  if (switchTest) switchTest.step.diagnostics = switchDiagnostics(child.stdout);
+  const output = checked(child, 'packaged_startup');
   const raw = JSON.parse(output.trim().split(/\r?\n/).at(-1));
   const summary = packagedEvidence(raw, version, switchTest?.arch);
   if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
@@ -412,4 +424,4 @@ if (require.main === module) {
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
 module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
-  inventory, install, installedRuntime, launch, removeInstalled, reason};
+  inventory, install, installedRuntime, launch, removeInstalled, reason, switchDiagnostics};
