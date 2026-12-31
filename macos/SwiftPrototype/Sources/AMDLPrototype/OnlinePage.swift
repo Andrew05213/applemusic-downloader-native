@@ -339,7 +339,7 @@ private struct QueueView: View {
                         .foregroundStyle(.secondary)
                     ZStack(alignment: .topLeading) {
                         if urlText.isEmpty {
-                            Text("https://music.apple.com/cn/album/…")
+                            Text(verbatim: "https://music.apple.com/cn/album/…")
                                 .font(.system(size: 13)).foregroundStyle(.secondary)
                                 .padding(.leading, 9).padding(.top, 7).allowsHitTesting(false)
                         }
