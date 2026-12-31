@@ -2,7 +2,9 @@
 
 工作流入口为 `.github/workflows/verify.yml` 和 `release-native.yml`。正式安装包位于[本仓库 Releases](https://github.com/Andrew05213/applemusic-downloader-native/releases)，版本来自 `package.json`。
 
-## 双架构发行演练与草稿
+## 发行架构范围（当前）
+
+### 双架构发行演练与草稿
 
 手动入口为 `release-dual.yml`（Native Dual Windows Release）。先在目标分支使用默认参数演练。它复用 `preview-arm64.yml`，包括 Windows x64、Windows ARM64、历史 x64 迁移、双向重装、TCG 升级、更新检查、异常恢复、稳定性和 WHPX 能力探测。向 WoA 分支推送也执行同一套只读演练。探测不可用时只证明已完成探测，不能据此宣称硬件加速或回退通过。
 
@@ -10,7 +12,7 @@
 
 只有工作流已进入 main、在 main 手动选择 `create_draft` 和 `public_release` 两个选项并通过策略校验后，才会重新构建分发候选包。独立的 `draft` 任务重新校验清单摘要、四个附件、当前 main 提交和标签可用性，只允许为同一提交创建一个新草稿预发布。x64 沿用 `-Setup.exe`，ARM64 使用 `-Setup-arm64.exe`。已存在的标签、草稿或发布均不覆盖。不得用此入口替代第三方权利核查、实机与业务验收。公开发布仍须另行人工处理。
 
-## 兼容的 x64 发行入口
+### 兼容的 x64 发行入口
 
 现有 `release:native`、`release-native.yml` 和 `release-cloud.yml` **仅支持 Windows x64**。发行流程使用默认 x64 runtime，核对 `AppleMusicDownloader-<版本>-Setup.exe` 文件名，并保留原有的发布开关、私有仓库限制、标签防覆盖、草稿默认关闭及第三方权利未完成声明。
 
