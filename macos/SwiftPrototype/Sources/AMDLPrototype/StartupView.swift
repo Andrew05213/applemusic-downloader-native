@@ -3,6 +3,7 @@ import SwiftUI
 struct StartupView: View {
     @ObservedObject var service: Service
     @ObservedObject var library: Library
+    @State private var confirmDisk = false
     private var failed: Bool { service.failure != nil && !service.running }
     var body: some View {
         VStack(spacing: 18) {
@@ -28,8 +29,16 @@ struct StartupView: View {
                 HStack {
                     Button("本地音乐") { library.page = .music }
                     if service.retryDelay != nil { Button("停止重试") { service.stop() } }
+                    if let disk = service.legacyDisk {
+                    Button("确认数据盘来源…") { confirmDisk = true }
+                        .confirmationDialog("已确认这是旧版 Mac ARM64 数据盘？", isPresented: $confirmDisk) {
+                            Button("确认并继续") { service.start(resources: AppDelegate.resources, confirmedDisk: disk) }
+                            Button("取消", role: .cancel) {}
+                        } message: { Text("将为此盘添加 Mac 标记。来源不明或来自 Windows 时请取消。") }
+                } else {
                     Button(failed ? "立即重试" : "启动服务") { service.start(resources: AppDelegate.resources) }
                         .buttonStyle(.borderedProminent)
+                }
                 }.controlSize(.large)
                 Button("设置与诊断") { library.page = .service }.buttonStyle(.link)
             }

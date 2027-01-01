@@ -12,13 +12,15 @@ enum Smoke {
         }
     }
 
-    private static func cycle(_ service: Service, _ resources: URL, whileReady: () async throws -> Void) async throws -> [String: Any] {
-        service.start(resources: resources)
+    private static func cycle(_ service: Service, _ resources: URL, attempt: Int,
+                              whileReady: () async throws -> Void) async throws -> [String: Any] {
+        if attempt != 3 { service.start(resources: resources) }
         if let output = ProcessInfo.processInfo.environment["AMDL_CAPTURE_DIR"],
            !FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("startup.png").path) {
             try await Capture.save("startup", in: URL(fileURLWithPath: output, isDirectory: true))
         }
         try await wait(215, "Guest") {
+            if attempt == 3 && service.retryDelay != nil { return false }
             if let reason = service.failure { throw ProbeError(reason) }
             return service.readyMS != nil && service.snapshot?.session.state == "needs_login"
         }
@@ -26,11 +28,20 @@ enum Smoke {
               runtime.phase == "ready", runtime.guestMachine == "aarch64",
               let accelerator = runtime.accelerator else { throw ProbeError("Guest 状态不完整") }
         try await whileReady()
-        service.stop()
-        try await wait(68, "EOF 关闭") { !service.running }
-        guard service.failure == nil, service.exitCode == 0 else { throw ProbeError("服务退出异常") }
+        if attempt == 2 {
+            try service.interruptSmokeConnection()
+            try await wait(68, "异常退出重试") { service.retryDelay != nil && !service.running }
+            guard service.retryCount == 1, service.exitCode == 0, service.failure != nil
+            else { throw ProbeError("服务没有进入预期的重试状态") }
+        } else {
+            service.stop()
+            try await wait(68, "EOF 关闭") { !service.running }
+            guard service.failure == nil, service.exitCode == 0 else { throw ProbeError("服务退出异常") }
+        }
         var result: [String: Any] = ["guestMachine": "aarch64", "accelerator": accelerator,
                                      "readyMS": ms, "exitCode": 0, "session": "needs_login"]
+        result["start"] = attempt == 3 ? "automatic" : "manual"
+        result["stop"] = attempt == 2 ? "unexpectedEOF" : "manual"
         result["runtimeMS"] = runtime.timings
         if let fallback = runtime.acceleratorFallback { result["acceleratorFallback"] = fallback }
         return result
@@ -187,9 +198,9 @@ enum Smoke {
             }
             if page == .about {
                 let image = AppVersion.installer("1.2.0")
-                let candidate = AppVersion.Release(assets: [.init(name: image), .init(name: image + ".sha256")],
+                let candidate = AppVersion.Release(assets: [.init(name: image, state: "uploaded", size: 128), .init(name: image + ".sha256", state: "uploaded", size: 128)],
                                                    tag_name: "v1.2.0", draft: false, prerelease: false)
-                store.updatePreview = try AppVersion.newest([candidate], current: "1.1.0-beta.2")
+                store.updatePreview = try AppVersion.newest([candidate], current: AppVersion.current)
                 defer { store.updatePreview = nil }
                 guard store.updatePreview == "1.2.0" else { throw ProbeError("模拟更新匹配失败") }
                 try await Capture.save("update-preview", in: folder)
@@ -268,6 +279,19 @@ enum Smoke {
         library.dark = false
         library.page = .account
         try await Capture.save("account", in: folder)
+        for (preview, name) in [(AccountPreview.phone, "account-phone"), (.custom, "account-custom"),
+                                (.email, "account-email")] {
+            online.accountPreview = preview
+            try await Capture.save(name, in: folder)
+        }
+        library.page = .music
+        library.dark = true
+        online.accountPreview = .verification
+        try await wait(6, "自动定位双重认证") { library.page == .account && !library.expanded }
+        try await Capture.save("account-verification", in: folder)
+        online.accountPreview = nil
+        library.dark = false
+        guard online.session.state == "needs_login" else { throw ProbeError("账号预览影响了实际会话") }
         await online.refresh()
         await online.loadCapabilities()
         guard online.jobsRead, online.jobError.isEmpty, online.jobs.isEmpty else {
@@ -563,8 +587,8 @@ enum Smoke {
                 guard service.failure != nil, !service.running else { throw ProbeError("启动失败状态未呈现") }
                 try await Capture.save("recovery", in: URL(fileURLWithPath: output, isDirectory: true))
             }
-            for attempt in 1...2 {
-                let evidence = try await cycle(service, resources) {
+            for attempt in 1...3 {
+                let evidence = try await cycle(service, resources, attempt: attempt) {
                     guard let api = service.online?.api,
                           let fileID = try FileManager.default.attributesOfItem(atPath: database.path)[.systemFileNumber] as? NSNumber
                     else { throw ProbeError("找不到持久化任务库") }
@@ -611,10 +635,26 @@ enum Smoke {
                                                  "interlude", "download-history", "download-monitor", "startup", "recovery",
                                                  "local-empty", "home-installed", "compact-discover", "my-playlist-download", "settings-runtime",
                                                  "accent-ice", "ice-discover", "compact-search", "player-cover", "player-portrait", "player-idle",
-            "download-inline", "download-light"]
+                                             "download-inline", "download-light",
+                                             "account-phone", "account-custom", "account-email", "account-verification"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]
+                        let start = ProcessInfo.processInfo.systemUptime
+                        for _ in 0..<12 {
+                            try await Task.sleep(for: .seconds(10))
+                            let active = try await api.activeJobs()
+                            guard service.running, service.online?.api === api, service.failure == nil,
+                                  service.snapshot?.runtime.phase == "ready", active.jobs?.isEmpty == true
+                            else { throw ProbeError("持续运行检查失败") }
+                        }
+                        report["soak"] = ["samples": 12, "seconds": Int(ProcessInfo.processInfo.systemUptime - start)]
+                    } else if attempt == 3 {
+                        let active = try await api.activeJobs()
+                        guard active.jobs?.isEmpty == true, service.retryCount == 1 else {
+                            throw ProbeError("自动恢复后任务状态异常")
+                        }
+                        report["recoveredAfterEOF"] = true
                     }
                 }
                 cycles.append(evidence)

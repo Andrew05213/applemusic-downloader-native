@@ -142,6 +142,7 @@ private struct Dashboard: View {
         workspace
             .background {
                 if let online = service.online {
+                    VerificationRoute(online: online, library: library)
                     PlaylistSync(online: online, library: library, store: online.playlists)
                         .id(ObjectIdentifier(online))
                         .task { await online.monitor() }
@@ -265,8 +266,6 @@ private struct Sidebar: View {
     @FocusState private var focused: Bool
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var connected: Bool { service.online != nil }
-    private var loggedIn: Bool { connected && service.snapshot?.session.state == "authenticated" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -328,18 +327,22 @@ private struct Sidebar: View {
             }.scrollIndicators(.hidden)
             .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.08), value: library.page)
             Divider().padding(.horizontal, 7).padding(.vertical, 10)
-            Button { library.page = .account } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "person.crop.circle").font(.system(size: 28, weight: .light))
-                        .overlay(alignment: .bottomTrailing) {
-                            Circle().fill(connected ? Color.green : Color.gray).frame(width: 9, height: 9)
-                        }
-                    Text(loggedIn ? "我的账号" : "账号与服务").fontWeight(.medium)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                }.padding(7).contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(.bottom, 10)
-                .help(accountStatus).accessibilityValue(Text(accountStatus))
+            Group {
+                if let online = service.online { AccountButton(online: online, library: library) }
+                else {
+                    Button { library.page = .account } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.crop.circle").font(.system(size: 28, weight: .light))
+                                .overlay(alignment: .bottomTrailing) {
+                                    Circle().fill(Color.gray).frame(width: 9, height: 9)
+                                }
+                            Text("账号与服务").fontWeight(.medium)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.padding(7).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(service.status)
+                }
+            }.padding(.bottom, 10)
         }
         .font(.system(size: 15))
         .padding(.horizontal, 12).frame(width: 215)
@@ -351,9 +354,6 @@ private struct Sidebar: View {
         .overlay(alignment: .trailing) { Divider() }
     }
 
-    private var accountStatus: String {
-        connected ? (loggedIn ? "已登录" : "已连接 · 未登录") : service.status
-    }
 
     private var sectionDivider: some View {
         Divider().padding(.horizontal, 10).padding(.vertical, 9)

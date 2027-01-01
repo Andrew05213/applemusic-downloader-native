@@ -92,6 +92,8 @@ final class Service: ObservableObject {
     private var restart: Task<Void, Never>?
     private var restartResources: URL?
     private var automatic = false
+    @Published private(set) var legacyDisk: GuestDisk.Identity?
+    private var disk: GuestDisk?
     private var stable: Task<Void, Never>?
     @Published private(set) var retryDelay: Int?
     var retryCount: Int { retry.failures }
@@ -101,7 +103,7 @@ final class Service: ObservableObject {
     private var forceStop: Task<Void, Never>?
     private var session: URLSession?
 
-    func start(resources: URL, recovering: Bool = false) {
+    func start(resources: URL, recovering: Bool = false, confirmedDisk: GuestDisk.Identity? = nil) {
         guard !running else { return }
         if !recovering {
             restart?.cancel()
@@ -114,8 +116,9 @@ final class Service: ObservableObject {
         readyMS = nil
         failure = nil
         exitCode = nil
+        legacyDisk = nil
         do {
-            try launch(resources: resources)
+            try launch(resources: resources, confirmedDisk: confirmedDisk)
         } catch {
             recordRuntime(RuntimeReport(nil, failedAt: "desktop_service"))
             failure = (error as? ProbeError)?.message ?? "无法启动 amdl-service"
@@ -123,7 +126,7 @@ final class Service: ObservableObject {
         }
     }
 
-    private func launch(resources: URL) throws {
+    private func launch(resources: URL, confirmedDisk: GuestDisk.Identity?) throws {
         struct Manifest: Decodable { let guestArch: String; let controlProtocol: Int }
         let manifest = resources.appendingPathComponent("native-runtime/bundle.json")
         guard FileManager.default.isReadableFile(atPath: manifest.path) else { throw ProbeError("缺少运行组件，请检查应用是否完整。") }
@@ -136,6 +139,16 @@ final class Service: ObservableObject {
         journal.open(profile.root)
         startupMS = [:]
         let root = profile.root
+        let guardDisk = GuestDisk(directory: root.appendingPathComponent("data/runtime"),
+                                  template: resources.appendingPathComponent("native-runtime/guest/data.img"))
+        if let legacy = try guardDisk.inspect() {
+            guard confirmedDisk == legacy else {
+                legacyDisk = legacy
+                throw ProbeError("旧版 Mac 和 x64 数据盘使用相同标识。仅在确认此盘来自旧版 Mac ARM64 时继续。")
+            }
+            try guardDisk.record(expected: legacy)
+        }
+        disk = guardDisk
         let bin = resources.appendingPathComponent("bin")
         let proc = Process()
         proc.executableURL = bin.appendingPathComponent("amdl-service")
@@ -242,6 +255,7 @@ final class Service: ObservableObject {
                     throw ProbeError("Guest 架构或加速器不匹配")
                 }
                 if online == nil {
+                    try disk?.record()
                     let api = DesktopAPI(session: client, port: port, key: key)
                     let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                     startupMS["guestWait"] = max(0, elapsed - (startupMS["handshake"] ?? 0))
@@ -275,6 +289,16 @@ final class Service: ObservableObject {
             failure = message
             shutdown()
         }
+    }
+
+    // Smoke only. Closing our private pipe without calling stop() exercises
+    // unexpected child exit and the regular backoff without orphaning QEMU.
+    func interruptSmokeConnection() throws {
+        guard PreferencesStore.smoke, profile.temporary, running, !stopping, let input, online != nil
+        else { throw ProbeError("无法测试断开连接") }
+        automatic = true
+        try input.fileHandleForWriting.close()
+        self.input = nil
     }
 
     func stop() {

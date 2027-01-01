@@ -31,7 +31,7 @@ swift build -c release --product AMDLPrototype
 binary="$(swift build -c release --show-bin-path)/AMDLPrototype"
 root="$(git -C "$here" rev-parse --show-toplevel)"
 module="$root/apple-music-downloader"
-version="$(plutil -extract AMDLVersion raw -o - "$here/Info.plist")"
+version="$(python3 "$here/version.py")"
 if [[ "$mode" == smoke ]]; then
   go -C "$module" test -mod=readonly -count=1 ./internal/nativeruntime ./internal/transfer ./internal/config ./utils/task
   go -C "$module" test -mod=readonly -count=1 -run 'Folder|DownloadPreferences|Filename|Preview|NativePlayer|HistoryPages|Summary|ItemPage|Diagnostic|Retry|SingleSong|PlaylistMetadata|MetadataLanguage|RestartRecovery' ./internal/motionartwork .

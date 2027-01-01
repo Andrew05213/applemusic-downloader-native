@@ -65,13 +65,30 @@ struct CacheControls: View {
 }
 
 enum AppVersion {
-    static var current: String { Bundle.main.object(forInfoDictionaryKey: "AMDLVersion") as? String ?? "1.1.0-beta.2" }
+    // The CLI test executable does not have the app bundle's Info.plist.
+    static var current: String {
+        if let version = Bundle.main.object(forInfoDictionaryKey: "AMDLVersion") as? String { return version }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        guard let data = try? Data(contentsOf: file),
+              let info = try? PropertyListDecoder().decode(BuildVersion.self, from: data) else { return "" }
+        return info.AMDLVersion
+    }
+    private struct BuildVersion: Decodable { let AMDLVersion: String }
     static let project = "Andrew05213/applemusic-downloader-native"
     static func installer(_ version: String) -> String {
         "AppleMusicDownloader-\(version)-macOS-arm64.dmg"
     }
 
-    struct Asset: Decodable { let name: String }
+    struct Asset: Decodable {
+        let name: String
+        let state: String?
+        let size: Int64?
+        var uploaded: Bool {
+            guard state == "uploaded", let size else { return false }
+            return (1...9_007_199_254_740_991).contains(size)
+        }
+    }
     struct Release: Decodable {
         var assets: [Asset]? = nil
         let tag_name: String
@@ -81,7 +98,8 @@ enum AppVersion {
             guard let assets else { return false }
             let image = AppVersion.installer(version)
             return [image, image + ".sha256"].allSatisfy { expected in
-                assets.filter { $0.name == expected }.count == 1
+                let matches = assets.filter { $0.name == expected }
+                return matches.count == 1 && matches[0].uploaded
             }
         }
     }
@@ -114,8 +132,29 @@ enum AppVersion {
         return local.lexicographicallyPrecedes(best.1) ? best.0 : nil
     }
 
+    private static let requests = UpdateRequests()
+
     static func check() async throws -> String? {
-        let suffix = "?per_page=30"
+        try await requests.check { try await lookup(current: current, fetch: fetch) }
+    }
+
+    static func lookup(current: String, fetch: (String) async throws -> Data) async throws -> String? {
+        guard let local = parse(current) else { throw ProbeError("版本号无效") }
+        let decoder = JSONDecoder()
+        if local[3] == Int.max {
+            let latest = try decoder.decode(Release.self, from: await fetch("/latest"))
+            guard !latest.draft, !latest.prerelease, latest.tag_name.hasPrefix("v"),
+                  let version = parse(String(latest.tag_name.dropFirst())), version[3] == Int.max
+            else { throw ProbeError("正式版信息无效") }
+            guard local.lexicographicallyPrecedes(version) else { return nil }
+            let label = String(latest.tag_name.dropFirst())
+            if latest.containsPair(for: label) { return label }
+        }
+        let releases = try decoder.decode([Release].self, from: await fetch("?per_page=30"))
+        return try newest(releases, current: current)
+    }
+
+    private static func fetch(_ suffix: String) async throws -> Data {
         let url = URL(string: "https://api.github.com/repos/\(project)/releases\(suffix)")!
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("AMDL-SwiftUI", forHTTPHeaderField: "User-Agent")
@@ -126,9 +165,19 @@ enum AppVersion {
         guard let http = response as? HTTPURLResponse else { throw ProbeError("检查失败") }
         if [403, 429].contains(http.statusCode) { throw ProbeError("请求过于频繁，请稍后重试") }
         guard http.statusCode == 200, data.count <= 8 << 20 else { throw ProbeError("暂时无法检查更新") }
-        let decoder = JSONDecoder()
-        let releases = try decoder.decode([Release].self, from: data)
-        return try newest(releases, current: current)
+        return data
+    }
+}
+
+actor UpdateRequests {
+    private var pending: Task<String?, Error>?
+
+    func check(_ lookup: @escaping @Sendable () async throws -> String?) async throws -> String? {
+        if let pending { return try await pending.value }
+        let request = Task { try await lookup() }
+        pending = request
+        defer { pending = nil }
+        return try await request.value
     }
 }
 

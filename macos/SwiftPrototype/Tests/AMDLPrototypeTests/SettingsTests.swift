@@ -68,7 +68,7 @@ final class SettingsTests: XCTestCase {
     func testUpdateChannel() throws {
         func release(_ version: String, beta: Bool = false, draft: Bool = false) -> AppVersion.Release {
             let name = AppVersion.installer(version)
-            return .init(assets: [.init(name: name), .init(name: name + ".sha256")],
+            return .init(assets: [.init(name: name, state: "uploaded", size: 128), .init(name: name + ".sha256", state: "uploaded", size: 128)],
                          tag_name: "v" + version, draft: draft, prerelease: beta)
         }
         let items = [release("1.0.6"), release("1.1.0-beta.2", beta: true),

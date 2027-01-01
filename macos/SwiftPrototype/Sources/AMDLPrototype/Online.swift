@@ -23,6 +23,10 @@ final class Online: ObservableObject {
     }
     @Published private(set) var signing = false
     @Published var authError = ""
+    @Published var accountPreview: AccountPreview?
+    var accountState: String {
+        PreferencesStore.smoke && accountPreview == .verification ? "needs_2fa" : session.state
+    }
     @Published var prompt: AuthPrompt?
     @Published var term = ""
     @Published var region = "us" {

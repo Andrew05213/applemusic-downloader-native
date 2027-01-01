@@ -29,7 +29,9 @@ struct CompactRail: View {
                 }.frame(maxWidth: .infinity).padding(.vertical, 3)
             }.scrollIndicators(.hidden)
             separator
-            navigation(.account)
+            if let online = service.online {
+                AccountButton(online: online, library: library, compact: true)
+            } else { navigation(.account) }
         }
         .buttonStyle(.plain)
         .padding(.top, 43).padding(.bottom, 12).frame(width: 64)

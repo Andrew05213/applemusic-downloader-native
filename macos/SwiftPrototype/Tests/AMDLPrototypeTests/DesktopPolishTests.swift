@@ -83,7 +83,7 @@ final class DesktopPolishTests: XCTestCase {
         let name = "AppleMusicDownloader-1.1.0-macOS-arm64.dmg"
         let sum = name + ".sha256"
         func release(_ files: [String]) -> AppVersion.Release {
-            .init(assets: files.map { .init(name: $0) }, tag_name: "v1.1.0", draft: false, prerelease: false)
+            .init(assets: files.map { .init(name: $0, state: "uploaded", size: 128) }, tag_name: "v1.1.0", draft: false, prerelease: false)
         }
         let wrongVersion = AppVersion.installer("1.1.1")
         for files: [String] in [[], [name], [sum], [name, name, sum], [name, sum, sum],
