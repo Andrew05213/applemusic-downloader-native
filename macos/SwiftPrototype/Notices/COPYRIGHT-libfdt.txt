@@ -1,0 +1,24 @@
+libfdt v1.8.1
+https://github.com/dgibson/dtc/tree/v1.8.1/libfdt
+SPDX-License-Identifier: GPL-2.0-or-later OR BSD-2-Clause
+
+Copyright (C) 2006 David Gibson, IBM Corporation.
+    fdt.h, libfdt.h, libfdt_env.h, fdt.c, fdt_ro.c, fdt_wip.c, fdt_sw.c, fdt_rw.c, fdt_strerror.c, fdt_check.c, libfdt_internal.h
+
+Copyright 2012 Kim Phillips, Freescale Semiconductor.
+    fdt.h, libfdt_env.h
+
+Copyright (C) 2012 David Gibson, IBM Corporation.
+    fdt_empty_tree.c
+
+Copyright (C) 2014 David Gibson <david@gibson.dropbear.id.au>
+    fdt_addresses.c
+
+Copyright (C) 2018 embedded brains GmbH
+    fdt_addresses.c
+
+Copyright (C) 2016 Free Electrons
+    fdt_overlay.c
+
+Copyright (C) 2016 NextThing Co.
+    fdt_overlay.c

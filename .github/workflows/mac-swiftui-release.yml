@@ -116,6 +116,7 @@ jobs:
           xcodebuild -version
           swift --version
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
+          python3 -B macos/SwiftPrototype/test_release.py -v
           swift build -c release --package-path macos/SwiftPrototype
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -145,6 +146,14 @@ jobs:
           audit = json.loads((path.parent / 'audit.json').read_text())
           assert audit['verifiedMachO'] >= 5 and audit['goModules'] and audit['runtimeFiles']
           assert audit['reviewRequired'] and not audit['publicReleaseAllowed']
+          review = json.loads((path.parent / 'release-review.json').read_text())
+          assert not review['publicReleaseAllowed'] and review['manualChecks']
+          assert review['commit'] == install['commit'] and review['imageSHA256'] == install['sha256']
+          assert review['guest'] == report['serviceCycles']
+          assert not audit['missingLicenseCandidates'] and audit['licenseIndexVerified']
+          assert {key.split('/')[0] for key in audit['supplementalNotices']} == {'dtc', 'glib'}
+          assert not any(install['imageChecks'].values()) and install['jitEntitlement']
+          assert 'developerID' in review['technicalBlockers']
           assert install['name'] == 'AppleMusicDownloader-' + install['version'] + '-macOS-arm64.dmg'
           assert install['hvfEntitlement'] and install['verifiedAfterEject']
           assert install['gatekeeper'] == audit['gatekeeper']
@@ -238,6 +247,7 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/smoke.json
             macos/SwiftPrototype/.build/probe.*/install.json
             macos/SwiftPrototype/.build/probe.*/audit.json
+            macos/SwiftPrototype/.build/probe.*/release-review.json
             macos/SwiftPrototype/.build/probe.*/*.dmg.sha256
             macos/SwiftPrototype/.build/probe.*/update-preview.png
             macos/SwiftPrototype/.build/probe.*/local-empty.png

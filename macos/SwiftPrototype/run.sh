@@ -11,6 +11,7 @@ case "${1:-}" in
   --dmg) mode=dmg; shift ;;
 esac
 cd "$here"
+python3 -B "$here/signing.py" preflight
 mkdir -p .build
 work="$(mktemp -d "$here/.build/probe.XXXXXXXX")"
 assets="${1:-$here/.build/arm64-runtime}"
@@ -65,6 +66,8 @@ licenses="$(mktemp -d "$root/.artifacts/mac-go.XXXXXXXX")"
 GOMODCACHE="$(go -C "$module" env GOMODCACHE)" node "$root/native-runtime/collect-go-licenses.js" \
   "$licenses/service-go" "$resources/bin/amdl-service"
 ditto "$licenses/service-go" "$resources/service-go"
+cp "$here/MAC-NOTICE.txt" "$resources/MAC-NOTICE.txt"
+python3 -B "$here/notices.py" "$resources"
 # Sign the outer app only. Re-signing QEMU or its libraries changes manifest hashes.
 python3 "$here/signing.py" sign "$app"
 codesign --verify --deep --strict "$app"
@@ -78,5 +81,10 @@ else
     AMDL_CAPTURE_DIR="$work" AMDL_FIXTURE_DIR="$fixture" \
       "$installed/Contents/MacOS/AMDL" --smoke | tee "$work/smoke.json"
     [[ "$(plutil -extract passed raw -o - "$work/smoke.json")" == true ]]
+    if [[ "${AMDL_REQUIRE_HVF:-0}" == 1 ]]; then
+      python3 -B "$here/release_review.py" "$work" --require-hvf
+    else
+      python3 -B "$here/release_review.py" "$work"
+    fi
   fi
 fi

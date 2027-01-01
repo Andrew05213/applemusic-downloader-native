@@ -224,6 +224,11 @@ struct AboutControls: View {
             }
         }
         Section {
+            Button {
+                NSWorkspace.shared.open(AppDelegate.resources.appendingPathComponent("THIRD-PARTY.html"))
+            } label: {
+                Label("第三方许可与声明", systemImage: "doc.text")
+            }
             LabeledContent("交流 QQ 群") {
                 Text(verbatim: "1131277036").textSelection(.enabled)
                 Button {

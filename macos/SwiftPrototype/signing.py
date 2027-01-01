@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import tempfile
 
 def identity():
     name = os.getenv("AMDL_DEVELOPER_ID", "")
-    if name and (os.getenv("CI") or not name.startswith("Developer ID Application: ")):
+    if name and (os.getenv("CI") or not re.fullmatch(r"Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)", name)):
         raise ValueError("expected a local Developer ID Application identity")
     return name
 
@@ -36,7 +37,9 @@ def verify_identity(path):
                                       stderr=subprocess.STDOUT, text=True)
     if "Authority=" + identity() not in details.splitlines() or "Timestamp=" not in details:
         raise ValueError("unexpected signing authority or missing timestamp")
-    if path.suffix != ".dmg" and "runtime" not in details:
+    if "TeamIdentifier=" + identity()[-11:-1] not in details.splitlines():
+        raise ValueError("unexpected signing team")
+    if path.suffix != ".dmg" and not re.search(r"flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b", details):
         raise ValueError("hardened runtime required")
 
 
@@ -60,25 +63,46 @@ def sign_tools(root):
     manifest.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
+def preflight():
+    name = identity()
+    if os.getenv("AMDL_NOTARY_PROFILE") and not name:
+        raise ValueError("notarization requires Developer ID")
+    if name:
+        available = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+        if sum(f'"{name}"' in line for line in available.splitlines()) != 1:
+            raise ValueError("expected one matching valid Developer ID identity in local keychain")
+
+
+def finish_image(target):
+    preflight()
+    sign(target)
+    if identity():
+        verify_identity(target)
+    profile = os.getenv("AMDL_NOTARY_PROFILE")
+    evidence = dict(submitted=False, accepted=False, ticketValidated=False, gatekeeperAccepted=False)
+    if profile:
+        reply = subprocess.check_output(["xcrun", "notarytool", "submit", target,
+                                         "--keychain-profile", profile, "--wait", "--output-format", "json"])
+        if json.loads(reply)["status"] != "Accepted":
+            raise ValueError("notarization was not accepted")
+        for action in ("staple", "validate"):
+            subprocess.run(["xcrun", "stapler", action, target], check=True)
+        subprocess.run(["spctl", "--assess", "--type", "open", "--context",
+                        "context:primary-signature", target], check=True)
+        evidence = dict.fromkeys(evidence, True)
+    return evidence
+
+
 if __name__ == "__main__":
-    operation, target = sys.argv[1], Path(sys.argv[2])
-    if operation == "tools":
-        sign_tools(target)
+    operation = sys.argv[1]
+    if operation == "preflight":
+        preflight()
+    elif operation == "tools":
+        sign_tools(Path(sys.argv[2]))
     elif operation == "sign":
-        sign(target)
+        sign(Path(sys.argv[2]))
     elif operation == "image":
-        profile = os.getenv("AMDL_NOTARY_PROFILE")
-        if profile and not identity():
-            raise ValueError("notarization requires Developer ID")
-        sign(target)
-        if profile:
-            reply = subprocess.check_output(["xcrun", "notarytool", "submit", target,
-                                             "--keychain-profile", profile, "--wait", "--output-format", "json"])
-            if json.loads(reply)["status"] != "Accepted":
-                raise ValueError("notarization was not accepted")
-            for action in ("staple", "validate"):
-                subprocess.run(["xcrun", "stapler", action, target], check=True)
-            subprocess.run(["spctl", "--assess", "--type", "open", "--context",
-                            "context:primary-signature", target], check=True)
+        result = finish_image(Path(sys.argv[2]))
+        Path(sys.argv[3]).write_text(json.dumps(result) + "\n")
     else:
         raise ValueError("unknown signing stage")

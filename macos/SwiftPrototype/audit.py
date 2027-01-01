@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from signing import identity, verify_identity
+from notices import supplement, index
 
 
 def digest(path):
@@ -38,7 +39,8 @@ def audit(app):
     executable = app / "Contents/MacOS/AMDL"
     required = ["LICENSE", "NOTICE", "NATIVE-LOCAL-NOTICE.md", "native-release-policy.json",
                 "release-policy.json", "third-party-licenses/cJSON-LICENSE",
-                "third-party-licenses/Dobby-LICENSE", "third-party-licenses/runv2-LICENSE"]
+                "third-party-licenses/Dobby-LICENSE", "third-party-licenses/runv2-LICENSE",
+                "MAC-NOTICE.txt", "THIRD-PARTY.html"]
     if any(not (resources / name).stat().st_size for name in required):
         raise ValueError("empty license or policy")
     manifest = read_json(runtime / "bundle.json")
@@ -51,12 +53,18 @@ def audit(app):
         if checked(runtime, name, item["sha256"]).stat().st_size != item["size"]:
             raise ValueError("runtime file length")
     tools = read_json(runtime / "evidence/runtime-tools.json")
+    supplements = supplement(licenses / "mac-tools", tools["homebrew"])
+    origins = set()
     binaries = {service.resolve(), executable.resolve()}
     for folder, base in [("qemu", runtime / "qemu"), ("audio-tools", resources / "bin/audio-tools")]:
         records = tools["tools"][folder]
         if {str(p.relative_to(base)) for p in base.rglob("*") if p.is_file()} != set(records):
             raise ValueError("untracked tool")
         for name, item in records.items():
+            source = item["homebrewSource"].split("/")
+            if len(source) < 3 or "/".join(source[:2]) not in tools["homebrew"]:
+                raise ValueError("binary with no Homebrew receipt: " + name)
+            origins.add("/".join(source[:2]))
             binary = checked(base, name, item["sha256"])
             binaries.add(binary)
             for dep in item["dependencies"]:
@@ -67,6 +75,8 @@ def audit(app):
                 linked = (binary.parent / dep.split("/", 1)[1]).resolve(strict=True)
                 if str(linked.relative_to(base.resolve())) not in records:
                     raise ValueError("missing library")
+    if origins != set(tools["homebrew"]):
+        raise ValueError("tool origin inventory mismatch")
     for binary in sorted(binaries):
         subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
         if identity():
@@ -106,6 +116,10 @@ def audit(app):
     if not debian or not inventory["modules"] or not tools["homebrew"]:
         raise ValueError("missing dependency inventory")
 
+    if missing:
+        raise ValueError("missing license candidates: " + ", ".join(missing))
+    if index(resources, tools, inventory) != (resources / "THIRD-PARTY.html").read_bytes():
+        raise ValueError("installed license index differs from inventory")
     gate = subprocess.run(["spctl", "--assess", "--type", "execute", "--verbose=4", app],
                           capture_output=True, text=True, timeout=90)
     if os.getenv("AMDL_NOTARY_PROFILE") and gate.returncode != 0:
@@ -116,6 +130,8 @@ def audit(app):
                 gatekeeper=dict(exitCode=gate.returncode, accepted=gate.returncode == 0,
                                 detail=(gate.stdout + gate.stderr).replace(str(app), app.name).strip()[:400]),
                 publicReleaseAllowed=False, reviewRequired=True,
+                supplementalNotices=supplements, licenseIndexVerified=True,
+                wrapperCommit=manifest["wrapperCommit"],
                 policies={name: read_json(resources / name) for name in required[3:5]},
                 go=inventory, homebrew=tools["homebrew"], tools=tools["tools"], debian=debian,
                 documents={str(path.relative_to(resources)): digest(path)

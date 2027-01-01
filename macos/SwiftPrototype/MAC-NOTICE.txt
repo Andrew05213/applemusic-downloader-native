@@ -1,0 +1,21 @@
+Apple Music Downloader Native for macOS · Apple Silicon
+
+This SwiftUI client uses AVPlayer and a Go service with an ARM64 guest.
+The repository's general NOTICE and NATIVE-LOCAL-NOTICE.md retain historical
+and Windows-specific attributions. They do not identify this Mac build.
+See Info.plist for the installed version and native-runtime/bundle.json for
+the actual guest inputs. The Mac build does not include Electron or WSL.
+
+THIRD-PARTY.html links to notices in this Resources directory. The source
+references for the supplemental texts are
+https://github.com/dgibson/dtc/tree/v1.8.1
+https://github.com/GNOME/glib/tree/2.90.2/LICENSES
+
+The dtc Homebrew dependency supplies libfdt. The package includes its
+copyright notices, BSD and GPL texts, and upstream licensing explanation.
+GLib's full LGPL text is included. The 2.90.2 and 2.90.3 texts are identical.
+See native-runtime/evidence/runtime-tools.json for individual library
+origins and hashes, and service-go/inventory.json for Go dependencies.
+
+Redistribution review remains open. This inventory does not document a
+complete corresponding-source delivery or third-party authorization.
