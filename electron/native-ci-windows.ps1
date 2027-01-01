@@ -1,4 +1,4 @@
-param([string]$TemporaryRoot = '', [switch]$CloudRelease)
+param([string]$TemporaryRoot = '', [switch]$CloudRelease, [switch]$WoAX64Guest, [switch]$WoAX64Upgrade)
 $ErrorActionPreference = 'Stop'
 
 # The hosted runner is elevated: its token's default file owner is normally
@@ -61,9 +61,13 @@ try {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $temporary, 'Process')
     }
-    Push-Location $(if ($CloudRelease) { $root } else { Join-Path $root 'apple-music-downloader' })
+    Push-Location $(if ($CloudRelease -or $WoAX64Guest -or $WoAX64Upgrade) { $root } else { Join-Path $root 'apple-music-downloader' })
     try {
-        if ($CloudRelease) {
+        if ($WoAX64Upgrade) {
+            & node test/native/woa-switch.cjs --x64-upgrade
+        } elseif ($WoAX64Guest) {
+            & node test/native/woa-switch.cjs --native-x64
+        } elseif ($CloudRelease) {
             # The packaged app keeps its real owner/ACL checks. Scope creation
             # only in this disposable runner process and inherited children.
             & node electron/native-cloud-release.js windows

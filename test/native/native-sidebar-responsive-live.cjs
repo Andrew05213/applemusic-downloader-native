@@ -19,7 +19,10 @@ async function main(){
    window.nativeDesktop={onSession:fn=>{sessionListener=fn;},getState:async()=>({state:'checking',runtimeReady:false}),openLogin:async()=>{},api:async target=>{
     fixtureRequests.push(target);const p=new URL(target,'http://fixture').pathname;
     if(p==='/api/v1/catalog/home'&&bootRace){bootRace=false;throw Error("Error invoking remote method 'native:api': Error: native_runtime_unavailable");}
-    if(p==='/api/v1/catalog/home'||p==='/api/v1/catalog/search'||p==='/api/v1/catalog/discover')return {groups:[{type:'albums',title:'Fixture Albums',items:[album]}]};
+    if(p==='/api/v1/catalog/discover')return {groups:[{type:'songs',layout:'tracks',title:'New Songs',items:[
+     {id:'301',type:'songs',title:'Fixture Song',artist:'Fixture Artist',url:'https://music.apple.com/us/song/301',downloadable:true}
+    ]}]};
+    if(p==='/api/v1/catalog/home'||p==='/api/v1/catalog/search')return {groups:[{type:'albums',title:'Fixture Albums',items:[album]}]};
     if(p==='/api/v1/catalog/library')return {groups:[]};
     if(p==='/api/v1/jobs')return {jobs:[{id:'fixture',title:'Fixture Album',url:album.url,status:'running',total:3,succeeded:1,failed:0,skipped:0,unavailable:0}]};
     if(p==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true}}};
@@ -92,6 +95,22 @@ async function main(){
   await expect(page.locator('#page-title')).toHaveText('新发现');
   await expect.poll(()=>page.evaluate(()=>fixtureRequests.some(p=>p.startsWith('/api/v1/catalog/discover?')))).toBe(true);
   assert.deepEqual(await homeRequests(),[]);
+  await page.evaluate(()=>fixtureObserve({state:'authenticated',region:'cn',runtimeReady:true}));
+  const row=page.getByRole('list',{name:'New Songs'}).getByRole('listitem');
+  const play=row.getByRole('button',{name:'播放 Fixture Song'}),download=row.getByRole('button',{name:'下载 Fixture Song'});
+  await expect(download).toBeEnabled();
+  await expect(download).toHaveCSS('opacity','0');
+  await expect(download).toHaveCSS('pointer-events','none');
+  const playBox=await play.boundingBox();
+  await row.hover();
+  await expect(download).toHaveCSS('opacity','1');
+  await download.click({trial:true});
+  assert.deepEqual(await play.boundingBox(),playBox);
+  await page.mouse.move(1,1);
+  await expect(download).toHaveCSS('opacity','0');
+  await play.focus();await page.keyboard.press('Tab');
+  await expect(download).toBeFocused();
+  await expect(download).toHaveCSS('opacity','1');
   await layout(888,false);await page.locator('#sidebar-search-toggle').click();
   await page.locator('#search-input').press('Escape');await expect(page.locator('#compact-search')).toBeHidden();
   await expect(page.locator('#sidebar-search-toggle')).toBeFocused();

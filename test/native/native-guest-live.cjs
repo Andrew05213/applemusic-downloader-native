@@ -129,7 +129,7 @@ async function main() {
       const stopped=await control.request('stop',30000);assert.equal(stopped.state.phase, 'stopped');if(document.controlProtocol===1){assert.equal(stopped.state.gracefulStop,true);evidence.gracefulShutdownVerified=true;}
       process.stdout.write('native_fixture_stop_receipt\n');
       assert.equal(await portOpen(port), false, 'native_live_port_not_released');
-      assert.equal(fs.statSync(path.join(state, 'data.img')).size, fs.statSync(template).size);
+      assert.equal(fs.statSync(path.join(state, 'data-' + (document.architecture || 'amd64') + '.img')).size, fs.statSync(template).size);
     }
     const cancellation = control.request('start', 90000).then(() => ({ unexpected: true }), (error) => ({ code: error.message }));
     await new Promise((resolve) => setTimeout(resolve, 1000));

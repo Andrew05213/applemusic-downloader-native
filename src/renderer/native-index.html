@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; frame-src 'none'; img-src 'self' data: amdl-artwork: https://*.mzstatic.com; media-src blob: http://127.0.0.1:* https://*.mzstatic.com https://audio-ssl.itunes.apple.com; style-src 'self'; script-src 'self'"><title>Music</title><link rel="stylesheet" href="native.css"><link rel="stylesheet" href="native-shell.css"><link rel="stylesheet" href="native-motion.css"><link rel="stylesheet" href="native-covers.css"><link rel="stylesheet" href="native-player.css"><link rel="stylesheet" href="native-appearance.css"><script src="native-appearance.js"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; frame-src 'none'; img-src 'self' data: amdl-artwork: https://*.mzstatic.com; media-src blob: http://127.0.0.1:* https://*.mzstatic.com https://audio-ssl.itunes.apple.com; style-src 'self'; script-src 'self'"><title>Music</title><link rel="stylesheet" href="native.css"><link rel="stylesheet" href="native-shell.css"><link rel="stylesheet" href="native-motion.css"><link rel="stylesheet" href="native-covers.css"><link rel="stylesheet" href="native-player.css"><link rel="stylesheet" href="native-appearance.css"><link rel="stylesheet" href="native-glass-refine.css"><script src="native-appearance.js"></script></head>
 <body class="native-shell">
+<img id="release-background" class="release-tint" alt="" hidden>
 <header id="app-header">
   <div class="window-brand"><button id="browse-back" type="button" aria-label="返回上一页" title="返回上一页（Esc）" disabled><span data-icon="back"></span></button><img class="brand-mark" src="../assets/app-icon.png" alt="" width="24" height="24"><span class="app-name">Music 下载器</span><button id="nav-toggle" aria-label="展开侧边栏" aria-expanded="false" title="切换侧边栏"><span data-icon="sidebar"></span></button></div>
   <div class="app-header-right">
@@ -29,14 +30,20 @@
   </nav><details id="sidebar-library" open><summary>播放列表</summary><div id="sidebar-playlists"></div></details></div>
   <button id="session-light" class="session-light" aria-label="查看登录与状态"><span class="session-avatar" data-icon="account"><span class="dot"></span></span><span class="nav-label"><strong>账号与服务</strong><small id="sidebar-session">正在恢复会话</small></span></button>
 </aside>
-<main class="native-content"><div id="compact-search" hidden></div><header class="native-toolbar"><h1 id="page-title">主页</h1></header>
+<main class="native-content"><div id="compact-search" hidden></div><header class="native-toolbar"><h1 id="page-title">主页</h1>
+  <form id="manual-form" class="manual-form" hidden>
+    <label><span data-icon="link"></span><input id="manual-url" type="url" aria-label="Apple Music 链接" placeholder="粘贴歌曲、专辑或歌单链接" required></label>
+    <button type="submit" class="primary" title="加入任务" aria-label="加入任务"><span data-icon="plus"></span>加入任务</button>
+  </form>
+</header>
+<details id="arm64-migration" hidden></details>
 <p id="notice" role="status"></p><section id="browse-view"><div id="catalog-content"></div><button id="catalog-more" hidden>加载更多</button></section>
-<section id="tasks-view" hidden><form id="manual-form" class="manual-form"><input id="manual-url" type="url" placeholder="粘贴 Apple Music 歌曲、专辑或歌单链接" required><button type="submit" class="primary">加入任务</button></form>
+<section id="tasks-view" hidden>
 <div class="job-page-controls history-tools">
   <div id="history-filters" role="group" aria-label="筛选下载任务">
     <button data-filter="" aria-pressed="true">全部</button><button data-filter="active">进行中</button><button data-filter="partial">部分完成</button><button data-filter="failed">失败</button><button data-filter="succeeded">已完成</button><button data-filter="interrupted">已暂停</button><button data-filter="cancelled">已取消</button>
   </div>
-  <button id="history-retry">重试全部失败项</button>
+  <button id="history-retry" title="重试全部失败项" aria-label="重试全部失败项"><span data-icon="refresh"></span><span>重试全部失败项</span></button>
 </div>
 <div id="history-pages" class="job-page-controls" hidden><button id="history-prev">上一页</button><span id="history-page" aria-live="polite"></span><button id="history-next">下一页</button></div>
 <p id="jobs-status" role="status"></p><div id="jobs"></div></section>
@@ -52,6 +59,12 @@
     <div class="theme-picker" role="radiogroup" aria-labelledby="theme-label">
       <label><input type="radio" name="appearance" value="light"><span>浅色</span></label>
       <label><input type="radio" name="appearance" value="dark" checked><span>深色</span></label>
+    </div>
+  </div>
+  <div class="setting-row appearance-row"><h3 id="accent-label">强调色</h3>
+    <div class="theme-picker" id="accent-picker" role="radiogroup" aria-labelledby="accent-label">
+      <label><input type="radio" name="accent" value="red" checked><span>苹果红</span></label>
+      <label><input type="radio" name="accent" value="ice"><span>冰蓝</span></label>
     </div>
   </div>
 </section>
@@ -71,7 +84,7 @@
   <defs>
     <filter id="dock-refraction" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <feImage id="dock-map" preserveAspectRatio="none" result="lens"/>
-      <feDisplacementMap in="SourceGraphic" in2="lens" scale="18" xChannelSelector="R" yChannelSelector="G"/>
+      <feDisplacementMap in="SourceGraphic" in2="lens" scale="22" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
   </defs>
 </svg>
@@ -94,8 +107,7 @@
       <div class="sound">
         <button id="mute-track" aria-label="静音"><span data-icon="volume"></span><span data-icon="mute"></span></button>
         <input id="track-volume" aria-label="音量" type="range" min="0" max="1" step="0.01" value="1">
-        <select id="play-rate" aria-label="播放速度" title="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
-        <button id="show-lyrics" aria-label="查看歌词" title="查看歌词"><span data-icon="lyrics"></span></button>
+        <button id="show-lyrics" aria-controls="lyrics-panel" aria-label="查看歌词" title="查看歌词"><span data-icon="lyrics"></span></button>
         <button id="show-queue" popovertarget="play-queue" aria-label="当前播放列表" title="当前播放列表"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M3 11h18M3 17h9"/><path d="M16 15v6l5-3z" fill="currentColor"/></svg></button>
         <button id="stop-playback" aria-label="停止播放" title="停止播放"><span data-icon="clear"></span></button>
       </div>
@@ -108,4 +120,4 @@
   <header><strong>播放列表</strong><button id="clear-upcoming">清空待播</button><button id="hide-queue" popovertarget="play-queue" popovertargetaction="hide" aria-label="关闭播放列表">×</button></header>
   <div id="queue-rows"></div>
 </section>
-<script src="native-stream.js"></script><script src="native-motion.js"></script><script src="native-covers.js"></script><script src="native-player.js"></script><script src="native-renderer.js"></script></body></html>
+<script src="native-stream.js"></script><script src="native-motion.js"></script><script src="native-covers.js"></script><script src="native-player.js"></script><script src="native-migration.js"></script><script src="native-renderer.js"></script><script src="native-glass-visual.js"></script></body></html>

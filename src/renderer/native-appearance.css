@@ -1,3 +1,16 @@
+/* Shared by the startup window and the main window. */
+#arm64-migration:not([hidden]) {
+  width:min(100%, 640px);padding:12px 16px;border:1px solid var(--line,#ffffff24);
+  border-radius:12px;background:var(--surface,#29292e);color:var(--ink,#f4f4f5);
+  font-size:14px;line-height:1.6;overflow-wrap:anywhere;
+}
+#arm64-migration summary {cursor:pointer;font-weight:600}
+#arm64-migration summary::marker {color:var(--accent,#ff8097)}
+#arm64-migration summary:focus-visible {outline:2px solid var(--accent,#ff8097);outline-offset:4px}
+#arm64-migration ol {margin:12px 0 0;padding-left:1.6em;color:var(--muted,#d3d3db)}
+#arm64-migration li+li {margin-top:6px}
+.native-content #arm64-migration {margin:0 0 20px}
+
 /* Appearance changes are immediate and independent of download preferences. */
 .app-info .version-row {margin:0;flex-wrap:wrap}
 .version-row img {border-radius:11px}
@@ -33,34 +46,33 @@
     & :is(.verification-help summary,#interaction-note,#interaction-expiry,#interaction-original,#startup-error) {color:var(--muted)}
     & :is(.verification-help strong,#auth-interaction .interaction-message) {color:var(--ink)}
     & :is(.settings-group,.job,.detail-related,#session-light) {border-color:var(--line)}
-    & :is(.setting-row,.filename-builder,.job-actions,.job-page-controls,.login-content,#startup-error) button:not(.primary),
+    & :is(.setting-row,.filename-builder,.job-page-controls:not(.history-tools),.login-content,#startup-error) button:not(.primary),
     & #catalog-more {background:var(--button);color:var(--ink)}
-    & :is(.setting-row,.filename-builder,.job-actions,.job-page-controls,.login-content,#startup-error) button:not(.primary):hover:enabled,
+    & :is(.setting-row,.filename-builder,.job-page-controls:not(.history-tools),.login-content,#startup-error) button:not(.primary):hover:enabled,
     & #catalog-more:hover:enabled {background:#e1e1e6}
-    & :is(.settings-group,.manual-form,.login-content) input:not([type=range],[type=checkbox],[type=radio]),
+    & :is(.settings-group,.login-content) input:not([type=range],[type=checkbox],[type=radio]),
     & .login-content select, & #settings-view select {
       color:var(--ink);background-color:var(--surface);border-color:var(--line)
     }
     & :is(#settings-view select,.settings-group input):hover:enabled {border-color:#1b1b293b}
     & #settings-view select:open {border-color:var(--accent)}
-    & :is(#settings-view select,#region,#play-rate)::picker(select) {
+    & :is(#settings-view select,#region)::picker(select) {
       background:#fffffff7;color:var(--ink);border-color:var(--line);box-shadow:0 10px 34px #16162221
     }
-    & :is(#settings-view select,#region,#play-rate) option {background:white;color:var(--ink)}
-    & :is(#settings-view select,#region,#play-rate) option:checked {color:var(--accent);background:#fff0f3}
-    & :is(#settings-view select,#region,#play-rate) option:is(:hover,:focus-visible) {color:var(--ink);background:var(--button)}
-    & :is(#settings-view select,#region,#play-rate) option::checkmark {color:var(--accent)}
+    & :is(#settings-view select,#region) option {background:white;color:var(--ink)}
+    & :is(#settings-view select,#region) option:checked {color:var(--accent);background:#fff0f3}
+    & :is(#settings-view select,#region) option:is(:hover,:focus-visible) {color:var(--ink);background:var(--button)}
+    & :is(#settings-view select,#region) option::checkmark {color:var(--accent)}
     & .theme-picker {background:var(--button)}
     & .theme-picker input:checked+span {background:white}
     & .theme-picker label:hover span, & #open-update {color:var(--accent)}
     & .theme-picker label {color:var(--ink)}
     & :is(#playlist-tag-hint,#download-directory,#notice,.job ul,.job-details summary,.job-page-controls span,
       .job-folder-button,.job-folder-feedback,.job-item-failure) {color:var(--muted)}
-    & .job-transfer {color:#3b5a7b}
     & :is(.error,.job-failure) {color:#b51c37}
-    & #app-header {background:#fafafbf7;border-color:var(--line)}
-    & .window-brand {background:var(--surface)}
-    & .native-shell #sidebar {background:#f5f5f7f7;border-color:var(--line)}
+    @media(prefers-reduced-transparency:reduce) {
+      & .window-brand {background:var(--surface)}
+    }
     & #sidebar nav button, & #sidebar .sidebar-playlist, & .catalog-tools {color:#36363d}
     & #sidebar :is(.sidebar-section,summary,.nav-count,.session-light small), & #sidebar nav button>span:first-child,
     & :is(#browse-back,#nav-toggle,#refresh-catalog,#download-monitor.idle,#monitor-detail,#monitor-speed) {color:var(--muted)}
@@ -82,19 +94,19 @@
       .discover-scroll-actions button) {color:var(--muted)}
     & :is(.search-best-card,.search-song-row:nth-child(odd)) {background:#15152306}
     & :is(.search-best-card,.track-row,.search-song-row,.discover-scroll-actions button):hover {background:var(--hover)}
-    & .release-hero .detail-artist {color:#ff839b}
+    & .release-hero .detail-artist {color:var(--ink)}
     & :is(.search-song-row,.artist-hero) {border-color:var(--line)}
     & :is(.search-song-row .search-song-play,.search-song-row .search-song-download,.track-row button,
       .artist-release-copy>[data-download],.catalog-title-action:hover) {color:var(--accent)}
     & .native-shell #player:not(.expanded) {
-      --glass-tint:#ffffff70;
+      --glass-tint:#ffffff66;
       --glass-edge:#ffffff55;
       --glass-optics:blur(11px) saturate(1.55) brightness(1.15);
       --glass-shadow:0 10px 32px #22223820,0 2px 6px #2222380d;
       color:var(--ink);
-      & :is(#player-title,.controls [data-icon],#play-rate,#toggle-track) {color:var(--ink)}
+      & :is(#player-title,.controls [data-icon],#toggle-track) {color:var(--ink)}
       & :is(#player-status,#stop-playback,span,time) {color:var(--muted)}
-      & :is(#toggle-track,#play-rate,button:enabled:hover) {background:var(--hover)}
+      & :is(#toggle-track,button:enabled:hover) {background:var(--hover)}
       & input[type=range]::-webkit-slider-runnable-track {
         background:linear-gradient(to right,#414147 var(--fill,0%),#dcdce0 var(--fill,0%))
       }

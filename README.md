@@ -29,13 +29,17 @@
 
 x64 和 ARM64 共用安装标识。本分支新构建的安装器会阻止跨架构覆盖，也会在无法识别已注册主程序时停止。请优先使用同架构安装包。若要切换架构，请先备份数据并卸载原版。旧安装器可能没有这项保护。
 
+本分支的 x64 应用在 Windows ARM64 上以仿真方式运行时，启动页和主窗口会提示迁移。若 x64 运行组件启动失败，请先确认已有可信的 `-Setup-arm64.exe` 安装包并核对 SHA-256。完全退出后备份整个 `%APPDATA%\AppleMusicDownloader-v2-test`，在 Windows 设置中卸载 x64 版，然后用同一 Windows 用户安装 ARM64 版。没有合适的安装包时请保留原版。迁移提示不会自动下载安装包或更改更新架构。
+
+切换架构后，任务记录、下载目录和下载设置仍由同一份用户资料管理。新架构首次使用独立的空白运行时数据盘，可能需要重新登录。切回时会重新使用对应的原盘。旧版 `data.img` 保留在原位置，只有识别出的架构一致时才会使用。若提示运行数据异常，请保留整个用户资料目录并导出诊断，勿删除或改名数据盘。早期版本没有分盘保护，请避免用旧版跨架构回装。
+
 本分支提供原生 Windows 11 ARM64 的**测试预览构建**：Electron、后端、服务、FFmpeg/FFprobe、QEMU 和 guest 均为 ARM64。可在 Windows x64 或 ARM64 开发机上用 `npm run package:native:arm64` 本地生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe` 及 SHA-256 文件；也可由 GitHub Actions 的 **Native ARM64 Beta Preview**（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）在 `ubuntu-24.04` 编译 AArch64 guest，再由 `windows-11-arm` 原生组装并审计完整安装器，分别提供 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）及 `native-arm64-offline-upgrade`（[跨版本离线升级验收包](docs/testing/woa-device.md)），均保留 7 天。该预览不创建标签、草稿或 Release。
 
 它不是当前发行渠道：仓库没有已上传的 ARM64 发布附件，`release:native`、Native Release 与 Native Cloud Release 仍只接受 Windows x64，不构建、不选择也不发布 ARM64 包，见[发行架构范围](docs/RELEASE.md#发行架构范围当前)。
 
 ARM64 运行时基于 [Andrew05213/wrapper 的 `windows-arm64` 分支](https://github.com/Andrew05213/wrapper/tree/windows-arm64)，使用 AArch64 Wrapper Lite/AArch64 Android 运行时。在 Windows 11 ARM64 上优先尝试 WHPX（需要 24H2 及后续更新并启用 Windows Hypervisor Platform），不可用或启动失败时自动回退到 TCG。x64 构建机可用 x64 QEMU 的 `aarch64` 系统模拟完成 guest 启动冒烟，但真实 ARM64 Windows 的 WHPX、账号登录与下载仍需在 ARM64 实机验收。
 
-`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。随后在独立 ARM64 运行器上验证[完整安装、跨版本升级、双版本 TCG 启动及卸载](docs/testing/README.md#完整安装器与-tcg-验收)。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
+`.github/workflows/verify-arm64.yml` 在 `windows-11-arm` 上验证架构、PE、安装器审计逻辑、原生后端、随包 FFmpeg 实际转码和合成 Electron 应用的安装、启动、升级及卸载。Beta Preview 还会解包审计完整安装器，用隔离环境启动实际应用，检查 AArch64 guest 就绪和未登录界面。随后在独立 ARM64 运行器上验证[完整安装、跨版本升级、双版本 TCG 启动及卸载](docs/testing/README.md#完整安装器与-tcg-验收)。同次运行还会构建 x64 测试包，在两台独立的 ARM64 运行器上验收[双向卸载重装及资料保留](docs/testing/README.md#x64-与-arm64-双向卸载重装)。独立任务 `woa-history` 使用 [x64 正式版 v1.0.5 向 ARM64 迁移](docs/testing/README.md#历史-x64-正式版迁移到-arm64)的流程，检查旧版 `data.img`、用户资料、任务和下载设置保留。详见[ARM64 离线验收](docs/testing/README.md#windows-arm64-原生离线-ci)。WHPX、真实登录、播放、下载与发行仍需另行验收。
 
 ## 界面与快速上手
 

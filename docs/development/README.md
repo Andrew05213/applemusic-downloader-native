@@ -72,7 +72,7 @@ npm run package:native:arm64
 
 本地预览打包入口会在 `.artifacts/installers/<版本>-<唯一标识>/` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 SHA-256 和 `native-build-evidence.json`；`native-package.json` 与安装器审计会检查主程序、服务端、FFmpeg/FFprobe、QEMU 和 guest 的架构身份。在 Windows ARM64 实机上也可运行 `npm run setup:native:arm64` / `npm run dev:native:arm64`；x64 主机只能交叉构建，不能直接运行 ARM64 应用。发行架构边界见[发行指南](../RELEASE.md#发行架构范围当前)。
 
-没有本地 Docker 时，可通过 GitHub Actions 的 `Native ARM64 Beta Preview`（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）构建。`ubuntu-24.04` 任务只按锁文件编译 AArch64 guest 并通过同次运行的 artifact ID 传回；`windows-11-arm` 任务要求 Node、Go 和宿主均为 ARM64，执行 `npm ci`、完整安装器构建与解包审计，并记录实际 Node/Go/宿主身份。产物 `native-arm64-beta-preview` 只包含 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 `.sha256` 和 `native-arm64-preview-evidence.json`，保留 7 天。随后 `npm run package:woa-upgrade` 生成独立的 [WoA 离线升级验收包](../testing/woa-device.md)，作为 `native-arm64-offline-upgrade` 保留 7 天。工作流不创建标签、草稿或 Release，x64 发行范围不变。
+没有本地 Docker 时，可通过 GitHub Actions 的 `Native ARM64 Beta Preview`（`.github/workflows/preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）构建。两个 `ubuntu-24.04` 任务按锁文件分别编译 AArch64 和 x86_64 guest，通过同次运行的 artifact ID 传给对应的构建任务；`windows-11-arm` 任务要求 Node、Go 和宿主均为 ARM64，执行 `npm ci`、完整安装器构建与解包审计，并记录实际 Node/Go/宿主身份。产物 `native-arm64-beta-preview` 只包含 `AppleMusicDownloader-<版本>-Setup-arm64.exe`、对应 `.sha256` 和 `native-arm64-preview-evidence.json`，保留 7 天。随后 `npm run package:woa-upgrade` 生成独立的 [WoA 离线升级验收包](../testing/woa-device.md)，作为 `native-arm64-offline-upgrade` 保留 7 天。另由 `windows-2025` 生成仅保留 1 天的 x64 完整测试包，供原生 x64 Guest 启动和两组 [WoA 双向卸载重装验收](../testing/README.md#x64-与-arm64-双向卸载重装)使用。工作流不创建标签、草稿或 Release，x64 发行范围不变。
 
 ARM64 guest 构建输入、SyngUp AArch64 运行时、Debian arm64 内核和 BusyBox 均由 `native-runtime/inputs.lock.json` 的 `arm64` 节锁定。Docker 构建阶段仍使用 `linux/amd64` 工具链容器，使用 NDK r23b 的 `aarch64-linux-android22-clang++` 编译 Lite；Windows 阶段复用固定 x64 `qemu-img.exe` 生成架构无关的压缩 QCOW2 系统盘。
 
@@ -108,7 +108,9 @@ Debian 签名索引优先从 Fastly 快照入口读取，超时或失败时再�
 
 Linux 构建输出 Zstd 启动镜像和只读系统分区的原始镜像。Windows 阶段从已校验的 QEMU 归档提取 `qemu-img`，将系统分区压缩成 `system.qcow2`，检查结构并与原镜像逐字节比较。无需另装 QEMU。更新旧版运行环境时需重新构建，不要混用两个版本的启动镜像和系统盘。
 
-已有账号仍使用原目录中的 `data.img`，仅首次创建时复制空白模板。虚拟机按设备序列号和只读标志区分两块盘，校验失败会停止启动。排查时不要删除或格式化账号盘。
+运行时在同一把 `native-runtime.lock` 下选择数据盘。首次创建时从当前架构的校验模板独占复制到 `data-amd64.img` 或 `data-arm64.img`。旧版 `data.img` 根据 ext4 标识、卷标 `AMDLV2` 和构建配方指定的 UUID 识别归属，同架构原地复用，异架构保留原盘并使用自己的盘。WHPX 和 TCG 重试沿用同一次选择。任务及下载设置继续使用共享的 `native-v2/jobs.db`。
+
+无法识别旧盘、架构专用盘标识不符或同一架构存在两份候选盘时，启动在 `runtime_state` 阶段停止并返回 `native_state_invalid`。先完整备份用户资料、保留诊断，不要删除、格式化或改名数据盘。UUID 用于识别原始模板，不证明文件系统完整，也不能判断历史版本是否曾错误复用过数据盘。
 
 无账号验收可生成独立隔离 runtime：
 
@@ -154,7 +156,7 @@ npm run dist:native
 
 构建依赖中的 `semver` 分别使用 5.7.3、6.3.2 和 7.8.6。仅对 `app-builder-lib` 的 `~7.7.3` 限制做定向覆盖，避免为修复 [范围解析问题](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 降级打包工具。上游放宽版本范围后可移除该覆盖。
 
-依赖覆盖锁定真实上游 `minimatch 11.0.25`、`glob 14.0.7` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
+依赖覆盖锁定真实上游 `minimatch 11.0.31`、`glob 15.0.20` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
 
 electron-builder 和 node-gyp 仍声明使用 tar 7；该版本线受[解包公告](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6)影响，所以把它们的 tar 7 依赖覆盖到 `tar 8.2.3`（Node.js 22 或更高）。回归测试使用本地压缩包，验证构建工具解包以及 node-gyp 的文件、流式输入和校验失败处理；不需要下载工具链。
 

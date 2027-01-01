@@ -1,8 +1,12 @@
 'use strict';
 
+const { migrationHint } = require('./native-arch');
+
 // Startup presentation only: it never starts authentication or changes a session.
 class NativeStartupCoordinator {
-  constructor({ onFinish, onChange = () => {}, timeout = 90000, schedule = setTimeout, unschedule = clearTimeout }) {
+  constructor({ x64OnArm64 = false, onFinish, onChange = () => {}, timeout = 90000, schedule = setTimeout, unschedule = clearTimeout }) {
+    this.x64OnArm64 = x64OnArm64;
+    this.migration = migrationHint(x64OnArm64);
     this.onFinish = onFinish;
     this.onChange = onChange;
     this.unschedule = unschedule;
@@ -11,7 +15,7 @@ class NativeStartupCoordinator {
     this.disposed = false;
     this.timer = schedule(() => this.fail(), timeout);
   }
-  snapshot() { return { phase: this.phase, ...(this.phase === 'failed' && this.reason ? {reason:this.reason} : {}) }; }
+  snapshot() { return { phase: this.phase, ...this.migration, ...(this.phase === 'failed' && this.reason ? {reason:this.reason} : {}) }; }
   clearTimer() { if (this.timer !== null) this.unschedule(this.timer); this.timer = null; }
   observe(session) {
     if (this.disposed || this.finished) return;
@@ -19,11 +23,14 @@ class NativeStartupCoordinator {
     else if (['unverified', 'runtime_unavailable'].includes(session?.state)) {
       const reason = session.state === 'runtime_unavailable' && session.code
         ? (session.code === 'native_service_version_mismatch' ? 'version_mismatch' : 'local_service') : undefined;
-      this.fail(reason);
+      this.fail(reason, migrationHint(this.x64OnArm64, session));
     }
   }
-  fail(reason) {
-    if (this.disposed || this.finished || (this.phase === 'failed' && (!reason || reason === this.reason))) return;
+  fail(reason, migration = this.migration) {
+    if (this.disposed || this.finished) return;
+    if (this.phase === 'failed' && (!reason || reason === this.reason) &&
+        migration.arm64Migration === this.migration.arm64Migration) return;
+    this.migration = migration;
     this.clearTimer();
     this.reason = reason;
     this.phase = 'failed';
@@ -34,6 +41,7 @@ class NativeStartupCoordinator {
     this.clearTimer();
     this.finished = true;
     this.phase = 'complete';
+    this.migration = {};
     this.onFinish();
   }
   dispose() { this.disposed = true; this.clearTimer(); }

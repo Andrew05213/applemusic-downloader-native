@@ -45,6 +45,14 @@ test('sandboxed preload copies device-only sessions and retains historical diagn
   const vm = require('node:vm'); const fs = require('node:fs'); const path = require('node:path'); const listeners = new Map(); const calls = []; let exposed;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/preload/native-preload.js'), 'utf8'), { require: () => ({ contextBridge: { exposeInMainWorld: (_key, value) => { exposed = value; } }, ipcRenderer: { invoke: async (...args) => { calls.push(args); }, on: (key, listener) => listeners.set(key, listener), removeListener() {} } }) });
   let received; exposed.onSession(value => { received = value; });
+  const win = new WindowFixture();
+  const login = new NativeLoginCoordinator({createWindow: () => win, x64OnArm64:true});
+  login.observe({state:'runtime_unavailable',stage:'runtime_boot',code:'native_guest_exited'});
+  login.open();
+  listeners.get('native:session-state')({},win.messages.at(-1));
+  assert.equal(received.arm64Migration,'guest_failed');
+  listeners.get('native:session-state')({}, {state:'checking',arm64Migration:'SENTINEL'});
+  assert.equal(received.arm64Migration,undefined);
   for (const value of [
     { state: 'needs_2fa', factor: smsFactor(), token: 'SENTINEL' },
     { state: 'needs_login', code: 'native_music_binding_failed', body: 'SENTINEL' },

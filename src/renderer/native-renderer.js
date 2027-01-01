@@ -93,6 +93,7 @@
   }
   function updateNavigation() {
     document.querySelector('.native-toolbar').hidden = state.view==='browse'&&!!state.detail;
+    $('manual-form').hidden = state.view !== 'tasks';
     $('browse-back').disabled = !((state.view==='browse' && (state.detail || searching)) || viewHistory.length);
     for(const control of document.querySelectorAll('[data-feed]')) { const active=state.view==='browse'&&!searching&&control.dataset.feed===state.feed;control.classList.toggle('selected',active);if(active)control.setAttribute('aria-current','page');else control.removeAttribute('aria-current'); }
     $('page-title').textContent = state.view==='browse' ? searching?'搜索':({home:'主页',discover:'新发现',library:'我的歌单'}[state.feed]||'主页') : {tasks:'下载任务',settings:'设置与状态'}[state.view];
@@ -213,7 +214,7 @@
         catch {/* A discovery entry has no preview until catalog detail is resolved. */}
         if(generation!==state.playbackGeneration)return;
       }
-      if(!url){$('audio').pause();$('audio').removeAttribute('src');$('audio').load();$('player-status').textContent='完整播放与试听均不可用';return;}
+      if(!url){$('audio').pause();$('audio').removeAttribute('src');$('audio').load();$('player-status').textContent='当前歌曲无法播放或试听';return;}
       $('audio').dataset.mode='试听';$('audio').src=url;
       try{await $('audio').play();if(generation===state.playbackGeneration)$('player-status').textContent='试听 · 非完整歌曲';}
       catch{if(generation===state.playbackGeneration)$('player-status').textContent='试听暂不可用';}
@@ -236,7 +237,7 @@
     if (posterURL) thumbnail.src = posterURL;
     else thumbnail.removeAttribute('src');
     if ($('player').hidden) { $('player').hidden = false; motion?.enter($('player'),'panel'); }
-    $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备完整播放…';
+    $('player-title').textContent = item.title + (item.artist ? ' · ' + item.artist : ''); $('player-status').textContent = '正在准备播放…';
     let full = false;
     if (state.session === 'authenticated') {
       try {
@@ -251,7 +252,7 @@
     }
     if (generation !== state.playbackGeneration) return;
     if (!full||state.previewGeneration===generation) {await preview(item,generation);return;}
-    $('player-status').textContent = '完整播放';
+    $('player-status').textContent = '';
   }
   function personalMixGroup(group, path) {
     const route = new URL(path, 'http://fixture').pathname;
@@ -375,6 +376,15 @@
       content.append(overview);
     }
   }
+  // Keep the wash outside animated catalog containers, including when a
+  // detached navigation snapshot is restored without rebuilding the hero.
+  new MutationObserver(()=>{
+    const tint = $('release-background');
+    const src = $('catalog-content').querySelector('.release-hero .release-cover img')?.getAttribute('src');
+    tint.hidden = !src;
+    if (!src) tint.removeAttribute('src');
+    else if (src!==tint.getAttribute('src')) tint.src=src;
+  }).observe($('catalog-content'),{childList:true});
   function detailHeader(item, tracks = []) {
     const hero = node('div', undefined, 'detail-hero release-hero');
     hero.resource = item;
@@ -382,11 +392,6 @@
     const poster = image(item.artwork);
     poster.loading = 'eager';
     cover.append(poster);
-    if (poster.src) {
-      const tint = poster.cloneNode();
-      tint.className = 'release-tint';
-      hero.append(tint);
-    }
     window.nativeCovers.detail(cover, item, $('region').value);
     const info = node('div', undefined, 'detail-info');
     const type = {albums:'专辑', songs:'歌曲', playlists:'歌单', 'library-playlists':'歌单', 'music-videos':'音乐视频'}[item.type];
@@ -533,7 +538,16 @@
           content.append(detailHeader(data.resource, data.tracks || []), node('div', undefined, 'track-list'), node('p', '', 'detail-metadata'), related);
           void relatedWorks(data.resource, related, generation);
         }
-        const list = content.querySelector('.track-list'); const start = list.childElementCount; for (const [index, item] of (data.tracks || []).entries()){const row=track(item,start+index);row.dataset.duration=String(Math.max(0,item.duration||0));list.append(row);}drawDetailMetadata(content);
+        const list = content.querySelector('.track-list');
+        const start = list.childElementCount;
+        const release = content.querySelector('.release-hero')?.resource;
+        for (const [index,item] of (data.tracks || []).entries()) {
+          const row=track(item,start+index);
+          if (release?.type==='albums' && release.artist && item.artist===release.artist) row.classList.add('album-artist');
+          row.dataset.duration=String(Math.max(0,item.duration||0));
+          list.append(row);
+        }
+        drawDetailMetadata(content);
       } else {
         if(data.resource?.type==='artists'&&!append)artistHome(content,data);
         if(searchPage&&!append&&data.bestResults?.length){const section=node('section',undefined,'search-best');section.setAttribute('aria-label','最佳结果');section.append(node('h2','最佳结果'));const grid=node('div',undefined,'search-best-grid');for(const item of data.bestResults.slice(0,8))grid.append(searchBestCard(item));section.append(grid);content.append(section);}
@@ -794,7 +808,11 @@
     if(!['running','cancelling'].includes(job.status)){field.textContent='';return;}
     if(!freshTransfer(value)||!Number.isFinite(value.bytesPerSecond)||!Number.isFinite(value.bytes)){field.textContent='等待传输状态…';return;}
     const phase={preparing:'正在解析',downloading:'正在下载',processing:'正在处理',decrypting:'正在解密',tagging:'正在写入标签',publish:'正在保存'}[value.phase]||'正在处理';
-    field.textContent=phase+(p.weighted&&p.known?' · 预估 '+p.percent+'%':'')+(value.phase==='downloading'?' · '+bytes(Math.max(0,value.bytesPerSecond))+'/s':'')+' · '+(transferAmount(job)||'本次已接收 '+bytes(Math.max(0,value.bytes)));
+    const amount=transferAmount(job)||'本次已接收 '+bytes(Math.max(0,value.bytes));
+    const speed=value.phase==='downloading'?bytes(Math.max(0,value.bytesPerSecond))+'/s':'';
+    const detail=phase+(p.weighted&&p.known?' · 预估 '+p.percent+'%':'')+' · '+amount;
+    if(field.firstElementChild?.textContent!==detail||field.lastElementChild?.textContent!==speed)
+      field.replaceChildren(node('span',detail),node('strong',speed));
   }
   let jobRefresh = null, jobListVersion = 0, jobListFailed = false, removalAcknowledged = false;
   const jobOperationErrors = {
@@ -819,8 +837,11 @@
     card.setAttribute('aria-busy', String(!!operation));
     for (const control of card.querySelectorAll('[data-job-action]')) {
       control.disabled = !!operation;
-      control.textContent = operation?.action === control.dataset.jobAction ? (operation.deleting ? '正在删除…' : '正在处理…') : control.dataset.label;
-      control.setAttribute('aria-label', control.textContent);
+      const label = operation?.action === control.dataset.jobAction ? (operation.deleting ? '正在删除…' : '正在处理…') : control.dataset.label;
+      if (control.textContent !== label) {
+        control.textContent = label;
+        control.setAttribute('aria-label', label);
+      }
     }
   }
   async function refreshJobsAfterMutation() {
@@ -868,6 +889,8 @@
   // track rows per expanded job; a closed card never requests its items.
   function jobDetails(card) {
     const limit=50, panel=node('details',undefined,'job-details'), caption=node('summary');
+    const captionText=node('span');
+    caption.append(captionText,icon('down'));
     const rows=node('ul'), controls=node('div',undefined,'job-page-controls'), status=node('span');
     status.setAttribute('role','status');
     const previous=button('上一页',()=>changePage(-limit)), next=button('下一页',()=>changePage(limit));
@@ -884,8 +907,12 @@
     function sync() {
       const count=card.job.itemCount||0;
       const label='曲目明细（'+count+' 首）';
-      if(caption.textContent!==label)caption.textContent=label;
+      if(captionText.textContent!==label) {
+        captionText.textContent=label;
+        caption.title=label;
+      }
       panel.hidden=!count;
+      previous.hidden=next.hidden=count<=limit;
       const lastOffset=Math.floor(Math.max(0,count-1)/limit)*limit;
       if(offset>lastOffset){offset=lastOffset;loadedOffset=-1;signature='';rows.replaceChildren();}
       previous.disabled=offset===0;next.disabled=offset+limit>=count;
@@ -910,7 +937,9 @@
           const scroll=rows.scrollTop, fragment=document.createDocumentFragment();
           for(const item of page.items){
             const paused=waiting&&item.status==='interrupted'&&item.errorCode==='session_verification_pending';
-            const row=node('li',(item.name||item.sourceId)+' · '+(paused?'等待会话恢复':statusNames[item.status]||item.status));
+            const row=node('li');
+            row.dataset.status=item.status;
+            row.append(node('span',item.name||item.sourceId),node('span',' · '+(paused?'等待会话恢复':statusNames[item.status]||item.status),'job-item-status'));
             if(['failed','unavailable','interrupted'].includes(item.status)||(item.status==='skipped'&&item.errorCode==='duplicate_track'))
               row.append(node('p',paused?'恢复后自动续跑未完成的曲目。':downloadFailure(item),'job-item-failure'));
             fragment.append(row);
@@ -930,6 +959,15 @@
     panel.ontoggle=sync;
     return {element:panel,update:sync};
   }
+  function jobCounts(job) {
+    const parts = [];
+    if (job.total > 0) parts.push(job.total + ' 首');
+    if (job.succeeded && job.succeeded !== job.total) parts.push('成功 ' + job.succeeded);
+    if (job.failed) parts.push('失败 ' + job.failed);
+    if (job.skipped) parts.push('跳过 ' + job.skipped);
+    if (job.unavailable) parts.push('不可用 ' + job.unavailable);
+    return parts.join(' · ');
+  }
   function drawJob(job) {
     let card = jobCards.get(job.id);
     if (!card) {
@@ -937,23 +975,49 @@
       const feedback = node('p', '', 'job-feedback'); feedback.setAttribute('role', 'status');
       const heading=node('div',undefined,'job-heading');const folderStatus=node('p','','job-folder-feedback');folderStatus.setAttribute('role','status');let folder;
       folder=button('',async()=>{if(folder.disabled)return;folder.disabled=true;folder.setAttribute('aria-busy','true');try{const result=await desktop.revealJobFolder(job.id);folderStatus.textContent=result?.revealed===false?'已打开下载目录，任务尚无可定位文件。':'';}catch(error){folderStatus.textContent=/native_directory_missing/.test(error?.message||'')?'保存目录不存在，请检查磁盘或目录。':'无法打开所在文件夹，请稍后重试。';}finally{folder.disabled=!desktop.revealJobFolder;folder.removeAttribute('aria-busy');}},'打开所在文件夹');folder.className='job-folder-button';folder.title='打开所在文件夹';folder.disabled=!desktop.revealJobFolder;
-      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('class','ui-icon');icon.setAttribute('aria-hidden','true');const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d','M3 7V4h7l2 3h9v13H3Z');icon.append(shape);folder.append(icon);heading.append(node('h3'),folder);
+      folder.append(icon('folder'));
+      const summary=node('p',undefined,'job-summary');
+      summary.append(node('span',undefined,'job-state'),node('span',undefined,'job-counts'));
+      heading.append(node('h3'),summary);
+      const tools=node('div',undefined,'job-tools');
+      tools.append(node('div',undefined,'job-actions'),folder);
       card.detailsView=jobDetails(card);
-      card.append(heading,folderStatus,node('p', '', 'job-summary'), node('p','','job-transfer'),node('p','','job-failure'), node('progress'), card.detailsView.element, node('div', undefined, 'job-actions'), feedback);
+      const dot=node('span',undefined,'job-dot');
+      dot.setAttribute('aria-hidden','true');
+      card.append(dot,heading,tools,node('progress'),node('p','','job-transfer'),
+        node('p','','job-failure'),folderStatus,feedback,card.detailsView.element);
       jobCards.set(job.id, card);
     }
     card.job=job;card.querySelector('h3').textContent = jobHeading(job);card.querySelector('h3').title=job.url;drawJobTransfer(card);
-    if(card.jobStatus!==undefined&&card.jobStatus!==job.status)motion?.enter(card.querySelector('.job-summary'),'feedback');card.jobStatus=job.status;
     const waitingForSession=jobWaitingForSession(job);
-    card.querySelector('.job-summary').textContent = (waitingForSession?'等待会话恢复':statusNames[job.status] || job.status) + ' · 成功 ' + job.succeeded + ' · 失败 ' + job.failed + ' · 跳过 ' + job.skipped + ' · 不可用 ' + job.unavailable;
+    const actionStatus = waitingForSession ? 'waiting-for-session' : job.status;
+    const summary=card.querySelector('.job-summary');
+    if(card.dataset.status!==actionStatus) {
+      if(card.dataset.status)motion?.enter(summary,'feedback');
+      card.dataset.status=actionStatus;
+      const label=waitingForSession?'等待会话恢复':statusNames[job.status]||job.status;
+      card.querySelector('.job-dot').title=label;
+      summary.querySelector('.job-state').textContent=label;
+      summary.title=label;
+    }
+    const counts=jobCounts(job);
+    const counter=summary.querySelector('.job-counts');
+    if(counter.textContent!==counts)counter.textContent=counts;
     card.querySelector('.job-failure').textContent=['failed','partial','interrupted'].includes(job.status)?downloadFailure(job.errorCode&&job.errorCode!=='execution_failed'?job:(job.firstFailedItem||job)):'';
     card.detailsView.update();
     // Preserve the actual button nodes across polling, including pointer-down
     // to pointer-up. Do not rebuild a pending action even if its status changes.
-    const actionStatus = waitingForSession ? 'waiting-for-session' : job.status;
     if (card.actionStatus !== actionStatus && !jobOperations.has(job.id)) {
       const actions = card.querySelector('.job-actions'); actions.replaceChildren();
-      const add = (label, action) => { const control = button(label, () => jobAction(job.id, action)); control.dataset.jobAction = action; control.dataset.label = label; actions.append(control); };
+      const tools=card.querySelector('.job-tools');
+      tools.querySelector('.job-more')?.remove();
+      tools.querySelector('.job-menu')?.remove();
+      const add = (label, action, parent=actions) => {
+        const control = button(label, () => jobAction(job.id, action));
+        control.dataset.jobAction = action;
+        control.dataset.label = label;
+        parent.append(control);
+      };
       if (['queued', 'running', 'cancelling'].includes(job.status)) {
         if (waitingForSession) add('继续', 'recheck');
         add('取消', 'cancel');
@@ -961,7 +1025,16 @@
       else {
         if (job.status === 'interrupted') add('继续', 'continue');
         else if (['failed', 'partial', 'cancelled'].includes(job.status)) add('重试失败项', 'retry');
-        add('仅删除任务', 'record'); add('删除任务与文件', 'files');
+        const more=node('button',undefined,'job-more'), menu=node('div',undefined,'job-menu');
+        more.type='button';
+        more.title='更多操作';
+        more.setAttribute('aria-label',more.title);
+        more.append(icon('more'));
+        menu.popover='auto';
+        more.popoverTargetElement=menu;
+        add('仅删除任务', 'record',menu);
+        add('删除任务与文件', 'files',menu);
+        tools.append(more,menu);
       }
       card.actionStatus = actionStatus;
     }
@@ -1158,7 +1231,14 @@
   $('search-input').addEventListener('keydown',event=>{if(event.key==='Escape'&&compactSearchOpen&&compactSidebar.matches){event.preventDefault();compactSearchOpen=false;setSidebar(false);$('sidebar-search-toggle').focus();}});
   $('search-form').onsubmit = event => { event.preventDefault(); view('browse'); searching=true;discardDetail();updateNavigation();if(compactSidebar.matches){compactSearchOpen=false;setSidebar(false);$('sidebar-search-toggle').focus();} void browse('/api/v1/catalog/search?' + new URLSearchParams({ region: $('region').value, term: $('search-input').value.trim(), type: '', offset: '0' })); };
   $('manual-form').onsubmit = event => { event.preventDefault(); void queue($('manual-url').value.trim()); };
-  $('stop-playback').onclick = () => stopPlayback(); for (const event of ['playing','pause','ended']) $('audio').addEventListener(event, () => { $('player-status').textContent = (statusNames[event] || { playing: '正在播放', pause: '已暂停', ended: '播放结束' }[event]) + ' · ' + ($('audio').dataset.mode || ''); }); $('audio').onerror = () => { if(state.playbackItem&&$('audio').dataset.mode==='完整播放'){void preview(state.playbackItem,state.playbackGeneration);}else if(state.playbackItem)$('player-status').textContent = '音频暂不可用，请重试'; };
+  $('stop-playback').onclick = () => stopPlayback();
+  for (const [event, label] of Object.entries({ playing: '', pause: '已暂停', ended: '播放结束' })) {
+    $('audio').addEventListener(event, () => {
+      const previewLabel = $('audio').dataset.mode === '试听' ? '试听' : '';
+      $('player-status').textContent = [label, previewLabel].filter(Boolean).join(' · ');
+    });
+  }
+  $('audio').onerror = () => { if(state.playbackItem&&$('audio').dataset.mode==='完整播放'){void preview(state.playbackItem,state.playbackGeneration);}else if(state.playbackItem)$('player-status').textContent = '音频暂不可用，请重试'; };
   try { const saved = JSON.parse(localStorage.getItem('native-v2-download-defaults') || '{}'); if (['aac-lc','alac','atmos','flac','mp3'].includes(saved.quality)) $('quality').value = saved.quality; if (['skip','overwrite','fail'].includes(saved.existing)) $('existing').value = saved.existing; } catch {}
   $('save-settings').onclick = async () => { if (!state.preferences) return;
     const folder = $('folder-format');
@@ -1168,17 +1248,27 @@
     const next = { ...state.preferences, folderFormat: folder.value, songFileFormat: $('filename').value }; for (const control of document.querySelectorAll('[data-preference]')) next[control.dataset.preference] = control.type === 'checkbox' ? control.checked : control.dataset.preference === 'alacMax' ? Number(control.value) : control.value; try { await api('/api/v1/settings/download','PUT',next); await api('/api/v1/settings/download-concurrency','PUT',{downloadConcurrency:Number($('concurrency').value)}); localStorage.setItem('native-v2-download-defaults',JSON.stringify({quality:$('quality').value,existing:$('existing').value})); notice('设置已保存，下一个任务生效。'); } catch { notice('保存失败，请检查设置值。'); } };
   $('reset-settings').onclick = async () => { try { await api('/api/v1/settings/download','DELETE'); await api('/api/v1/settings/download-concurrency','DELETE'); $('quality').value='alac';$('existing').value='skip';localStorage.removeItem('native-v2-download-defaults');await settings();await gate(); } catch {notice('恢复默认未完成，请重试。');} };
   let receivedSessionEvent = false;
-  desktop.onSession(session => { receivedSessionEvent = true; observe(session); });
-  desktop.getState().then(session => { if (!receivedSessionEvent) observe(session); })
+  function presentDesktop(session) {
+    window.renderArm64Migration(session?.arm64Migration);
+    observe(session);
+  }
+  desktop.onSession(session => { receivedSessionEvent = true; presentDesktop(session); });
+  desktop.getState().then(session => { if (!receivedSessionEvent) presentDesktop(session); })
     .catch(() => { if (!receivedSessionEvent) observe({state:'runtime_unavailable'}); });
   const icons={home:['m3 10 9-7 9 7','M5 9v12h5v-7h4v7h5V9'],grid:['M3 3h7v7H3z','M14 3h7v7h-7z','M3 14h7v7H3z','M14 14h7v7h-7z'],library:['M5 3h14v18H5z','M8 7h8','M8 11h8','m9 16 2 2 4-4'],download:['M12 3v12','m7 10 5 5 5-5','M4 16v5h16v-5'],settings:['M10 2h4l.5 3 1.5 1 3-1 2 3.5-2.5 2v3l2.5 2-2 3.5-3-1-1.5 1-.5 3h-4l-.5-3-1.5-1-3 1-2-3.5 2.5-2v-3L3 8.5 5 5l3 1 1.5-1Z','M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0'],search:['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14','m15 15 6 6'],sidebar:['M3 4h18v16H3z','M8 4v16'],music:['M9 18V5l10-2v13','m9 9 10-2','M5 16a3 2 0 1 0 0 4 3 2 0 0 0 0-4','M15 14a3 2 0 1 0 0 4 3 2 0 0 0 0-4'],refresh:['M20 11a8 8 0 1 0-2 6','M20 4v7h-7']};
   function icon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');svg.classList.add('ui-icon');for(const d of icons[name]||[]){const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}return svg;}
   icons.back = ['M15 5l-7 7 7 7'];
+  icons.link = ['M10 13.5a4.5 4.5 0 0 0 6.5 0l3-3a4.6 4.6 0 0 0-6.5-6.5l-1.7 1.7','M14 10.5a4.5 4.5 0 0 0-6.5 0l-3 3a4.6 4.6 0 0 0 6.5 6.5l1.7-1.7'];
+  icons.plus = ['M5 12h14M12 5v14'];
+  icons.folder = ['M3 7V5a1 1 0 0 1 1-1h5l2.5 3H20a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z','M3 9h18'];
+  icons.more = ['M5 12h.01M12 12h.01M19 12h.01'];
   icons.down = ['m5 9 7 7 7-7'];
-  icons.start = ['M6 4v16l13-8z'];
-  icons.pause = ['M6 4h4v16H6zM14 4h4v16h-4z'];
-  icons.next = ['M4 5v14l12-7zM17 5h2v14h-2z'];
-  icons.previous = ['M20 5v14L8 12zM5 5h2v14H5z'];
+  icons.start = ['M5.4 5.4c0-1.48 1.18-2.14 2.46-1.4l11.48 6.62c1.3.75 1.3 2.01 0 2.76L7.86 20c-1.28.74-2.46.08-2.46-1.4Z'];
+  const pauseBar = 'h2.9q1.3 0 1.3 1.3v15.8q0 1.3-1.3 1.3h-2.9q-1.3 0-1.3-1.3V4.1q0-1.3 1.3-1.3Z';
+  icons.pause = ['M6.5 2.8'+pauseBar,'M14.6 2.8'+pauseBar];
+  const skipTriangle = 'c0-.98.75-1.43 1.62-.93l8.84 5.1c.86.5.86 1.36 0 1.86l-8.84 5.1c-.87.5-1.62.05-1.62-.93Z';
+  icons.next = ['M1 6.9'+skipTriangle,'M12 6.9'+skipTriangle];
+  icons.previous = icons.next;
   icons.volume = ['M3 9h4l5-4v14l-5-4H3z','M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14'];
   icons.mute = ['M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5'];
   icons.lyrics = ['M6 4h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z','M7 9h10M7 14h6'];

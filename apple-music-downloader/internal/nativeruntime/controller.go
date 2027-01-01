@@ -127,7 +127,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	prepare, finishPrepare := context.WithTimeout(ctx, c.prepareTimeout)
 	defer finishPrepare()
 	var process Process
-	var lease io.Closer
+	var lease *runtimeState
 	var dnsBridge io.Closer
 	var dnsPort int
 	var agent *guestclient.Client
@@ -250,7 +250,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			timeout = min(timeout, c.whpxReadyTimeout)
 		}
 		var status wrapperlite.Status
-		process, err = c.start(bundle.command(c.stateDir, c.port, dnsPort, accelerator))
+		process, err = c.start(bundle.command(lease, c.port, dnsPort, accelerator))
 		if err != nil {
 			err = ErrProcessStart
 		} else {

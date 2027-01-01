@@ -7,9 +7,11 @@
   function render(value) {
     const failed = value?.phase === 'failed';
     document.body.dataset.phase = failed ? 'failed' : 'loading';
+    window.renderArm64Migration(value?.arm64Migration);
     error.hidden = !failed;
     if (failed) message.textContent = value.reason === 'version_mismatch'
       ? '界面与本机服务版本不一致。请退出后用同一安装包重新安装。'
+      : value.arm64Migration === 'guest_failed' ? '可以进入应用查看任务记录，或导出诊断并退出。'
       : value.reason === 'local_service' ? '本机服务未就绪。可以导出诊断，或进入应用重试。'
       : '启动暂未完成，可以进入应用查看状态。';
   }

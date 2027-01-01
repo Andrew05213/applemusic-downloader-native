@@ -113,6 +113,54 @@ Beta Preview 上传升级包后，`woa-tcg` 在独立的 `windows-11-arm` 托管
 
 物理 ARM64 设备仍需验证 WHPX 启动和 WHPX 失败后自动回退到 TCG。若托管运行器的加速能力发生变化，实际启动走 WHPX 或发生回退都会使直接 TCG 验收失败。
 
+### x64 与 ARM64 双向卸载重装
+
+Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64 测试包，分别使用 `ubuntu-24.04` 和 `windows-2025`。x64 中间产物仅保留 1 天，普通预览无发布权限。矩阵任务 `woa-switch` 按本次运行的产物 ID 下载两套完整 NSIS 安装器，检查构建证据摘要、提交、版本、架构、安装器哈希和校验文件。
+
+两个独立的 `windows-11-arm` 运行器分别执行 **x64 → ARM64 → x64** 和 **ARM64 → x64 → ARM64**。每一步都在同一用户、同一安装路径下安装、启动并完整卸载。安装后核对注册、PE 架构、ASAR 和运行时清单。卸载后确认目录、注册和快捷方式均已移除。WoA 上的 ARM64 应用必须通过 TCG 启动 aarch64 Guest，进入 `ready` 和 `needs_login`。x64 步骤验证实际安装的 x64 Electron、本地服务、资料读写和数据盘。若 x64 QEMU 在仿真下启动退出，报告会保留 `diagnostics.runtime` 和 `guestReady: false`，不计作 Guest 启动成功。服务不可用、设置丢失、意外回退或数据盘异常仍会使验收失败。
+
+在重装报告的 x64 步骤中核对 `launch.arm64Migration`。仿真下 Guest 退出时应为 `guest_failed`，脚本会等待主窗口中的迁移步骤自动展开。若 Guest 正常就绪，应为 `recommended`。原生 ARM64 和原生 x64 启动均检查迁移提示隐藏。启动阶段及主窗口显示后的错误、恢复和键盘操作另由离线界面测试覆盖。
+
+独立必过任务 `woa-x64-guest` 在原生 `windows-2025` x64 运行器上安装同一份 x64 安装包。核对 `native-woa-x64-guest-evidence` 中的 `woa-x64-guest-report.json`，其提交和安装包 SHA-256 应与两份重装报告一致。要求 x86_64 Guest 以应用默认加速策略启动，核对报告中的 `launch.accelerator` 和 `launch.acceleratorFallback`。主窗口应可见，登录入口出现，运行时为 `ready`，会话为 `needs_login`，卸载结果为 `removed`。这项验证不能证明仿真环境下的 x64 Guest 可用。
+
+脚本只在无已有安装和资料的托管运行器上执行。每轮使用该测试用户的默认 `%APPDATA%\AppleMusicDownloader-v2-test` 目录。首次启动保存语言、并发数、音质和同名文件处理策略。应用退出后，在服务创建的 SQLite 库内写入合成的已完成任务和自定义下载目录，不创建下载请求。后续两次启动均从应用读回资料。重装及卸载后还检查资料标记、`jobs.db` 文件标识、任务和设置内容，核对两个架构数据盘的文件标识、大小、ext4 UUID，并要求未使用的盘内容不变。
+
+查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，两份重装报告和原生 x64 报告均保留 7 天，均应为 `passed`。每份重装报告应有 3 次安装、资料检查和卸载，且 `profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该矩阵覆盖同版本两种架构的新盘。WHPX 和故障回退留给实机。
+
+### x64 beta.3 直接覆盖升级到新版 x64
+
+Beta Preview 的必过任务 `woa-x64-upgrade` 仅在干净的 GitHub 托管 `windows-2025` x64 运行器上执行。准备阶段下载 [公开 x64 beta.3](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.3) 及其校验文件，复用历史迁移的固定摘要。新版来自同一次运行的 `installer-x64`，必须通过提交、版本、架构、安装器和审计证据校验，且版本高于 beta.3。
+
+1. 离线安装旧版并启动隔离的 Guest。使用临时 Windows 用户的默认资料目录，保存语言、并发数、音质、同名文件策略、浅色、冰蓝、收起侧栏和关闭动态封面。旧版退出后，在其 SQLite 数据库中写入一条合成的已完成任务和自定义下载目录。
+2. 确认旧版仍注册在原目录，直接运行新版安装器，中间不单独卸载。新版首次启动前检查资料标记、数据库文件标识、任务与设置，并要求旧 `data.img` 的文件标识、大小、ext4 UUID 和完整摘要不变。
+3. 新版启动后从服务和界面读回原值，检查原生 x64 不显示 ARM64 迁移提示。两个版本的 Guest 都必须达到 `ready` 和 `needs_login`。beta.3 未提供 Guest 架构字段，架构依据已校验的 QEMU 清单，新版使用运行时报告。旧盘的 ext4 挂载计数必须增加，不能另建架构专用盘。
+4. 最后卸载新版，再核对资料、数据库和旧盘。只上传保留 7 天的 `native-woa-x64-upgrade-evidence/woa-x64-upgrade-report.json`。检查 `steps` 依次为 `install` 和 `upgrade`，`legacyDiskMounts` 递增，`profile` 和 `appearance` 从 `seeded` 变为 `restored`。成功时 `passed`、`legacyDiskPreserved`、`legacyDiskReused`、`profilePreserved`、`taskHistoryPreserved`、`downloadSettingsPreserved` 和 `appearancePreserved` 均为 `true`，`uninstall` 为 `removed`。失败时查看 `stage`、`failure` 和最后一步的 `diagnostics`。
+
+### 历史 x64 正式版迁移到 ARM64
+
+Beta Preview 的矩阵任务 `woa-history` 在全新的 `windows-11-arm` 上运行。准备阶段从 [v1.0.5 正式发布页](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5) 获取 `AppleMusicDownloader-1.0.5-Setup.exe` 和同名 `.sha256`，并按本次构建的产物 ID 和证据摘要获取 ARM64 完整包。旧版安装器的 SHA-256 固定为 `25c5d9b2812bf5103328042246dc233eb00a58dc5304b67b1ab19f5891b921dd`。附件缺失或摘要不符会使任务失败，不能用现编的 x64 包替代。
+
+另一路取自 [v1.1.0-beta.3 公开 x64 预发布版](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.3)，安装器 SHA-256 为 `2a3fcc902b5e2cb37bb4a9cb70a7810ce319ec3fcc087e244c774702618654c0`。报告位于 `native-woa-history-beta3-evidence`，`sourceVersion` 应为 `1.1.0-beta.3`。两个来源均要求目标版本更高，分别在干净的运行器上验收，不能用同提交重建的低版本 ARM64 包替代历史 x64 来源。
+
+准备完成后，`node test/native/woa-switch.cjs --history` 在托管运行器的一次性用户下执行以下离线验收。不要在有个人资料的电脑上运行。
+
+1. 静默安装旧版，检查安装归属、版本、x64 PE、ASAR、收据及运行时文件。旧版清单没有架构字段，只在已核验的运行时副本中开启 `isolated`。两版均使用同一默认资料目录，不登录、不请求媒体。
+2. 由旧版应用和服务创建 `native-v2/runtime/data.img` 和 `jobs.db`。通过设置接口保存语言和并发数，在应用本地存储中写入音质和同名文件策略。退出后向旧数据库写入一条合成的已完成任务及自定义下载目录。
+3. 卸载旧版，安装并启动 ARM64，再卸载 ARM64。各阶段核对原资料标记、数据库文件标识、任务和设置。原盘必须保留在原路径，校验 64 MiB 容量、ext4 标识、x64 UUID、文件标识和内容摘要。不得生成替代的 `data-amd64.img`。ARM64 必须新建独立的 `data-arm64.img`，从应用读回原任务、目录及设置，以直接 TCG 进入 `ready / needs_login`。不回装旧版。
+
+旧版没有迁移提示。若旧版 x64 Guest 在 WoA 仿真下退出，只接受直接 TCG 的 `runtime_boot / native_guest_exited`、退出码 `0xc00000ff` 或 `0xc0000028` 且会话为 `unverified`。此时仍须通过桌面、服务、数据盘和资料检查，报告记为 `guestReady: false`。该任务不验证登录态迁移，也不替代当前版的双向重装、迁移提示和原生 x64 Guest 验收。
+
+查看保留 7 天的 `native-woa-history-evidence/woa-history-report.json`。成功时 `sourceVersion` 为 `1.0.5`，两步依次为 `amd64 / seeded`、`arm64 / restored`，卸载结果均为 `removed`。确认 `passed`、`legacyDiskPreserved`、`separateArm64Disk`、`profilePreserved`、`taskHistoryPreserved` 和 `downloadSettingsPreserved` 均为 `true`。只上传摘要，不上传旧安装器、资料、数据库或数据盘。
+
+### WoA 运行器扩展验收
+
+以下任务仅在 GitHub 托管的全新 Windows ARM64 用户下运行，安装同一提交的完整 ARM64 包，使用隔离运行时副本，结束后卸载。每项上传一份以任务名命名的 JSON 摘要，保留 7 天。不会上传资料、数据库、内存转储或运行时磁盘。
+
+- `woa-whpx-probe` 使用生产代码的 WHvGetCapability 探测。可用时先启动真实 WHPX Guest，再暂停测试虚拟机以触发受控超时，验证同盘回退到 TCG。不可用时 `probeStatus=unavailable`、`hardwareVerified=false`、`fallback=not_run`，仅代表探测完成。
+- `woa-recovery` 通过实际控制器启动隔离的 TCG Guest。先暂停首次启动制造超时，重试就绪后只停止夹具持有的 QEMU，再次启动时要求原盘未替换、Guest 就绪且保持未登录。
+- `woa-stability` 在同一资料目录连续启停安装版 10 次，检查残留进程、资料标记、数据库和数据盘标识。最后一次保持运行 30 分钟，约每分钟检查运行状态及 Electron、服务、QEMU 的私有内存。末 5 次采样的中位数相对第 3 至 7 次增长超过 256 MiB 时失败。该阈值用于发现显著增长，不能证明没有泄漏，也未覆盖睡眠唤醒、功耗和真实负载。
+- 原生 x64、WoA 仿真 x64 和原生 ARM64 均使用实际安装的程序检查更新。测试在 Electron 主进程内替换外部请求与浏览器打开动作，保留真实设置界面、预加载和 IPC。依次验证双包、仅另一架构、缺少校验文件、混合渠道、草稿及失效链接。查看各报告中的 `updates`，应有 5 个场景和 2 个通过检查的链接。
+
 ## Windows ARM64 实机离线验收
 
 见[实机准备、运行和报告判读](woa-device.md)。`npm run test:woa-device` 使用完整安装器验证安装、跨版本升级和卸载，并分别检查 WHPX 启动、受控超时后回退到 TCG。默认只预检，传入 `--run` 才安装。单包测试或仅能直接启动 TCG 的主机会报告未完成。

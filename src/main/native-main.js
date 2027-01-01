@@ -14,6 +14,8 @@ const { NativeService, allowedAPI } = require('../../electron/native-service');
 const { NativeLoginCoordinator, safeSession } = require('../../electron/native-login');
 const authInteraction = require('../../electron/native-interaction');
 const { VERSION } = require('../../electron/native-version');
+const { isX64OnArm64, migrationHint } = require('../../electron/native-arch');
+const x64OnArm64 = isX64OnArm64(app, process.platform, process.arch);
 const { createUpdates } = require('../../electron/native-updates');
 const { NativeCache, catalogTarget, artworkHandler } = require('../../electron/native-cache');
 protocol?.registerSchemesAsPrivileged?.([{scheme:'amdl-artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
@@ -29,7 +31,7 @@ let owner; let login; let service; let timer; let closing = false; let polling =
 let state = { state: 'checking' };
 let signingOut = false, sessionRevision = 0;
 let runtimeReady = false;
-const desktopState = () => ({ ...state, runtimeReady });
+const desktopState = () => ({ ...state, runtimeReady, ...migrationHint(x64OnArm64, state) });
 let journal;
 let lastRuntime;
 let retiringService;
@@ -339,7 +341,7 @@ function bindIPC() {
           throw new Error(state.code || 'native_runtime_unavailable');
         }
       } else await service.api('/api/native/recheck', { method: 'POST' });
-      await refresh(); return state;
+      await refresh(); return x64OnArm64 ? desktopState() : state;
     })().finally(() => { rechecking = null; });
     return rechecking;
   });
@@ -392,12 +394,13 @@ app.whenReady().then(async () => {
   owner.setMenuBarVisibility(false); isolated(owner, nativeURL);
   bindURLMenu(owner);
   const ownerID = owner.webContents.id;
-  login = new NativeLoginCoordinator({ createWindow: () => {
+  login = new NativeLoginCoordinator({ x64OnArm64, createWindow: () => {
     const win = new BrowserWindow({ icon:appIcon, parent: owner, width: 460, height: 560, resizable: false, title: '登录 Apple Music', backgroundColor: '#202024', webPreferences: { preload, session: uiSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     win.setMenuBarVisibility(false); isolated(win, loginURL); win.webContents.once('did-finish-load', () => login.deliver()); void win.loadURL(loginURL); return win;
   }, onDismiss: () => service?.api('/api/native/cancel-login', { method: 'POST' }).then(observe).catch(() => {}) });
   uiSession.webRequest.onBeforeSendHeaders((details, callback) => callback({ requestHeaders: service?.mediaHeaders(details, ownerID) || details.requestHeaders }));
   startup = new NativeStartupCoordinator({
+    x64OnArm64,
     onFinish: () => { void revealMain().catch(startupFailed); },
     onChange: value => { if (startupWindow && !startupWindow.isDestroyed()) startupWindow.webContents.send('native:startup-state', value); },
   });

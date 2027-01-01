@@ -33,6 +33,41 @@ for (const width of [1280, 390]) test(`startup shows only a small centered anima
   expect(result.overflow).toBe(false);
   await page.screenshot({ path: `test-results/native-startup-${width}.png` });
 });
+test('translated x64 shows offline ARM64 instructions even when the guest fails before handoff', async ({page}) => {
+  await page.setViewportSize({width:760,height:500});
+  await install(page,{delayed:true});
+  const guide = page.locator('#arm64-migration');
+  await page.evaluate(()=>window.startupUpdate({phase:'loading',arm64Migration:'recommended'}));
+  await expect(guide.locator('summary')).toContainText('仿真运行 x64');
+  await expect(guide.locator('ol')).toBeHidden();
+  await page.evaluate(()=>{
+    window.startupUpdate({phase:'failed',reason:'local_service',arm64Migration:'guest_failed'});
+    window.resolveStartup({phase:'loading'});
+  });
+  await expect(guide.locator('summary')).toContainText('x64 运行组件启动失败');
+  await expect(guide.locator('ol')).toBeVisible();
+  for (const text of ['-Setup-arm64.exe','备份','卸载 x64','请勿直接覆盖','任务记录','重新登录']) {
+    await expect(guide).toContainText(text);
+  }
+  await expect(page.locator('#startup-enter')).toBeInViewport();
+  await expect(page.locator('#startup-quit')).toBeInViewport();
+  await expect(page.locator('#startup-export')).toBeInViewport();
+  expect(await page.evaluate(()=>window.startupCalls)).toEqual([]);
+  await page.locator('#startup-enter').click();
+  expect(await page.evaluate(()=>window.startupCalls)).toEqual(['enter']);
+});
+
+test('ordinary boot failures retain their recovery message without migration instructions', async ({page}) => {
+  await install(page);
+  await page.evaluate(()=>window.startupUpdate({phase:'failed',reason:'local_service'}));
+  await expect(page.locator('#arm64-migration')).toBeHidden();
+  await expect(page.locator('#arm64-migration')).toBeEmpty();
+  await expect(page.locator('#startup-message')).toContainText('本机服务未就绪');
+  await page.evaluate(()=>window.startupUpdate({phase:'failed',reason:'version_mismatch',arm64Migration:'recommended'}));
+  await expect(page.locator('#startup-message')).toContainText('版本不一致');
+  await expect(page.locator('#arm64-migration ol')).toBeHidden();
+});
+
 test('startup respects reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' }); await install(page);
   expect(await page.locator('#startup-logo').evaluate(logo => getComputedStyle(logo).animationName)).toBe('none');

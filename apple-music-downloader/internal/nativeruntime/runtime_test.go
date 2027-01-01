@@ -30,6 +30,9 @@ func testBundle(t *testing.T) string {
 	files := map[string]FileIdentity{}
 	for _, name := range []string{qemu, "firmware/" + firmwareFile, "firmware/QEMU,tcx.bin", "guest/kernel", "guest/initrd", "guest/system.qcow2", "guest/blank.img"} {
 		content := []byte("synthetic fixture " + name)
+		if name == "guest/blank.img" {
+			content = testDataDisk(t, expectedArchitecture)
+		}
 		sum := sha256.Sum256(content)
 		files[name] = FileIdentity{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(content))}
 		file := filepath.Join(root, filepath.FromSlash(name))
@@ -191,7 +194,7 @@ func TestCommandAndStateImage(t *testing.T) {
 	if _, err := prepareState(context.Background(), b, state); !errors.Is(err, ErrStateInUse) {
 		t.Fatalf("second owner: %v", err)
 	}
-	cmd := b.command(state, 12340, 0, acceleratorTCG)
+	cmd := b.command(lease, 12340, 0, acceleratorTCG)
 	profile := runtimeProfiles[expectedArchitecture]
 	if cmd.Path != filepath.Join(b.root, "bin", profile.qemuExecutable) {
 		t.Fatal("unexpected executable")
@@ -205,11 +208,11 @@ func TestCommandAndStateImage(t *testing.T) {
 	if expectedArchitecture == "arm64" {
 		whpxArgs = "-accel whpx"
 	}
-	if args := strings.Join(b.command(state, 12340, 40123, acceleratorWHPX).Args, " "); !strings.Contains(args, "-fw_cfg name=opt/amdl/music-dns-port,string=40123") || !strings.Contains(args, whpxArgs) {
+	if args := strings.Join(b.command(lease, 12340, 40123, acceleratorWHPX).Args, " "); !strings.Contains(args, "-fw_cfg name=opt/amdl/music-dns-port,string=40123") || !strings.Contains(args, whpxArgs) {
 		t.Fatal("missing private DNS bridge bootstrap")
 	}
 	b.Isolated = true
-	if args := strings.Join(b.command(state, 12340, 40123, acceleratorTCG).Args, " "); !strings.Contains(args, "restrict=on") || strings.Contains(args, "music-dns-port") {
+	if args := strings.Join(b.command(lease, 12340, 40123, acceleratorTCG).Args, " "); !strings.Contains(args, "restrict=on") || strings.Contains(args, "music-dns-port") {
 		t.Fatal("isolated bundle unexpectedly enables an egress route")
 	}
 	for _, forbidden := range []string{"wsl.exe", "cmd.exe", "powershell", "--login", "--debug", "whpx", "user:pass"} {
@@ -225,7 +228,7 @@ func TestCommandAndStateImage(t *testing.T) {
 			t.Fatal("QEMU arguments contain a Unicode path")
 		}
 	}
-	if !strings.Contains(joined, "-accel tcg,tb-size=64 ") || !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:12340-:12340") || !strings.Contains(joined, "file=data.img,format=raw,if=none,id=userdata") {
+	if !strings.Contains(joined, "-accel tcg,tb-size=64 ") || !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:12340-:12340") || !strings.Contains(joined, "file=data-"+expectedArchitecture+".img,format=raw,if=none,id=userdata") {
 		t.Fatalf("incorrect command: %s", joined)
 	}
 	networkDevice := "model=virtio-net-pci"
@@ -237,12 +240,14 @@ func TestCommandAndStateImage(t *testing.T) {
 			t.Fatalf("missing disk or network constraint %s", part)
 		}
 	}
-	disk := filepath.Join(state, "data.img")
+	disk := filepath.Join(state, lease.disk)
 	original, _ := os.ReadFile(disk)
 	if len(original) == 0 {
 		t.Fatal("missing cloned image")
 	}
-	if err := os.WriteFile(disk, []byte(strings.Repeat("x", len(original))), 0600); err != nil {
+	modified := append([]byte(nil), original...)
+	modified[len(modified)-1] ^= 1
+	if err := os.WriteFile(disk, modified, 0600); err != nil {
 		t.Fatal(err)
 	}
 	_ = lease.Close()
@@ -322,7 +327,7 @@ func TestDeepWindowsInputPath(t *testing.T) {
 	if len(short) != 72 || len(compact) != 54 || len(filepath.Join(deep, compact, "firmware", testFirmwareFile(expectedArchitecture))) >= 260 {
 		t.Fatalf("unexpected cache names %q %q", short, compact)
 	}
-	cmd := b.command(deep, 12340, 0, acceleratorTCG)
+	cmd := b.command(&runtimeState{dir: deep, disk: "data-" + expectedArchitecture + ".img"}, 12340, 0, acceleratorTCG)
 	if cmd.Args[1] != compact+"/firmware" {
 		t.Fatal("QEMU must load from the same compact directory used by preparation")
 	}

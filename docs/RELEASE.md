@@ -4,9 +4,19 @@
 
 ## 发行架构范围（当前）
 
+### 双架构发行演练与草稿
+
+手动入口为 `release-dual.yml`（Native Dual Windows Release）。先在目标分支使用默认参数演练。它复用 `preview-arm64.yml`，包括 Windows x64、Windows ARM64、历史 x64 迁移、双向重装、TCG 升级、更新检查、异常恢复、稳定性和 WHPX 能力探测。向 WoA 分支推送也执行同一套只读演练。探测不可用时只证明已完成探测，不能据此宣称硬件加速或回退通过。
+
+`dual-verify` 只取本次运行的两个安装包产物 ID，按各自的独立证据摘要核对源码提交、版本、架构、审计和哈希。检查 `native-dual-windows-verified`（1 天）中的 `dual-windows.json`，两种架构的 EXE 及各自同名的 `.sha256`。默认 `distribution=false`，演练包不得直接用作发行输入。演练不创建标签、草稿或公开发布。
+
+只有工作流已进入 main、在 main 手动选择 `create_draft` 和 `public_release` 两个选项并通过策略校验后，才会重新构建分发候选包。独立的 `draft` 任务重新校验清单摘要、四个附件、当前 main 提交和标签可用性，只允许为同一提交创建一个新草稿预发布。x64 沿用 `-Setup.exe`，ARM64 使用 `-Setup-arm64.exe`。已存在的标签、草稿或发布均不覆盖。不得用此入口替代第三方权利核查、实机与业务验收。公开发布仍须另行人工处理。
+
+### 兼容的 x64 发行入口
+
 现有 `release:native`、`release-native.yml` 和 `release-cloud.yml` **仅支持 Windows x64**。发行流程使用默认 x64 runtime，核对 `AppleMusicDownloader-<版本>-Setup.exe` 文件名，并保留原有的发布开关、私有仓库限制、标签防覆盖、草稿默认关闭及第三方权利未完成声明。
 
-Windows 11 ARM64 仅提供测试预览构建：本地 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`；`Native ARM64 Beta Preview`（`preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）则从 `ubuntu-24.04` 的锁定输入构建 AArch64 guest，并在 `windows-11-arm` 上原生组装、检查哈希和解包审计完整安装器。该预览分别上传 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）与 `native-arm64-offline-upgrade`（[同提交低版本重建包和当前包](testing/woa-device.md)），均只保留 7 天，不创建标签、草稿、Release 或公开下载入口，也没有改变 `release:native`、Native Release 或 Native Cloud Release 的 x64 发行范围。ARM64 runtime 仍会被 `release:native` 的校验显式拒绝（`native_release_x64_only`）。
+Windows 11 ARM64 的普通推送仅提供测试预览构建：本地 `npm run package:native:arm64` 生成 `AppleMusicDownloader-<版本>-Setup-arm64.exe`；`Native ARM64 Beta Preview`（`preview-arm64.yml`，向 `codex/windows-arm64-native` 分支推送或注册后手动触发）则从 `ubuntu-24.04` 的锁定输入构建 AArch64 guest，并在 `windows-11-arm` 上原生组装、检查哈希和解包审计完整安装器。该预览分别上传 `native-arm64-beta-preview`（安装包、SHA-256 和构建证据）与 `native-arm64-offline-upgrade`（[同提交低版本重建包和当前包](testing/woa-device.md)），均只保留 7 天，不创建标签、草稿、Release 或公开下载入口，也没有改变 `release:native`、Native Release 或 Native Cloud Release 的 x64 发行范围。ARM64 runtime 仍会被 `release:native` 的校验显式拒绝（`native_release_x64_only`）。
 
 `Native ARM64 Offline Verify` 工作流运行合成数据的原生离线验收，并把宿主/工具与测试证据作为 Actions artifact 留存，不发布安装包。Beta Preview 的完整安装器组装与解包审计仍不等同于整机下载器的 WHPX、真实账号、媒体播放/下载或发行验收。
 
@@ -30,7 +40,7 @@ Linux 只需要 Node.js 22、Go 1.25.0 和 Docker；Windows 不运行 Docker。�
 - Windows 11 ARM64：`verify-arm64.yml` 原生运行架构单测、PE/安装器审计测试，以及合成 Electron 应用的安装、启动、升级和卸载；证据只作为 Actions artifact 留存，不发布安装包，也不替代整个真实桌面应用/Wrapper/Lite 的 ARM64 硬件验收。
 - 这些检查运行依赖边界校验；不启动 WSL、官方网页或真实账号登录，不下载商业媒体。
 
-`Native ARM64 Beta Preview` 是仅限 `codex/windows-arm64-native` 分支推送或注册后手动触发的 artifact-only 预览，不属于正式发行流程：它复用上述两套验证，并额外在 `windows-11-arm` 上构建和审计完整 ARM64 安装器。结果只保留在 7 天有效的 Actions artifact 中，不创建标签、草稿或 Release。
+`Native ARM64 Beta Preview` 支持 `codex/windows-arm64-native` 分支推送、手动演练及双架构流程复用，始终只生成短期产物：它复用上述两套验证，并额外在 `windows-11-arm` 上构建和审计完整 ARM64 安装器。结果只保留在 7 天有效的 Actions artifact 中，不创建标签、草稿或 Release。
 
 runner 和 Actions 提交锁定在工作流内，项目工具使用 Node.js 22、Go 1.25.0。测试步骤见[测试指南](testing/README.md)。普通 CI 不上传 runtime 或安装包。
 

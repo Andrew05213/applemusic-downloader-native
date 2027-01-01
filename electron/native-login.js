@@ -1,6 +1,7 @@
 'use strict';
 const {CODES,STAGES,sanitizeDiagnostics}=require('./native-diagnostics');
 
+const {migrationHint} = require('./native-arch');
 const STATES = new Set(['checking', 'needs_login', 'authenticating', 'needs_2fa', 'needs_interaction', 'authenticated', 'unverified', 'runtime_unavailable']);
 function safeSession(input) {
   const legacyFactor=input?.factor!=null;
@@ -10,13 +11,14 @@ function safeSession(input) {
 	return Object.freeze({ state, ...(region ? { region } : {}), ...(legacyFactor?{code:'native_login_failed'}:CODES.has(input?.code) ? { code: input.code } : {}),...(STAGES.has(input?.stage)?{stage:input.stage}:{}),...(input?.diagnostics?{diagnostics:sanitizeDiagnostics(input.diagnostics,128)}:{}) });
 }
 class NativeLoginCoordinator {
-  constructor({ createWindow, onDismiss = () => {} }) {
+  constructor({ createWindow, onDismiss = () => {}, x64OnArm64 = false }) {
+    this.x64OnArm64 = x64OnArm64;
     this.createWindow = createWindow; this.onDismiss = onDismiss;
     this.window = null; this.state = { state: 'checking' }; this.dismissed = false; this.disposed = false;
   }
   deliver() {
     if (!this.window || this.window.isDestroyed()) return;
-    try { this.window.webContents.send('native:session-state', this.state); } catch { /* A closing window has no work left. */ }
+    try { this.window.webContents.send('native:session-state', {...this.state, ...migrationHint(this.x64OnArm64, this.state)}); } catch { /* A closing window has no work left. */ }
   }
   observe(input) {
     if (this.disposed) return;

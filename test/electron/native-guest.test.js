@@ -47,9 +47,24 @@ test('native BIOS bundle omits UEFI flash images but keeps boot ROMs and notices
   for (const name of ['COPYING', 'COPYING.LIB', 'qemu-system-x86_64.exe']) {
     fs.writeFileSync(path.join(extracted, name), name);
   }
+  fs.mkdirSync(path.join(extracted, 'share', 'locale'));
+  fs.writeFileSync(path.join(extracted, 'share', 'locale', 'empty'), '');
   copyQemu(extracted, output);
   assert.deepEqual(fs.readdirSync(path.join(output, 'qemu', 'share')).sort(), keep);
   assert.deepEqual(fs.readdirSync(path.join(output, 'notices')).sort(), ['qemu-COPYING', 'qemu-COPYING.LIB']);
+});
+
+test('ARM64 QEMU retains nested support files independently of the x64 BIOS selection', t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'amdl-arm-firmware-'));
+  t.after(() => fs.rmSync(temp, {recursive:true, force:true}));
+  const extracted = path.join(temp, 'input'), output = path.join(temp, 'output');
+  fs.mkdirSync(path.join(extracted, 'share/keymaps'), {recursive:true});
+  fs.mkdirSync(path.join(output, 'notices'), {recursive:true});
+  for (const file of ['COPYING', 'COPYING.LIB', 'qemu-system-aarch64.exe', 'share/keymaps/en-us']) {
+    fs.writeFileSync(path.join(extracted, file), file);
+  }
+  copyQemu(extracted, output, 'arm64');
+  assert.equal(fs.readFileSync(path.join(output, 'qemu/share/keymaps/en-us'), 'utf8'), 'share/keymaps/en-us');
 });
 
 test('native guest inputs pin sources, package snapshot and QEMU publisher digest', () => {

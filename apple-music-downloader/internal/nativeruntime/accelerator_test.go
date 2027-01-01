@@ -254,7 +254,7 @@ func TestQEMUAcceleratorFallbackFixture(t *testing.T) {
 			if err := c.Stop(); err != nil {
 				t.Fatal(err)
 			}
-			info, err := os.Stat(filepath.Join(stateDir, "data.img"))
+			info, err := os.Stat(filepath.Join(stateDir, "data-"+expectedArchitecture+".img"))
 			if err != nil || (forceTimeout && (previous == nil || !os.SameFile(previous, info))) {
 				t.Fatal("account disk was replaced or lost")
 			}

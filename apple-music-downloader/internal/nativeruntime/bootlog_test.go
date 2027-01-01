@@ -96,7 +96,7 @@ func TestQEMUGuestBootDiagnosticFixture(t *testing.T) {
 		{"bad-system", "system_mount_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			params := bundle.command(state, freePort(t), 0, acceleratorTCG)
+			params := bundle.command(lease, freePort(t), 0, acceleratorTCG)
 			args := params.Args
 			drive := slices.Index(args, "-drive")
 			if drive < 0 || drive+8 > len(args) || args[drive+4] != "-drive" {

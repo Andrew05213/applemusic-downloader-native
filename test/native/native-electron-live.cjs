@@ -14,24 +14,115 @@ function assertStartupTrace(events){
  assert.ok(tail.indexOf('service_ready')<tail.indexOf('runtime_ready'));
  assert.ok(events.every((event,i)=>event.outcome===(i===0?'begin':'reached')));
 }
-function offlineStartupState(state,architecture){
+function offlineSession(state){
  assert.equal(state.native,true);
  assert.equal(state.runtime.phase,'ready');
  assert.equal(state.runtime.sessionVerified,false);
  assert.equal(state.session.state,'needs_login');
- assert.equal(state.runtime.guestMachine,architecture==='arm64'?'aarch64':'x86_64');
  assert.ok(['whpx','tcg'].includes(state.runtime.accelerator));
- return {guestMachine:state.runtime.guestMachine,accelerator:state.runtime.accelerator,
-  runtimePhase:state.runtime.phase,sessionState:state.session.state};
+ return {accelerator:state.runtime.accelerator,runtimePhase:state.runtime.phase,sessionState:state.session.state};
 }
+function offlineStartupState(state,architecture){
+ assert.equal(state.runtime.guestMachine,architecture==='arm64'?'aarch64':'x86_64');
+ return {guestMachine:state.runtime.guestMachine,...offlineSession(state)};
+}
+// Only disposable migration jobs exercise the real default Windows profile.
+// Save preferences through the installed app, then read them back on both reinstalls.
+async function switchProfile(owner,seed,legacy=false){
+ const result=await owner.evaluate(async ({seed,legacy})=>{
+  const api=window.nativeDesktop.api;
+  const key='native-v2-download-defaults';
+  if(seed){
+   const {settings}=await api('/api/v1/settings/download');
+   await api('/api/v1/settings/download',{method:'PUT',body:{...settings,language:'fr-CA'}});
+   await api('/api/v1/settings/download-concurrency',{method:'PUT',body:{downloadConcurrency:2}});
+   localStorage.setItem(key,JSON.stringify({quality:'flac',existing:'fail'}));
+  }
+  const prefs=await api('/api/v1/settings/download');
+  const parallel=await api('/api/v1/settings/download-concurrency');
+  // Use the job list route shipped in each renderer.
+  const jobs=await api(legacy?'/api/v1/jobs?limit=30':'/api/v1/jobs?limit=30&summary=true');
+  const state=await api('/api/native/state');
+  return {settings:prefs.overridden && prefs.settings.language==='fr-CA' &&
+    parallel.overridden && parallel.downloadConcurrency===2,
+   defaults:JSON.parse(localStorage.getItem(key)||'null'),directory:state.downloadDirectory,
+   history:(jobs.jobs || []).some(job=>job.id==='woa-history' && job.status==='succeeded')};
+ },{seed,legacy});
+ assert.equal(result.settings,true);
+ assert.deepEqual(result.defaults,{quality:'flac',existing:'fail'});
+ if(!seed){
+  assert.equal(result.history,true);
+  assert.equal(result.directory,path.join(require('node:os').tmpdir(),'downloads'));
+ }
+ return seed?'seeded':'restored';
+}
+// beta.3 has no guestMachine field. Only the pinned beta.3 payload may
+// derive it from the verified QEMU role. The upgrade target must report it.
+function beta3StartupState(state,bundle){
+ assert.equal(bundle.architecture,undefined);
+ assert.equal(bundle.qemu,'qemu/qemu-system-x86_64.exe');
+ assert.equal(state.runtime.guestMachine,undefined);
+ return {guestMachine:'x86_64',...offlineSession(state)};
+}
+
+async function upgradeAppearance(owner,seed){
+ // A narrow window collapses the sidebar regardless of the saved preference.
+ await owner.emulateMedia({reducedMotion:'reduce'});
+ await owner.waitForFunction(()=>document.getElementById('nav-toggle')?.disabled===false);
+ const values=await owner.evaluate(seed=>{
+  const light=document.querySelector('input[name="appearance"][value="light"]');
+  const ice=document.querySelector('input[name="accent"][value="ice"]');
+  // Exercise the released renderer's change handlers. The target is read-only.
+  const sidebar=document.getElementById('nav-toggle');
+  const motion=document.getElementById('auto-motion-cover');
+  if(seed){light.click();ice.click();sidebar.click();motion.click();}
+  const {theme,accent}=document.documentElement.dataset;
+  return {theme,accent,light:light.checked,ice:ice.checked,
+   savedTheme:localStorage.getItem('native-v2-theme'),savedAccent:localStorage.getItem('native-v2-accent'),
+   sidebar:sidebar.getAttribute('aria-expanded'),savedSidebar:localStorage.getItem('native-v2-sidebar'),
+   motion:motion.checked,savedMotion:localStorage.getItem('native-motion-covers'),
+   quality:document.getElementById('quality').value,existing:document.getElementById('existing').value};
+ },seed);
+ assert.equal(values.theme,'light');
+ assert.equal(values.accent,'ice');
+ assert.equal(values.light && values.ice,true);
+ assert.equal(values.savedTheme,'light');
+ assert.equal(values.savedAccent,'ice');
+ assert.equal(values.sidebar,'false');
+ assert.equal(values.savedSidebar,'collapsed');
+ assert.equal(values.motion,false);
+ assert.equal(values.savedMotion,'off');
+ if(!seed){
+  assert.equal(values.quality,'flac');
+  assert.equal(values.existing,'fail');
+ }
+ return seed?'seeded':'restored';
+}
+
 async function main(){
  const { _electron:electron }=require('playwright');
  const {expect}=require('@playwright/test');
  const [executable,manifest,mode,option,device]=process.argv.slice(2);
- const onDevice=device==='--woa-device';
+ const upgrading=device==='--woa-x64-upgrade';
+ const switching=upgrading || device==='--woa-switch';
+ const onDevice=device==='--woa-device'||switching;
+ const historical=switching && process.env.GITHUB_JOB==='woa-history';
+ const x64Source=(upgrading || historical) && process.env.WOA_CHECK==='seeded'?require('./woa-history.cjs'):null;
+ const legacy=!!x64Source;
+ if(switching){
+  if(upgrading){
+   assert.equal(process.env.GITHUB_JOB,'woa-x64-upgrade');
+   assert.equal(process.env.WOA_HISTORY_VERSION,'1.1.0-beta.3');
+  }else assert.ok(historical || process.env.GITHUB_JOB==='woa-switch');
+  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.equal(process.env.RUNNER_ARCH,upgrading?'X64':'ARM64');
+  assert.equal(process.env.RUNNER_OS,'Windows');
+  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  assert.ok(['seeded','restored'].includes(process.env.WOA_CHECK));
+ }
  if(onDevice){
   assert.equal(option,'--startup-only');
-  assert.equal(process.arch,'arm64');
+  assert.equal(process.arch,upgrading?'x64':'arm64');
  }
  const bundle=JSON.parse(fs.readFileSync(manifest,'utf8'));
  assert.equal(bundle.isolated,true);
@@ -40,10 +131,13 @@ async function main(){
   assert.equal(mode,'--packaged');
   assert.ok(['x64','arm64'].includes(process.arch));
   assert.equal(bundle.controlProtocol,1);
-  assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
+  if(legacy)assert.equal(bundle.architecture,undefined);
+  else if(switching && !historical && !upgrading)assert.ok(['amd64','arm64'].includes(bundle.architecture));
+  else assert.equal(bundle.architecture,process.arch==='x64'?'amd64':process.arch);
  }
+ const x64Switch=!upgrading && (legacy || (switching && bundle.architecture==='amd64'));
  const temp=require('node:os').tmpdir();
- const profile=onDevice ? path.join(temp,'profile') : startupOnly ? fs.mkdtempSync(path.join(temp,'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
+ const profile=switching ? path.join(process.env.APPDATA,'AppleMusicDownloader-v2-test') : onDevice ? path.join(temp,'profile') : startupOnly ? fs.mkdtempSync(path.join(temp,'profile-')) : path.join(root,'.tmp-v2-native','electron-'+crypto.randomUUID());
  if(onDevice){
   // Both installed versions must use the disposable profile created by the same run.
   assert.equal(fs.readFileSync(path.join(profile,'.native-fixture'),'utf8'),'synthetic-only\n');
@@ -63,11 +157,12 @@ async function main(){
  ];
  if(!startupOnly)new DiagnosticJournal(path.join(profile,'auth-diagnostics.json')).observe({diagnostics:{events:synthetic}});
  const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,TEMP:process.env.TEMP,TMP:process.env.TMP,PATH:'',LOCALAPPDATA:process.env.LOCALAPPDATA,APPDATA:process.env.APPDATA};
- if(startupOnly)Object.assign(env,{APPDATA:profile,LOCALAPPDATA:profile});
+ if(startupOnly&&!switching)Object.assign(env,{APPDATA:profile,LOCALAPPDATA:profile});
  const startedAt=Date.now();
- const app=await electron.launch({executablePath:executable,args:[...(mode==='--packaged'?[]:[path.join(root,'src/main/native-main.js')]),'--native-manifest',path.resolve(manifest),'--native-fixture-profile',profile],env,timeout:30000});
+ const app=await electron.launch({executablePath:executable,args:[...(mode==='--packaged'?[]:[path.join(root,'src/main/native-main.js')]),'--native-manifest',path.resolve(manifest),...(switching?[]:['--native-fixture-profile',profile])],env,timeout:30000});
  let exited=false;app.on('close',()=>{exited=true;});
  const evidence={scope:'real-electron-native-entry-isolated',realAccountsUsed:0,mediaRequestsAttempted:0};
+ if(switching)evidence.checkpoint='identity';
  try{
   if(startupOnly){
    // Playwright may attach after the short splash. Check it in the main process trace below.
@@ -81,14 +176,19 @@ async function main(){
     ? JSON.parse(fs.readFileSync(path.join(path.dirname(executable),'resources/native-package.json'),'utf8')).version
     : require('../../package.json').version;
    assert.equal(identity.version,expectedVersion);
+   if(legacy){
+    assert.equal(identity.version,process.env.WOA_HISTORY_VERSION);
+    x64Source.pin(identity.version);
+   }
    // Both packaging jobs launch the configured product EXE. The x64 smoke
    // runs in a minimal fixture without the builder's transitive dependencies.
    assert.equal(identity.name,path.basename(executable,'.exe'));
-   assert.equal(path.resolve(identity.profile),path.resolve(profile));
+   if(switching)assert.equal(fs.realpathSync.native(identity.profile),fs.realpathSync.native(profile));
+   else assert.equal(path.resolve(identity.profile),path.resolve(profile));
    assert.equal(identity.electron,'45.0.0');
    assert.ok(identity.path.endsWith('app.asar'));
    if(startupOnly){
-    assert.equal(identity.arch,process.arch);
+    assert.equal(identity.arch,x64Switch?'x64':process.arch);
     assert.equal(path.relative(path.dirname(executable),identity.path),path.join('resources','app.asar'));
    }
    evidence.packagedIdentityVerified=true;
@@ -123,14 +223,63 @@ async function main(){
      evidence.startupCloseExits=true;evidence.passed=true;return;
    }
   }
+  if(switching)evidence.checkpoint='control';
   const preparingOwner=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   await preparingOwner.waitForFunction(()=>typeof window.nativeDesktop?.api==='function');
   const preparingState=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
+  // Current x64 guest boot is verified separately on a native x64 host.
+  if(switching){
+   evidence.checkpoint='profile';
+   evidence.profileCheck=await switchProfile(preparingOwner,process.env.WOA_CHECK==='seeded',legacy);
+  }
+  if(x64Switch){
+   evidence.scope=x64Source?.scope || 'installed-x64-profile-on-woa';
+   const until=Date.now()+90000;
+   while(Date.now()<until){
+    const current=await preparingOwner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
+    if(['ready','failed'].includes(current.runtime.phase)){
+     assert.equal(current.native,true);
+     assert.equal(current.runtime.sessionVerified,false);
+     if(legacy && current.runtime.phase==='ready')assert.equal(current.session.state,'needs_login');
+     else if(current.runtime.phase==='ready')offlineStartupState(current,'amd64');
+     else assert.equal(current.session.state,'unverified');
+     evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(current.runtime);
+     evidence.sessionState=current.session.state;
+     // The pinned release predates the migration guide and guestMachine.
+     if(legacy){evidence.passed=true;return;}
+     evidence.checkpoint='migration';
+     const hint=current.runtime.phase==='ready'?'recommended':'guest_failed';
+     // The API may report the failure before the next desktop state poll.
+     await preparingOwner.waitForFunction(expected=>{
+      const guide=document.getElementById('arm64-migration');
+      return guide && !guide.hidden && guide.dataset.hint===expected &&
+       (expected!=='guest_failed'||guide.open) && guide.textContent.includes('-Setup-arm64.exe');
+     },hint,{polling:100,timeout:15000});
+     evidence.arm64Migration=hint;
+     if(process.env.WOA_CHECK==='seeded'){
+      evidence.checkpoint='updates';
+      evidence.updates=await require('./woa-updates.cjs').checkUpdates(app,preparingOwner,
+        {arch:evidence.electronArchitecture,version:evidence.localVersion});
+     }
+     evidence.passed=true;
+     return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,250));
+   }
+   throw Error('missing x64 runtime state');
+  }
   assert.ok(['stopped','starting','ready'].includes(preparingState.runtime.phase),JSON.stringify(preparingState.runtime));
   evidence.controlAPIElapsedMs=Date.now()-startedAt;
+  if(switching)evidence.checkpoint='login_window';
   const deadline=Date.now()+90000;let login;
-  while(Date.now()<deadline){login=app.windows().find(win=>win.url().endsWith('/native-login.html'));if(login)break;await new Promise(resolve=>setTimeout(resolve,250));}
-  assert.ok(login,'missing automatic login window');const owner=app.windows().find(win=>win.url().endsWith('/native-index.html'));assert.ok(owner);
+  while(Date.now()<deadline){
+   login=app.windows().find(win=>win.url().endsWith('/native-login.html'));
+   if(login)break;
+   await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  assert.ok(login,'missing automatic login window');
+  if(switching)evidence.checkpoint='startup_trace';
+  const owner=app.windows().find(win=>win.url().endsWith('/native-index.html'));assert.ok(owner);
   evidence.automaticLoginElapsedMs=Date.now()-startedAt;
   assert.equal(app.windows().some(win=>win.url().endsWith('/native-startup.html')),false);
   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith('/native-index.html')).isVisible()),true);
@@ -144,9 +293,32 @@ async function main(){
   if(startupOnly){
    // Observe the real preload, service and guest before any simulated UI interaction.
    const state=await owner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
-   Object.assign(evidence,offlineStartupState(state,bundle.architecture));
-   if(onDevice)evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
+   Object.assign(evidence,legacy ? beta3StartupState(state,bundle) : offlineStartupState(state,bundle.architecture));
+   evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
+   if(upgrading){
+    evidence.checkpoint='appearance';
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
+      .find(w=>w.webContents.getURL().endsWith('/native-index.html')).setContentSize(1100,760));
+    evidence.appearanceCheck=await upgradeAppearance(owner,legacy);
+   }
+   if(!legacy && (switching || process.env.GITHUB_JOB==='woa-x64-guest')){
+    assert.equal(await owner.evaluate(async()=>{
+     const state=await window.nativeDesktop.getState();
+     return !state.arm64Migration && document.getElementById('arm64-migration')?.hidden===true;
+    }),true);
+   }
+   if(switching)evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
+   const job=process.env.GITHUB_JOB;
+   if(job==='woa-x64-guest' || (job==='woa-stability' && process.env.WOA_CYCLE==='1') ||
+      (switching && job==='woa-switch' && process.env.WOA_CHECK==='seeded')){
+    evidence.checkpoint='updates';
+    evidence.updates=await require('./woa-updates.cjs').checkUpdates(app,owner,
+      {arch:evidence.electronArchitecture,version:evidence.localVersion});
+   }
+   if(job==='woa-stability' && process.env.WOA_CYCLE==='10'){
+    evidence.soak=await require('./woa-soak.cjs').soak(owner,executable,manifest,offlineStartupState);
+   }
    evidence.startupOnly=true;
    evidence.automaticUnifiedLogin=true;
    evidence.passed=true;
@@ -315,10 +487,16 @@ async function main(){
   evidence.failure=error.message;
   const page=app.windows().find(win=>win.url().endsWith('/native-index.html'));
   try{evidence.failureState=await page.evaluate(async()=>{try{const state=await window.nativeDesktop.api('/api/native/state');return {runtime:state.runtime?.phase,code:state.runtime?.code,session:state.session?.state};}catch(error){return {apiError:error.message};}});}catch{evidence.failureState={apiError:'fixture_state_unavailable'};}
+  if(switching && page){
+   try{
+    const runtime=await page.evaluate(async()=>(await window.nativeDesktop.api('/api/native/state')).runtime);
+    evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(runtime);
+   }catch{ /* An unavailable service cannot provide a runtime snapshot. */ }
+  }
   const visible=app.windows().find(win=>win.url().endsWith('/native-startup.html'))||page;
   if(visible)await visible.screenshot({path:path.join(profile,'failure.png')}).catch(()=>{});
   throw error;
  }finally{if(!exited)await app.close();fs.writeFileSync(path.join(profile,'evidence.json'),JSON.stringify(evidence,null,2)+'\n');process.stdout.write(JSON.stringify({...evidence,evidence:path.join(profile,'evidence.json')})+'\n');}
 }
 if(require.main===module)main().catch(error=>{process.stderr.write('native_electron_fixture_failed: '+error.message+'\n');process.exitCode=1;});
-module.exports={assertStartupTrace,offlineStartupState};
+module.exports={assertStartupTrace,offlineStartupState,switchProfile,beta3StartupState,upgradeAppearance};

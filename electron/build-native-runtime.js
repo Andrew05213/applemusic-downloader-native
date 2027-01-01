@@ -129,6 +129,10 @@ function copyQemu(extracted, output, arch = 'amd64') {
       if (stat.isSymbolicLink()) throw new Error('native_qemu_layout_invalid');
       const destination = path.join(target, 'share', prefix, name);
       if (stat.isDirectory()) {
+        // The x64 SeaBIOS bundle uses only top-level ROMs. The Windows x64
+        // distribution also ships unrelated desktop resources under share/.
+        // Keep the ARM64 layout, including its nested firmware support files.
+        if (selected === 'amd64') continue;
         fs.mkdirSync(destination, { recursive: true });
         copyShare(file, path.join(prefix, name));
       } else if (stat.isFile()) {

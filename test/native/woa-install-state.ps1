@@ -45,6 +45,7 @@ $existing = @(
 [ordered]@{
     build = [int]$windows.BuildNumber
     windowsClient = $windows.ProductType -eq 1
+    x64 = $arch.Count -eq 1 -and $arch[0] -eq 9
     arm64 = $arch.Count -eq 1 -and $arch[0] -eq 12
     running = $running
     install = $install

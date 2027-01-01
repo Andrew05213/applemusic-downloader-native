@@ -102,8 +102,10 @@ function inventory() {
 function isRemoved(state) {
   return state.running === false && state.install.length === 0 && state.uninstall.length === 0 && state.shortcuts === false;
 }
-function preflight(state) {
-  if (!state.arm64 || !state.windowsClient || !(state.build >= 22000)) fail('windows_11_arm64_required');
+function preflight(state, arch = 'arm64') {
+  if (arch === 'amd64') {
+    if (state.x64 !== true || state.arm64 || !(state.build >= 26100)) fail('native_x64_required');
+  } else if (arch !== 'arm64' || !state.arm64 || !state.windowsClient || !(state.build >= 22000)) fail('windows_11_arm64_required');
   if (state.existing !== false || !isRemoved(state)) fail('clean_windows_user_required');
   if (nsis.perMachine !== false || nsis.allowElevation !== false || nsis.runAfterFinish !== false ||
       !nsis.allowToChangeInstallationDirectory || nsis.deleteAppDataOnUninstall !== false) fail('nsis_config_changed');
@@ -194,15 +196,17 @@ function accelerators(manifest, env) {
   return acceleratorResults(result);
 }
 
-function installedRuntime(directory, version, scratch, expected) {
+function installedRuntime(directory, version, scratch, expected, arch = 'arm64') {
   const {verifyPackage, readArchiveFile} = require('../../electron/verify-native-package');
   const resources = path.join(directory, 'resources');
   const receipt = JSON.parse(fs.readFileSync(path.join(resources, 'native-package.json'), 'utf8'));
-  if (receipt.version !== version || receipt.architecture !== 'arm64' || receipt.schemaVersion !== 1) fail('receipt_invalid');
+  if (receipt.version !== version || receipt.architecture !== arch || receipt.schemaVersion !== 1) fail('receipt_invalid');
   if (expected && (receipt.runtimeManifestSHA256 !== expected.runtimeManifestSHA256 ||
       hash(path.join(resources, 'app.asar')) !== expected.archiveSHA256)) fail('installed_kit_mismatch');
   if (version === VERSION) {
     verifyPackage(directory);
+  } else if (arch !== 'arm64') {
+    fail('target_version_mismatch');
   } else {
     // The full current verifier pins today's version, UI inventory and notices.
     // Check the baseline against its own ASAR and receipt instead.
@@ -211,17 +215,66 @@ function installedRuntime(directory, version, scratch, expected) {
     verifyPeMachine(path.join(directory, productName + '.exe'), 'arm64');
     verifyArchitectureBinaries(resources, 'arm64');
   }
-  return isolatedRuntime(path.join(resources, 'native-runtime'), path.join(scratch, 'runtime-' + version), receipt.runtimeManifestSHA256);
+  return isolatedRuntime(path.join(resources, 'native-runtime'), path.join(scratch, 'runtime-' + version), receipt.runtimeManifestSHA256, arch);
 }
-function launch(directory, version, manifest, env) {
-  const output = checked(command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
-    path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', '--woa-device'],
-    {env, timeout: 240000}), 'packaged_startup');
+// A failed child may emit raw error text, screenshots and user paths. Retain
+// only the fixed checkpoints and the desktop's allowlisted runtime fields.
+function switchDiagnostics(stdout) {
+  try {
+    const raw = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
+    const allowed = ['identity','control','login_window','startup_trace','profile','appearance','migration','updates'];
+    return {checkpoint: allowed.includes(raw.checkpoint) ? raw.checkpoint : 'unknown',
+      runtime: require('../../electron/native-diagnostics').safeRuntime(raw.switchRuntime)};
+  } catch { return {checkpoint: 'no_result'}; }
+}
+function x64ProfileEvidence(raw, version, test) {
+  const rt = raw?.switchRuntime;
+  const ready = rt?.phase === 'ready' && raw.sessionState === 'needs_login';
+  const exited = rt?.phase === 'failed' && rt.stage === 'runtime_boot' &&
+    rt.code === 'native_guest_exited' && raw.sessionState === 'unverified';
+  const legacy = test.legacy === true;
+  const history = legacy && require('./woa-history.cjs');
+  if (legacy && (version !== test.sourceVersion || !history.pin(version) || test.check !== 'seeded' ||
+      (exited && ![0xc00000ff, 0xc0000028].includes(rt.processExitCode)))) fail('x64_profile_failed');
+  if (test.arch !== 'amd64' || raw?.scope !== (legacy ? history.scope : 'installed-x64-profile-on-woa') ||
+      raw.localVersion !== version || raw.passed !== true || raw.profileCheck !== test.check ||
+      raw.packagedIdentityVerified !== true || raw.isolatedProfileVerified !== true ||
+      raw.electronArchitecture !== 'x64' || raw.realAccountsUsed !== 0 || raw.mediaRequestsAttempted !== 0 ||
+      raw.arm64Migration !== (legacy ? undefined : ready ? 'recommended' : 'guest_failed') ||
+      !(ready || exited) || rt.accelerator !== 'tcg' || rt.acceleratorFallback) fail('x64_profile_failed');
+  return {scope:raw.scope, arm64Migration:raw.arm64Migration, profileVerified:true, electronArchitecture:'x64', runtimePhase:rt.phase,
+    sessionState:raw.sessionState, guestRequired:false, guestReady:ready, realAccountsUsed:0, mediaRequestsAttempted:0};
+}
+function launch(directory, version, manifest, env, switchTest, arch = switchTest?.arch || 'arm64') {
+  const mode = switchTest?.upgrade ? ['--woa-x64-upgrade'] : switchTest ? ['--woa-switch'] : arch === 'amd64' ? [] : ['--woa-device'];
+  const child = command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
+    path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', ...mode],
+    {env, timeout: env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10' ? 2200000 : 240000});
+  if (switchTest) switchTest.step.diagnostics = switchDiagnostics(child.stdout);
+  const output = checked(child, 'packaged_startup');
   const raw = JSON.parse(output.trim().split(/\r?\n/).at(-1));
-  const summary = packagedEvidence(raw, version);
-  const cause = raw.acceleratorFallback;
-  if (cause !== null && !['native_process_start_failed','native_guest_exited','native_guest_not_ready'].includes(cause)) fail('unexpected_fallback');
-  return {...summary, acceleratorFallback: cause};
+  const extra = {};
+  if (env.GITHUB_JOB==='woa-x64-guest' || (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='1') ||
+      (env.GITHUB_JOB==='woa-switch' && switchTest?.check==='seeded')) {
+    const update=raw.updates;
+    if(update?.passed!==true || update.architecture!==(arch==='arm64'?'arm64':'x64') ||
+        update.cases!==5 || update.links!==2) fail('update_checks_missing');
+    extra.updates=update;
+  }
+  if (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10') extra.soak=raw.soak;
+  if (switchTest?.upgrade) {
+    if (arch !== 'amd64' || raw.appearanceCheck !== switchTest.check) fail('x64_appearance_missing');
+    extra.appearanceCheck = raw.appearanceCheck;
+    extra.profileCheck = raw.profileCheck;
+  } else if (switchTest?.arch === 'amd64') return {...x64ProfileEvidence(raw, version, switchTest),...extra};
+  const summary = packagedEvidence(raw, version, arch);
+  if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
+  return {...summary, ...extra, acceleratorFallback: checkedFallback(raw)};
+}
+function checkedFallback({accelerator, acceleratorFallback: cause}) {
+  if (cause !== null && (accelerator !== 'tcg' ||
+      !['native_process_start_failed','native_guest_exited','native_guest_not_ready'].includes(cause))) fail('unexpected_fallback');
+  return cause;
 }
 function profileGuard(scratch) {
   const profile = path.join(scratch, 'profile');
@@ -232,9 +285,16 @@ function profileGuard(scratch) {
   fs.writeFileSync(marker, value, {flag: 'wx'});
   let identity;
   return () => {
-    const disk = fs.lstatSync(path.join(profile, 'native-v2/runtime/data.img'), {bigint: true});
-    const key = [disk.dev, disk.ino, disk.size].join(':');
-    if (!disk.isFile() || !disk.ino || !disk.size || (identity && key !== identity) ||
+    const data = path.join(profile, 'native-v2');
+    // A historical baseline may have created data.img. A current install
+    // must keep that same file, or use its ARM64 slot on a fresh profile.
+    const runtime = path.join(data, 'runtime');
+    const disks = ['data.img', 'data-arm64.img'].filter(name => fs.existsSync(path.join(runtime, name)));
+    if (disks.length !== 1) fail('profile_not_preserved');
+    const disk = fs.lstatSync(path.join(runtime, disks[0]), {bigint: true});
+    const jobs = fs.lstatSync(path.join(data, 'jobs.db'), {bigint: true});
+    const key = [disks[0], disk.dev, disk.ino, disk.size, jobs.dev, jobs.ino].join(':');
+    if (!disk.isFile() || !disk.ino || !disk.size || !jobs.isFile() || !jobs.ino || !jobs.size || (identity && key !== identity) ||
         fs.readFileSync(marker, 'utf8') !== value) fail('profile_not_preserved');
     identity = key;
   };
@@ -400,4 +460,5 @@ if (require.main === module) {
   try { process.exitCode = main(process.argv.slice(2)); }
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
-module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment};
+module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
+  inventory, install, assertOwned, installedRuntime, launch, removeInstalled, reason, checkTools, accelerators, profileGuard, switchDiagnostics, x64ProfileEvidence, checkedFallback};

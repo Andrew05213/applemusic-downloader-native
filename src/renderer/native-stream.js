@@ -19,7 +19,7 @@ class NativeSegmentPlayer {
     this.audio.src=this.url;await opened;if(this.stopped)throw Error('stream_cancelled');
     this.buffer=this.media.addSourceBuffer(this.receipt.stream.mime);this.buffer.timestampOffset=this.receipt.stream.timestampOffset;this.media.duration=this.receipt.stream.duration;
     await this.loadPart(this.receipt.streamPath+'/init',this.version);await this.loadIndex(0,this.version);this.next=1;
-    this.listen('seeking',()=>this.seek());this.listen('waiting',()=>{this.onState?.('正在缓冲 · 完整播放');void this.pump();});this.listen('playing',()=>this.onState?.('完整播放'));this.listen('timeupdate',()=>{void this.pump();});
+    this.listen('seeking',()=>this.seek());this.listen('waiting',()=>{this.onState?.('正在缓冲');void this.pump();});this.listen('playing',()=>this.onState?.(''));this.listen('timeupdate',()=>{void this.pump();});
     this.timer=setInterval(()=>{void this.pump();},500);await this.audio.play();void this.pump();
   }
   mutate(action,version){
@@ -39,7 +39,7 @@ class NativeSegmentPlayer {
     // Even an already buffered destination needs a new forward cursor: a
     // previous distant seek may have left a gap after that buffered island.
     ++this.version;const index=this.receipt.stream.segments.findIndex(p=>p.start+p.duration>time);this.next=index<0?this.receipt.stream.segments.length:index;
-    if(!available){this.loaded.delete(this.next);this.onState?.('正在缓冲 · 完整播放');}
+    if(!available){this.loaded.delete(this.next);this.onState?.('正在缓冲');}
     this.cancelBarrier=Promise.resolve(this.transport.cancelPlaybackChunks?.(this.receipt.streamPath)).catch(()=>{});
     if(this.buffer?.updating&&this.media.readyState==='open')try{this.buffer.abort();}catch{}
     void this.pump();

@@ -44,17 +44,17 @@ test('complete installed tree uses genuine patched engines, not audit aliases or
   assert.deepEqual(prepare(root, {checkOnly:true}), {prepared:true,changed:0});
   assert.equal(modules('minimatch').length, 1);
   for (const [relative, entry] of modules('minimatch')) {
-    assert.equal(entry.version, '11.0.25');
+    assert.equal(entry.version, '11.0.31');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/minimatch\/-\/minimatch-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.25');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '11.0.31');
   }
   assert.ok(modules('glob').length > 0);
   for (const [relative,entry] of modules('glob')) {
-    assert.equal(entry.version, '14.0.7');
+    assert.equal(entry.version, '15.0.20');
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/glob\/-\/glob-/);
     assert.match(entry.integrity, /^sha512-/);
-    assert.equal(require(path.join(root,relative,'package.json')).version, '14.0.7');
+    assert.equal(require(path.join(root,relative,'package.json')).version, '15.0.20');
   }
   assert.ok(modules('tar').length > 0);
   for (const [relative, entry] of modules('tar')) {

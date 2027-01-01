@@ -63,7 +63,10 @@ test('discovery preserves editorial order, storefront, native details and downlo
  await previous.click();
  await expect(previous).toHaveAttribute('aria-disabled','true');
  const download=page.getByRole('button',{name:'下载 夏日来信',exact:true});
- await expect(download).toBeEnabled();await download.click();
+ await expect(download).toBeEnabled();
+ await page.getByRole('listitem').filter({has:download}).hover();
+ await expect(download).toHaveCSS('opacity','1');
+ await download.click();
  await expect(page.locator('#notice')).toHaveText('已加入下载队列。');
  expect(await page.evaluate(()=>window.discoveryFixture.calls.find(call=>call.target==='/api/v1/jobs'&&call.method==='POST').body)).toEqual({urls:['https://music.apple.com/cn/song/100'],titles:['夏日来信'],quality:'alac',existingPolicy:'skip'});
  await page.locator('#region').selectOption('us');
