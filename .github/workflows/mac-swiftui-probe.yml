@@ -137,6 +137,7 @@ jobs:
         timeout-minutes: 22
         run: |
           set -euo pipefail
+          test -s "$AMDL_READ_BASELINE/library.json"
           bash macos/SwiftPrototype/run.sh --smoke "$RUNNER_TEMP/arm64-runtime"
           python3 - <<'PY'
           import json, pathlib, subprocess, time

@@ -17,7 +17,12 @@ import (
 
 func directoryFixture(t *testing.T) (*nativeDesktop, *JobStore, *mux.Router, string, string) {
 	t.Helper()
-	base := t.TempDir()
+	// macOS commonly exposes /private/var through /var. Match the
+	// canonical directory returned by jobLocation in all fixture assertions.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := filepath.Join(base, "原下载位置")
 	next := filepath.Join(base, "新下载位置")
 	for _, p := range []string{old, next} {
