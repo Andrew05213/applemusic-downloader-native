@@ -86,11 +86,13 @@ struct PlayerBackdrop: View {
         GeometryReader { frame in
             let size = frame.size
             let side = max(size.width, size.height)
-            let live = !reduced && !opaque && active != .inactive && player.playing && player.level != nil
+            // Preview the normal background on CI without changing the Mac's accessibility settings.
+            let regular = PreferencesStore.smoke || (!opaque && contrast != .increased)
+            let live = !reduced && regular && active != .inactive && player.playing && player.level != nil
             let pulse = live ? energy : 0
             ZStack {
                 Color(rgb: 0x1b1921)
-                if !opaque && contrast != .increased {
+                if regular {
                     LinearGradient(colors: [Color(rgb: 0x5c334e), Color(rgb: 0x74394c), Color(rgb: 0x271836)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                     ChangingCover(song: song).frame(width: side, height: side)

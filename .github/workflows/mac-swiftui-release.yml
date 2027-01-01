@@ -177,6 +177,10 @@ jobs:
           assert sample['playlists'] == 8 and sample['tracks'] > 0 and sample['mixes'] == 4
           for stem in report['screenshots'] + ['my-playlists', 'my-playlist-detail', 'personal-home']:
               png = (path.parent / (stem + '.png')).read_bytes()
+              if stem == 'player-portrait':
+                  import struct
+                  width, height = struct.unpack('>II', png[16:24])
+                  assert height > width and width * 900 == height * 760
               assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png) > 15000
               print(stem, len(png), 'bytes')
           assert report['passed'] and report['realAccountsUsed'] == 0

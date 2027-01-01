@@ -36,7 +36,7 @@ enum Smoke {
         return result
     }
 
-    private static func preview(_ library: Library, _ player: Player, _ folder: URL) async throws {
+    private static func preview(_ library: Library, _ player: Player, _ folder: URL, settings: PreferencesStore) async throws {
         guard library.tracks.isEmpty, !library.hasSelection,
               !FileManager.default.fileExists(atPath: AppDelegate.resources.appendingPathComponent("AudioFixture").path)
         else { throw ProbeError("安装包不应包含演示资料库") }
@@ -83,9 +83,7 @@ enum Smoke {
         try await Capture.save("player-cover", in: folder)
         library.lyricsVisible = true
         player.seek(to: 11)
-        try await Capture.resize(CGSize(width: 760, height: 900)) {
-            try await Capture.save("player-portrait", in: folder)
-        }
+        try await Capture.portrait(library, player: player, settings: settings, in: folder)
         library.playerActivity.wake()
         try await wait(8, "播放页闲置") { library.playerActivity.idle }
         try await Capture.save("player-idle", in: folder)
@@ -581,7 +579,7 @@ enum Smoke {
                             try await Task.sleep(for: .seconds(2))
                             try await Capture.save("home-installed", in: folder)
                         }
-                        try await preview(library, player, folder)
+                        try await preview(library, player, folder, settings: service.settings)
                         report["installedApp"] = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent == "installed"
                         report["emptyInitialLibrary"] = true
                         report["audioLevelChanged"] = true

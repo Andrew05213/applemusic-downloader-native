@@ -1,5 +1,22 @@
 import AppKit
 import ScreenCaptureKit
+import SwiftUI
+
+// A titled NSWindow is clamped to the runner's short desktop. Host the same
+// player in a temporary app-owned window at the actual requested point size.
+private final class PortraitWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+private struct PortraitPlayer: View {
+    @Namespace private var motion
+    @ObservedObject var library: Library
+    @ObservedObject var player: Player
+    @StateObject private var activity = PlayerActivity()
+    var body: some View {
+        NowPlaying(library: library, player: player, api: nil, motion: motion, activity: activity)
+    }
+}
 
 @MainActor
 enum Capture {
@@ -11,6 +28,22 @@ enum Capture {
         window.displayIfNeeded()
         try await Task.sleep(nanoseconds: 850_000_000)
         try await capture(window, name: name, in: folder, minWidth: 760, minHeight: 560)
+    }
+
+    static func portrait(_ library: Library, player: Player, settings: PreferencesStore, in folder: URL) async throws {
+        let bounds = NSRect(x: 0, y: 0, width: 760, height: 900)
+        let window = PortraitWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        let host = NSHostingView(rootView: PortraitPlayer(library: library, player: player)
+            .environmentObject(settings).frame(width: bounds.width, height: bounds.height))
+        window.contentView = host
+        window.setFrame(bounds, display: true)
+        window.orderFront(nil)
+        try await Task.sleep(for: .seconds(1))
+        guard host.bounds.size == bounds.size, PlayerLayout(size: host.bounds.size, lyrics: library.lyricsVisible).portrait
+        else { throw ProbeError("竖向播放页尺寸不符") }
+        try await capture(window, name: "player-portrait", in: folder, minWidth: 760, minHeight: 900)
     }
 
     static func resize(_ size: CGSize, perform: () async throws -> Void) async throws {
