@@ -217,7 +217,7 @@ struct DownloadDetailView: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.1))
-                    Capsule().fill(LinearGradient(colors: [Color.rose, Color(rgb: 0xff6a8b)],
+                    Capsule().fill(LinearGradient(colors: [Color.rose, Color.accentHighlight],
                                                   startPoint: .leading, endPoint: .trailing))
                         .frame(width: proxy.size.width * progress.fraction)
                 }

@@ -100,6 +100,7 @@ struct SettingsPane: View {
                             Text("浅色").tag(false as Bool?)
                             Text("深色").tag(true as Bool?)
                         }.pickerStyle(.segmented)
+                        AccentPicker()
                         Toggle("自动播放动态封面", isOn: $settings.motion)
                     }
                 case .download:

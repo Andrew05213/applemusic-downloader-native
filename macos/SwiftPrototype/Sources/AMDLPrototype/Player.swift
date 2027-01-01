@@ -7,6 +7,8 @@ import Foundation
 final class Player: ObservableObject {
     @Published private(set) var state = "未载入"
     @Published private(set) var position = 0.0
+    @Published var lyricPreview: Double?
+    @Published private(set) var seekRevision = 0
     @Published private(set) var ready = false
     @Published private(set) var playing = false
     @Published private(set) var served = Set<Int>()
@@ -263,6 +265,7 @@ final class Player: ObservableObject {
     func seek(to seconds: Double) {
         guard ready, seconds.isFinite else { return }
         ended = false
+        seekRevision &+= 1
         let target = CMTime(seconds: min(max(0, seconds), duration), preferredTimescale: 48000)
         audio.currentItem?.cancelPendingSeeks()
         audio.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)

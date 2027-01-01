@@ -17,9 +17,7 @@ struct PrototypeApp: App {
                 Button("切换侧边栏") { delegate.library.sidebar.toggle() }
                     .keyboardShortcut("s", modifiers: [.control, .command])
                 Button("搜索音乐") {
-                    delegate.library.expanded = false
-                    if !delegate.library.sidebar { delegate.library.page = .search }
-                    delegate.library.searchFocus += 1
+                    delegate.library.focusSearch()
                 }.keyboardShortcut("k", modifiers: .command)
                 Button("打开本地音频…") { delegate.library.openFiles() }.keyboardShortcut("o")
             }
@@ -75,8 +73,7 @@ private struct Dashboard: View {
     @Environment(\.colorScheme) var system
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Namespace private var playerMotion
-    @State private var compact = false
-    @State private var wasVisible = true
+
     private var pageTransition: AnyTransition {
         guard !reduced else { return .identity }
         let distance: CGFloat = library.goingBack ? -24 : 24
@@ -96,8 +93,12 @@ private struct Dashboard: View {
     private var browser: some View {
         HStack(spacing: 0) {
             if library.sidebar { Sidebar(library: library, service: service) }
+            else { CompactRail(library: library, service: service) }
             VStack(spacing: 0) {
                 Chrome(library: library, service: service)
+                if library.compactSearch && !library.sidebar {
+                    CompactSearch(library: library, service: service)
+                }
                 pageBody
                 if library.hasSelection { Transport(library: library, player: player, motion: playerMotion) }
             }
@@ -109,26 +110,23 @@ private struct Dashboard: View {
     @ViewBuilder private var layout: some View {
         if library.expanded {
             let api: DesktopAPI? = service.snapshot?.session.state == "authenticated" ? service.online?.api : nil
-            NowPlaying(library: library, player: player, api: api, motion: playerMotion)
+            NowPlaying(library: library, player: player, api: api, motion: playerMotion, activity: library.playerActivity)
         } else {
             browser
         }
     }
 
-    private func resizeSidebar(_ narrow: Bool) {
-        guard compact != narrow else { return }
-        if narrow { wasVisible = library.sidebar }
-        library.sidebar = narrow ? false : wasVisible
-        compact = narrow
-    }
-
     private var workspace: some View {
         layout
-            .frame(minWidth: 850, minHeight: 630)
+            .frame(minWidth: 760, minHeight: 560)
             .environment(\.browseService, service.online?.api)
             .environment(\.browseMemory, library.scrollMemory)
             .onGeometryChange(for: Bool.self, of: { proxy in proxy.size.width < 965 },
-                              action: { narrow in resizeSidebar(narrow) })
+                              action: { narrow in
+                                  let retainFocus = library.compactSearch
+                                  library.narrow = narrow
+                                  if retainFocus && library.sidebar { library.transferSearchFocus = true; library.focusSearch() }
+                              })
             .animation(reduced ? nil : Animation.easeInOut(duration: 0.2), value: library.sidebar)
             .animation(reduced ? nil : Animation.spring(duration: 0.45, bounce: 0.08), value: library.expanded)
             .background(darkAppearance ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
@@ -150,7 +148,10 @@ private struct Dashboard: View {
                 TransportOverlay(library: library, player: player)
                     .environment(\.colorScheme, (library.expanded || darkAppearance) ? ColorScheme.dark : ColorScheme.light)
             }
-            .onChange(of: library.location) { _, _ in library.transportPanel = nil }
+            .onChange(of: library.location) { _, _ in
+                library.transportPanel = nil
+                library.compactSearch = false
+            }
             .onChange(of: library.expanded) { _, _ in library.transportPanel = nil }
             .environmentObject(service.settings)
             .ignoresSafeArea()
@@ -201,9 +202,6 @@ private struct Chrome: View {
     private let regions = ["us": "美国", "cn": "中国大陆", "hk": "中国香港", "tw": "台湾", "kr": "韩国", "jp": "日本", "gb": "英国"]
     var body: some View {
         HStack(spacing: 17) {
-            if !library.sidebar {
-                Button { library.sidebar = true } label: { Image(systemName: "sidebar.left") }.accessibilityLabel("显示侧边栏")
-            }
             HStack(spacing: 0) {
                 Button { library.navigate(true) } label: {
                     Image(systemName: "chevron.left").frame(width: 35, height: 31)
@@ -250,7 +248,7 @@ private struct Chrome: View {
                     .frame(width: 32, height: 32).nativeGlass()
             }.help("切换外观")
         }.buttonStyle(.plain).foregroundStyle(.secondary).font(.system(size: 15))
-            .padding(.leading, library.sidebar ? 24 : 94).padding(.trailing, 23).frame(height: 54)
+            .padding(.leading, library.sidebar ? 24 : 44).padding(.trailing, 23).frame(height: 54)
     }
 }
 
@@ -259,6 +257,8 @@ private struct Sidebar: View {
     @ObservedObject var service: Service
     @Environment(\.colorScheme) var scheme
     @FocusState private var focused: Bool
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduced
     private var connected: Bool { service.online != nil }
     private var loggedIn: Bool { connected && service.snapshot?.session.state == "authenticated" }
 
@@ -276,6 +276,7 @@ private struct Sidebar: View {
                     .buttonStyle(.plain).accessibilityLabel("搜索音乐").help("搜索音乐 ⌘K")
                 TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.plain).focused($focused)
                     .onChange(of: library.searchFocus) { _, _ in focused = true }
+                    .onAppear { if library.transferSearchFocus { focused = true; library.transferSearchFocus = false } }
                     .onSubmit {
                         library.page = library.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .discover : .search
                         service.online?.region = library.storefront
@@ -319,6 +320,7 @@ private struct Sidebar: View {
                     }.buttonStyle(.plain).help("打开音频 ⌘O").foregroundStyle(.secondary)
                 }
             }.scrollIndicators(.hidden)
+            .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.08), value: library.page)
             Divider().padding(.horizontal, 7).padding(.vertical, 10)
             Button { library.page = .account } label: {
                 HStack(spacing: 10) {
@@ -367,7 +369,7 @@ private struct Sidebar: View {
                 if page == .downloads, let online = service.online { TransferCount(online: online) }
             }
             .padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
-            .background { if active { Color.clear.nativeGlass() } }
+            .modifier(NavigationHighlight(selected: active, namespace: selection))
         }.buttonStyle(.plain)
     }
 }

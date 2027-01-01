@@ -107,6 +107,7 @@ final class Library: ObservableObject {
     let scrollMemory = ScrollMemory()
     var goingBack = false
     @Published var searchFocus = 0
+    var transferSearchFocus = false
     @Published private(set) var location = Visit(page: .home)
     @Published private(set) var back = [Visit]()
     @Published private(set) var forward = [Visit]()
@@ -143,8 +144,31 @@ final class Library: ObservableObject {
                     region: region ?? location.detail?.region ?? storefront)))
     }
 
-    @Published var expanded = false
-    @Published var sidebar = true
+    @Published var expanded = false {
+        didSet {
+            if !expanded { lyricsVisible = true }
+            if expanded { compactSearch = false }
+        }
+    }
+    let playerActivity = PlayerActivity()
+    @Published var lyricsVisible = true
+    @Published var compactSearch = false
+    @Published var narrow = false
+    @Published private var prefersSidebar = true
+    var sidebar: Bool {
+        get { prefersSidebar && !narrow }
+        set {
+            guard !narrow else { return }
+            prefersSidebar = newValue
+            compactSearch = false
+            if !silent { UserDefaults.standard.set(!newValue, forKey: "sidebarCollapsed") }
+        }
+    }
+    func focusSearch() {
+        expanded = false
+        compactSearch = !sidebar
+        searchFocus += 1
+    }
     @Published var searchTerm = ""
     @Published private(set) var accountStorefront: String?
     @Published private(set) var selectedStorefront: String?
@@ -236,6 +260,7 @@ final class Library: ObservableObject {
         tracks = songs
         current = songs.first ?? Song(id: folder, title: "", style: "", cover: 0, local: true, duration: 0)
         order = PlaybackOrder(songs)
+        if !silent { prefersSidebar = !UserDefaults.standard.bool(forKey: "sidebarCollapsed") }
     }
 
     func installTestAudio(_ folder: URL) {

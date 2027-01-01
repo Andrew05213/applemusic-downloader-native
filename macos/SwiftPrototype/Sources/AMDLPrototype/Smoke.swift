@@ -79,6 +79,18 @@ enum Smoke {
         let firstLevel = player.level
         try await wait(3, "音量采样") { player.level != nil && player.level != firstLevel && (player.level ?? 0) > 0 }
         try await Capture.save("lyrics", in: folder)
+        library.lyricsVisible = false
+        try await Capture.save("player-cover", in: folder)
+        library.lyricsVisible = true
+        player.seek(to: 11)
+        try await Capture.resize(CGSize(width: 760, height: 900)) {
+            try await Capture.save("player-portrait", in: folder)
+        }
+        library.playerActivity.wake()
+        try await wait(8, "播放页闲置") { library.playerActivity.idle }
+        try await Capture.save("player-idle", in: folder)
+        library.playerActivity.wake()
+        guard !library.playerActivity.idle else { throw ProbeError("播放页唤醒失败") }
         player.seek(to: 35)
         try await wait(6, "间奏定位") { player.position > 34 }
         try await Capture.save("interlude", in: folder)
@@ -170,6 +182,11 @@ enum Smoke {
             store.page = page
             store.secondary = secondary
             try await Capture.save(name, in: folder)
+            if page == .general {
+                MusicAppearance.shared.accent = .ice
+                try await Capture.save("accent-ice", in: folder)
+                MusicAppearance.shared.accent = .red
+            }
             if page == .about {
                 let image = AppVersion.installer("1.2.0")
                 let candidate = AppVersion.Release(assets: [.init(name: image), .init(name: image + ".sha256")],
@@ -335,6 +352,15 @@ enum Smoke {
             try await Capture.save(source == .home ? "catalog-home" : "discover", in: folder)
             if source == .discover {
                 try await Capture.compact("compact-discover", in: folder)
+                MusicAppearance.shared.accent = .ice
+                try await Capture.save("ice-discover", in: folder)
+                try await Capture.resize(CGSize(width: 760, height: 560)) {
+                    library.focusSearch()
+                    try await Capture.save("compact-search", in: folder)
+                    guard !library.sidebar, library.compactSearch else { throw ProbeError("窄窗口搜索未展开") }
+                    library.compactSearch = false
+                }
+                MusicAppearance.shared.accent = .red
             }
         }
         library.dark = false
@@ -575,7 +601,8 @@ enum Smoke {
                                                  "catalog-home", "catalog-all", "catalog-song",
                                                  "player-queue", "player-speed", "player-expanded-queue",
                                                  "interlude", "download-history", "download-monitor", "startup", "recovery",
-                                                 "local-empty", "home-installed", "compact-discover", "my-playlist-download", "settings-runtime"]
+                                                 "local-empty", "home-installed", "compact-discover", "my-playlist-download", "settings-runtime",
+                                                 "accent-ice", "ice-discover", "compact-search", "player-cover", "player-portrait", "player-idle"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

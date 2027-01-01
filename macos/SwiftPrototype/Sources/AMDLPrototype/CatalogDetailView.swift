@@ -313,11 +313,11 @@ struct CatalogDetailView: View {
                         Button(ref.name.isEmpty ? item.artist : ref.name) { library.openCatalog(.artists, id: ref.id) }
                     }
                 }.buttonStyle(.plain).font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Color(rgb: 0xff839b))
+                    .foregroundStyle(Color.accentHighlight)
             }.fixedSize(horizontal: false, vertical: true)
         } else if let id = item.artistId, CatalogKind.artists.accepts(id) {
             Button(item.relatedArtist ?? item.artist) { library.openCatalog(.artists, id: id) }
-                .buttonStyle(.plain).font(.system(size: 18, weight: .medium)).foregroundStyle(Color(rgb: 0xff839b))
+                .buttonStyle(.plain).font(.system(size: 18, weight: .medium)).foregroundStyle(Color.accentHighlight)
         } else if !item.artist.isEmpty {
             Text(item.artist).font(.system(size: 18, weight: .medium)).lineLimit(1)
         }

@@ -28,12 +28,6 @@ struct OnlinePage: View {
                             Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
                         }.buttonStyle(.plain).help("刷新当前目录").keyboardShortcut("r", modifiers: .command)
                     }
-                    if !library.sidebar {
-                        Button { library.page = .account } label: {
-                            Label("账号与服务", systemImage: "person.crop.circle")
-                                .labelStyle(.iconOnly).font(.system(size: 21)).foregroundStyle(.secondary)
-                        }.buttonStyle(.plain).help("账号与服务")
-                    }
                 }.font(.system(size: 28, weight: .bold))
             }
             switch library.page {
@@ -94,19 +88,12 @@ struct Artwork: View {
 }
 
 private struct SearchView: View {
-    @FocusState private var focused: Bool
     @ObservedObject var online: Online
     @ObservedObject var library: Library
     @ObservedObject var player: Player
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !library.sidebar {
-                TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.roundedBorder)
-                    .focused($focused)
-                    .onChange(of: library.searchFocus, initial: true) { _, value in if value > 0 { focused = true } }
-                    .onSubmit { online.term = library.searchTerm; online.search() }
-            }
             Picker("搜索分类", selection: Binding(get: { online.scope }, set: { online.selectScope($0) })) {
                 Text("综合").tag(Optional<CatalogKind>.none)
                 ForEach(CatalogKind.allCases, id: \.self) { kind in Text(kind.title).tag(Optional(kind)) }

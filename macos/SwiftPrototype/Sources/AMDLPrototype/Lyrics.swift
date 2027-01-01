@@ -147,6 +147,43 @@ private struct LyricDepth: AnimatableModifier {
     }
 }
 
+struct LyricGlide {
+    let origin, target, duration, start: Double
+    private let velocity: Double
+
+    static func phrase(seconds: Double, rate: Float) -> Double {
+        min(0.61, max(0.19, seconds * 0.82 / max(0.5, Double(rate))))
+    }
+
+    init(from: Double, to: Double, start: Double, duration: Double, velocity: Double) {
+        self.origin = from
+        self.target = to
+        self.start = start
+        self.duration = duration
+        let distance = to - from
+        let limit = abs(distance) * 8 / duration
+        self.velocity = velocity * distance > 0 ? min(limit, max(-limit, velocity)) : 0
+    }
+
+    // Retarget a critically damped spring without restarting at zero speed.
+    func sample(at time: Double) -> (y: Double, speed: Double) {
+        let age = max(0, time - start)
+        if age >= duration { return (target, 0) }
+        let rate = 8 / duration
+        let delta = origin - target
+        let slope = velocity + rate * delta
+        let decay = exp(-rate * age)
+        return (target + (delta + slope * age) * decay, (velocity - rate * slope * age) * decay)
+    }
+}
+
+private struct LyricCenter: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct LyricPane: View {
     let song: Song
     let api: DesktopAPI?
@@ -154,9 +191,15 @@ struct LyricPane: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var lines = [LyricLine]()
     @State private var loading = true
-    @State private var browsing = false
+    @Binding var browsing: Bool
+    @State private var scroll = ScrollPosition(edge: .top)
+    @State private var offset: CGFloat = 0
+    @State private var target: CGFloat?
+    @State private var glide: LyricGlide?
+    @State private var moving: Task<Void, Never>?
+    @State private var viewport = CGSize.zero
     @State private var followTask: Task<Void, Never>?
-    private var ms: Int { Int(player.position * 1000) }
+    private var ms: Int { Int((player.lyricPreview ?? player.position) * 1000) }
     private var active: Int? { lines.lastIndex { $0.start >= 0 && $0.start <= ms } }
     private var timed: Bool { lines.contains { $0.start >= 0 } }
 
@@ -168,23 +211,35 @@ struct LyricPane: View {
                     Text(loading ? "正在载入歌词…" : "暂无歌词").font(.title3).foregroundStyle(.secondary)
                 }.frame(maxHeight: .infinity, alignment: .center)
             } else {
-                ScrollViewReader { proxy in
+                Group {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 25) {
                             let selected = active
                             ForEach(lines.indices, id: \.self) { index in
-                                styledLine(index, selected: selected).id(index)
+                                styledLine(index, selected: selected)
+                                    .background {
+                                        if selected == index {
+                                            GeometryReader { row in
+                                                Color.clear.preference(key: LyricCenter.self,
+                                                    value: row.frame(in: .named("lyricContent")).midY)
+                                            }
+                                        }
+                                    }
                             }
                         }
                         .font(.system(size: min(31, max(23, geo.size.width * 0.071)), weight: .bold))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, geo.size.height * (timed ? 0.44 : 0.14))
+                        .padding(.vertical, geo.size.height * (timed ? 0.5 : 0.14))
+                        .coordinateSpace(name: "lyricContent")
                     }
+                    .scrollPosition($scroll)
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in offset = y }
                     .scrollIndicators(.never)
                     .mask(LinearGradient(colors: [.clear,.black,.black,.clear], startPoint: .top, endPoint: .bottom))
                     .onScrollPhaseChange { _, phase in
                         guard timed else { return }
                         if phase == .interacting || phase == .tracking || phase == .decelerating {
+                            stopMoving()
                             browsing = true
                             followTask?.cancel()
                         } else if phase == .idle && browsing {
@@ -195,10 +250,23 @@ struct LyricPane: View {
                             }
                         }
                     }
-                    .onChange(of: active, initial: true) { _, i in
-                        if !browsing { center(i, in: proxy) }
+                    .onPreferenceChange(LyricCenter.self) { center in
+                        guard timed else { return }
+                        let instant = target == nil || viewport != geo.size
+                        viewport = geo.size
+                        target = max(0, (center ?? 0) - geo.size.height * 0.5)
+                        centerActive(instant: instant)
                     }
-                    .onChange(of: browsing) { _, manual in if !manual { center(active, in: proxy) } }
+                    .onChange(of: geo.size) { _, size in
+                        viewport = size
+                        centerActive(instant: true)
+                    }
+                    .onChange(of: browsing) { _, manual in if !manual { centerActive() } }
+                    .onChange(of: player.seekRevision) { _, _ in browsing = false }
+                    .onChange(of: player.lyricPreview != nil) { _, scrubbing in
+                        if scrubbing { browsing = false }
+                    }
+                    .onChange(of: reduced) { _, _ in centerActive(instant: true) }
                     .overlay(alignment: .bottom) {
                         if browsing {
                             Button("回到当前歌词") { browsing = false }
@@ -220,7 +288,7 @@ struct LyricPane: View {
             guard !Task.isCancelled else { return }
             lines = LyricLine.arranged(result)
             loading = false
-        }.onDisappear { followTask?.cancel() }
+        }.onDisappear { followTask?.cancel(); stopMoving(); browsing = false }
     }
 
     @ViewBuilder private func styledLine(_ index: Int, selected: Int?) -> some View {
@@ -228,16 +296,49 @@ struct LyricPane: View {
             let depth = min(4, abs(selected - index))
             line(index, current: selected == index)
                 .modifier(LyricDepth(center: Double(selected), index: index, target: selected))
-                .animation(.spring(duration: 0.36 + Double(depth) * 0.045, bounce: 0.04)
-                    .delay(Double(depth) * 0.018), value: selected)
+                .animation(.spring(duration: phrase * (1 + Double(depth) * 0.055), bounce: 0.04)
+                    .delay(player.lyricPreview == nil ? Double(depth) * phrase * 0.045 : 0), value: selected)
         } else {
             line(index, current: selected == index)
         }
     }
 
-    private func center(_ i: Int?, in proxy: ScrollViewProxy) {
-        guard let i else { return }
-        withAnimation(reduced ? nil : .spring(duration: 0.43, bounce: 0.03)) { proxy.scrollTo(i, anchor: .center) }
+    private var phrase: Double {
+        guard let i = active, lines.indices.contains(i + 1) else { return 0.43 }
+        let seconds = (Double(lines[i + 1].start) - Double(lines[i].start)) / 1000
+        return LyricGlide.phrase(seconds: seconds, rate: player.speed)
+    }
+
+    private func stopMoving() {
+        moving?.cancel()
+        moving = nil
+        glide = nil
+    }
+
+    private func centerActive(instant: Bool = false) {
+        guard !browsing, let target else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = glide?.sample(at: now)
+        stopMoving()
+        let origin = previous?.y ?? Double(offset)
+        let distance = abs(origin - Double(target))
+        guard !instant, !reduced, distance > 0.5 else {
+            scroll.scrollTo(y: target)
+            return
+        }
+        let seeking = player.lyricPreview != nil || distance > Double(viewport.height) / 3
+        let travel = seeking ? min(0.62, 0.33 + sqrt(distance) * 0.01) : phrase
+        let motion = LyricGlide(from: origin, to: Double(target), start: now,
+                                duration: travel, velocity: previous?.speed ?? 0)
+        glide = motion
+        moving = Task { @MainActor in
+            while !Task.isCancelled {
+                let time = ProcessInfo.processInfo.systemUptime
+                scroll.scrollTo(y: CGFloat(motion.sample(at: time).y))
+                if time - now >= travel { glide = nil; return }
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+            }
+        }
     }
 
     @ViewBuilder private func line(_ index: Int, current: Bool) -> some View {

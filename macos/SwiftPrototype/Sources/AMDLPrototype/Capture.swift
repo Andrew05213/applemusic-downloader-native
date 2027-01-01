@@ -10,7 +10,16 @@ enum Capture {
         window.makeFirstResponder(nil)
         window.displayIfNeeded()
         try await Task.sleep(nanoseconds: 850_000_000)
-        try await capture(window, name: name, in: folder, minWidth: 850, minHeight: 600)
+        try await capture(window, name: name, in: folder, minWidth: 760, minHeight: 560)
+    }
+
+    static func resize(_ size: CGSize, perform: () async throws -> Void) async throws {
+        guard let window = mainWindow() else { throw ProbeError("主窗口不可用") }
+        let frame = window.frame
+        defer { window.setFrame(frame, display: true) }
+        window.setFrame(NSRect(origin: frame.origin, size: size), display: true)
+        try await Task.sleep(for: .milliseconds(450))
+        try await perform()
     }
 
     static func compact(_ name: String, in folder: URL) async throws {
@@ -37,7 +46,7 @@ enum Capture {
 
     private static func mainWindow() -> NSWindow? {
         NSApp.windows.first(where: {
-            $0.isVisible && $0.canBecomeMain && $0.contentView != nil && $0.frame.width >= 850
+            $0.isVisible && $0.canBecomeMain && $0.contentView != nil && $0.frame.width >= 760
         })
     }
 

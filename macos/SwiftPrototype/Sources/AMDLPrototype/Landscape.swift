@@ -6,7 +6,8 @@ extension Color {
                   blue: Double(v & 255)/255)
     }
 
-    static let rose = Color(rgb: 0xf23760)
+    static var rose: Color { MusicAppearance.shared.accent.color }
+    static var accentHighlight: Color { MusicAppearance.shared.accent.highlight }
 }
 
 // Original layered coastlines. The square covers and the panorama share a horizon.
