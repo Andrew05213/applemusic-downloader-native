@@ -57,6 +57,14 @@ function stage(root,dir,commit,proofs,distribution,readPackage) {
   return sha;
 }
 
+function rehearse(env,dir,commit) {
+  check(env.GITHUB_ACTIONS==='true' && env.GITHUB_JOB==='rehearsal' && env.GITHUB_EVENT_NAME==='workflow_dispatch' &&
+    env.GITHUB_REF==='refs/heads/main' && env.GITHUB_WORKFLOW==='Native Dual Windows Release' &&
+    env.GITHUB_SHA===commit && !env.GH_TOKEN && !env.GITHUB_TOKEN && !env.AMDL_CREATE_DRAFT &&
+    policy.publicReleaseAllowed===true,'rehearsal_disabled');
+  return verify(dir,env.DUAL_MANIFEST_SHA256,commit,true).report;
+}
+
 function draft(env,dir,commit,run) {
   check(env.GITHUB_ACTIONS==='true' && env.GITHUB_JOB==='draft' && env.GITHUB_EVENT_NAME==='workflow_dispatch' &&
     env.GITHUB_REF==='refs/heads/main' && env.GITHUB_WORKFLOW==='Native Dual Windows Release' &&
@@ -84,9 +92,11 @@ function main(env) {
       require('../test/native/woa-switch.cjs').readPackage);
     fs.appendFileSync(env.GITHUB_OUTPUT,'manifest_sha256='+sha+'\n');
     console.log(fs.readFileSync(path.join(folder,manifest),'utf8'));
+  }else if(process.argv[2]==='rehearse'){
+    console.log(JSON.stringify(rehearse(env,folder,commit)));
   }else if(process.argv[2]==='draft'){
     draft(env,folder,commit,(command,args)=>execFileSync(command,args,{cwd:ROOT,encoding:'utf8',maxBuffer:16777216}));
   }else throw Error('native_dual_arguments');
 }
 if(require.main===module)main(process.env);
-module.exports={stage,verify,draft};
+module.exports={stage,verify,rehearse,draft};

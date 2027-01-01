@@ -96,6 +96,57 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           include-hidden-files: true
+  woa-stable:
+    name: Installed stable-channel updates on ${{ matrix.arch }} (offline)
+    needs: [verify, verify-arm64, guest, guest-x64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-2025
+            guest: guest-x64
+          - arch: arm64
+            runner: windows-11-arm
+            guest: guest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      WOA_STABLE_ARCH: ${{ matrix.arch }}
+      AMDL_GUEST_RECEIPT_SHA256: ${{ needs[matrix.guest].outputs.guest_receipt_sha256 }}
+      AMDL_PUBLIC_RELEASE: '0'
+      AMDL_DUAL_BUILD: '0'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs[matrix.guest].outputs.artifact_id }}
+          path: .artifacts/cloud-guest-${{ matrix.arch }}
+          merge-multiple: true
+      - name: Build a private stable fixture and test the installed client offline
+        shell: powershell
+        run: ./electron/native-ci-windows.ps1 -WoAStable
+      - name: Upload only the stable-channel summary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-woa-stable-${{ matrix.arch }}-evidence
+          path: .artifacts/woa-stable.json
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true
+
   installer-x64:
     needs: [verify, verify-arm64, guest-x64]
     runs-on: windows-2025
@@ -297,12 +348,20 @@ jobs:
           include-hidden-files: true
 
   woa-x64-upgrade:
-    name: Upgrade released x64 beta.3 in place on native Windows x64 (offline)
+    name: Upgrade released x64 v${{ matrix.version }} in place on native Windows x64 (offline)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.0.5'
+            report: native-woa-x64-upgrade-105-evidence
+          - version: '1.1.0-beta.3'
+            report: native-woa-x64-upgrade-evidence
     needs: installer-x64
     runs-on: windows-2025
     timeout-minutes: 35
     env:
-      WOA_HISTORY_VERSION: '1.1.0-beta.3'
+      WOA_HISTORY_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -321,7 +380,7 @@ jobs:
           path: .artifacts/woa-switch/amd64
           merge-multiple: true
       - *stage-historical-x64
-      - name: Install beta.3, upgrade in place, verify the original profile and uninstall
+      - name: Install the pinned x64 release, upgrade in place, verify the original profile and uninstall
         id: x64-upgrade
         shell: powershell
         env:
@@ -331,7 +390,7 @@ jobs:
         if: ${{ !cancelled() && (steps.x64-upgrade.outcome == 'success' || steps.x64-upgrade.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-woa-x64-upgrade-evidence
+          name: ${{ matrix.report }}
           path: .artifacts/woa-x64-upgrade-report.json
           retention-days: 7
           if-no-files-found: error
@@ -554,7 +613,7 @@ jobs:
           include-hidden-files: true
 
   dual-verify:
-    needs: [installer, installer-x64, woa-x64-guest, woa-x64-upgrade, woa-switch, woa-history, woa-tcg, woa-whpx-probe, woa-recovery, woa-stability]
+    needs: [installer, installer-x64, woa-x64-guest, woa-x64-upgrade, woa-stable, woa-switch, woa-history, woa-tcg, woa-whpx-probe, woa-recovery, woa-stability]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:

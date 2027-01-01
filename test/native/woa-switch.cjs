@@ -217,9 +217,10 @@ function nativeContext(env, upgrade = false) {
       !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) || !digest(env.WOA_AMD64_PROOF)) fail('x64_context_invalid');
   const result = {commit: env.GITHUB_SHA, proofs: {amd64: env.WOA_AMD64_PROOF}};
   if (upgrade) {
-    if (env.WOA_HISTORY_VERSION !== '1.1.0-beta.3' || !require('semver').lt(env.WOA_HISTORY_VERSION, VERSION)) {
+    if (!['1.0.5','1.1.0-beta.3'].includes(env.WOA_HISTORY_VERSION) || !require('semver').lt(env.WOA_HISTORY_VERSION, VERSION)) {
       fail('x64_upgrade_version_invalid');
     }
+    history.pin(env.WOA_HISTORY_VERSION);
     result.sourceVersion = env.WOA_HISTORY_VERSION;
   }
   return result;
@@ -291,6 +292,10 @@ function nativeUpgrade(source, target, work, profile, report, ops = device) {
       step.launch.machineSource = legacy ? 'pinned-x64-bundle' : 'runtime';
       step.profile = expected;
       step.appearance = expected;
+      if (!legacy && source.version === '1.0.5') {
+        if (launch.newAppearanceDefaults !== true) fail('x64_defaults_missing');
+        report.newAppearanceDefaults = true;
+      }
       report.stage = 'profile';
       step.legacyDiskMounts = check('amd64');
       if (!step.legacyDiskMounts) fail('legacy_disk_not_mounted');
