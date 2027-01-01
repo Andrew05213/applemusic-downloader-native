@@ -57,6 +57,7 @@ struct CompactRail: View {
                 .foregroundStyle(active ? Color.rose : Color.primary)
                 .modifier(NavigationHighlight(selected: active, namespace: selection))
         }.help(page.rawValue).accessibilityLabel(page.rawValue)
+            .feedHint(page, library: library)
             .keyboardShortcutIfSettings(page)
     }
 }

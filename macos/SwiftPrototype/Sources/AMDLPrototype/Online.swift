@@ -10,6 +10,7 @@ final class Online: ObservableObject {
         didSet {
             journal.observe(session)
             if oldValue.state != session.state || oldValue.region != session.region {
+                api.hints.invalidate()
                 home.reset()
                 playlists.reset()
                 titleTask?.cancel()
@@ -24,7 +25,9 @@ final class Online: ObservableObject {
     @Published var authError = ""
     @Published var prompt: AuthPrompt?
     @Published var term = ""
-    @Published var region = "us"
+    @Published var region = "us" {
+        didSet { if region != oldValue { api.hints.invalidate() } }
+    }
     let reader = CatalogReader()
     let home = CatalogFeed()
     let discovery = CatalogFeed()
@@ -48,6 +51,15 @@ final class Online: ObservableObject {
     @Published private(set) var monitorUnavailable = false
     @Published private(set) var changingJobs = false
     @Published var jobNotice = ""
+    @Published var expandedJobID: String?
+    @Published private(set) var operation: (id: String, label: String)?
+    @Published private(set) var feedback: (id: String, text: String)?
+    private let titleCache = JobTitleCache(defaults: PreferencesStore.smoke ? nil : .standard)
+
+    private func report(_ message: String, for id: String) {
+        feedback = (id, message)
+        if selectedJobID == id || !jobs.contains(where: { $0.id == id }) { jobNotice = message }
+    }
     @Published var retrySelection = [RetryTarget]()
     @Published private var titles = [String: String]()
     private var lookedUp = Set<String>()
@@ -84,6 +96,7 @@ final class Online: ObservableObject {
         journal = history ?? ActivityHistory()
         self.api = api
         self.session = session
+        _ = api.hints
         journal.observe(session)
     }
 
@@ -104,6 +117,7 @@ final class Online: ObservableObject {
 
     func close() {
         closed = true
+        api.hints.invalidate()
         reader.reset()
         titleTask?.cancel()
         home.reset()
@@ -142,28 +156,34 @@ final class Online: ObservableObject {
     }
 
     func submit(_ action: AccountAction, forJob jobID: String? = nil) {
-        guard !closed, !signing, !CommandLine.arguments.contains("--smoke") else { return }
+        guard !closed, !signing, jobID == nil || operation == nil, !CommandLine.arguments.contains("--smoke") else { return }
         signing = true
-        if jobID != nil { jobNotice = "正在重新验证会话…" }
+        if let jobID {
+            operation = (jobID, "正在重新验证会话…")
+            feedback = nil
+        }
         authError = ""
         Task {
-            defer { signing = false }
+            defer {
+                signing = false
+                if jobID != nil { operation = nil }
+            }
             do {
                 let result = try await api.account(action)
                 guard !closed else { return }
                 prompt = nil
                 if let result { session = result }
-                if jobID != nil {
+                if let jobID {
                     switch result?.state {
-                    case "authenticated": jobNotice = "验证通过，未完成的曲目将继续下载"
-                    case "needs_login": jobNotice = "请前往「账号与服务」重新登录"
-                    default: jobNotice = "仍在等待会话恢复，验证通过后将自动继续"
+                    case "authenticated": report("验证通过，未完成的曲目将继续下载", for: jobID)
+                    case "needs_login": report("请前往「账号与服务」重新登录", for: jobID)
+                    default: report("仍在等待会话恢复，验证通过后将自动继续", for: jobID)
                     }
                     await refresh()
                 }
             } catch {
                 authError = (error as? ProbeError)?.message ?? "无法完成账号操作，请稍后重试"
-                if jobID != nil { jobNotice = authError }
+                if let jobID { report(authError, for: jobID) }
             }
         }
     }
@@ -197,6 +217,7 @@ final class Online: ObservableObject {
         let location = library.location, current = library.page, code = library.storefront
         try? await BrowseCache.shared.refreshCatalog()
         guard !closed, location == library.location, code == library.storefront else { return }
+        api.hints.invalidate()
         catalogRefresh += 1
         let key = current == .home ? home.key : discovery.key
         home.reset()
@@ -302,6 +323,8 @@ final class Online: ObservableObject {
 
     func changePage(_ filter: HistoryFilter, offset: Int = 0) {
         historyVersion += 1
+        expandedJobID = nil
+        feedback = nil
         page = HistoryPage(filter: filter, offset: max(0, offset))
         jobs.removeAll()
         jobsRead = false
@@ -310,7 +333,10 @@ final class Online: ObservableObject {
         Task { await refresh() }
     }
 
-    func heading(_ entry: QueueEntry) -> String { titles[entry.id] ?? entry.heading }
+    func heading(_ entry: QueueEntry) -> String {
+        if let name = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        return titles[entry.id] ?? entry.heading
+    }
 
     private func resolveTitles() {
         guard titleTask == nil, !PreferencesStore.smoke else { return }
@@ -322,6 +348,7 @@ final class Online: ObservableObject {
                 guard !Task.isCancelled, !closed, jobs.contains(where: { $0.id == job.id }) else { return }
                 lookedUp.insert(job.id)
                 let raw = job.url ?? ""
+                if let name = titleCache.title(raw) { titles[job.id] = name; continue }
                 let result: CatalogResult?
                 if let target = SharedMusicLink.libraryTarget(raw) {
                     guard session.state == "authenticated" else { continue }
@@ -329,8 +356,10 @@ final class Online: ObservableObject {
                 } else if let destination = SharedMusicLink.destination(raw) {
                     result = try? await api.catalogDetail(destination)
                 } else { continue }
-                if let title = result?.resource?.title, !title.isEmpty, !Task.isCancelled, !closed {
+                if let title = result?.resource?.title, !title.isEmpty, !Task.isCancelled, !closed,
+                   jobs.contains(where: { $0.id == job.id }) {
                     titles[job.id] = title
+                    titleCache.save(title, url: raw)
                 }
             }
         }
@@ -338,16 +367,20 @@ final class Online: ObservableObject {
 
     func reveal(_ job: QueueEntry) async {
         guard !PreferencesStore.smoke, !closed else { return }
+        guard operation == nil else { return }
+        operation = (job.id, "正在定位…")
+        feedback = nil
+        defer { operation = nil }
         do {
             let location = try await api.location(job.id).validated()
             guard !closed else { return }
             if let file = location.file { NSWorkspace.shared.activateFileViewerSelecting([file]) }
             else { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: location.directory.path) }
-        } catch { jobNotice = "无法在 Finder 中定位，请检查目录是否存在" }
+        } catch { report("无法在 Finder 中定位，请检查目录是否存在", for: job.id) }
     }
 
     func prepareBatch() async {
-        guard !closed, !PreferencesStore.smoke, !changingJobs else { return }
+        guard operation == nil, cancelling == nil, !closed, !PreferencesStore.smoke, !changingJobs else { return }
         changingJobs = true
         defer { changingJobs = false }
         do {
@@ -377,7 +410,10 @@ final class Online: ObservableObject {
     }
 
     func perform(_ action: JobCommand, on job: QueueEntry) async {
-        guard !PreferencesStore.smoke, !closed, !changingJobs, cancelling == nil, !job.active else { return }
+        guard !PreferencesStore.smoke, !closed, !changingJobs, cancelling == nil, !creating, operation == nil, !job.active else { return }
+        operation = (job.id, action.deleting ? "正在删除…" : "正在重新排队…")
+        feedback = nil
+        defer { operation = nil }
         changingJobs = true
         historyVersion += 1
         jobNotice = ""
@@ -385,16 +421,19 @@ final class Online: ObservableObject {
             if action.deleting {
                 try await api.removeJob(job.id, includingFiles: action == .files)
                 jobs.removeAll { $0.id == job.id }
+                titleCache.remove(job.url ?? "")
+                titles[job.id] = nil
+                if expandedJobID == job.id { expandedJobID = nil }
                 if selectedJobID == job.id { closeJob() }
                 jobNotice = action == .files ? "已删除任务及文件" : "已删除记录，文件已保留"
             } else {
                 try await api.retry(job.id)
                 journal.record(.retry, .accepted)
-                jobNotice = "已重新排队"
+                report("已重新排队", for: job.id)
             }
         } catch {
             if !action.deleting { journal.record(.retry, .failed) }
-            jobNotice = (error as? ProbeError)?.message ?? "操作未完成，请刷新任务状态"
+            report((error as? ProbeError)?.message ?? "操作未完成，请刷新任务状态", for: job.id)
         }
         changingJobs = false
         await refresh()
@@ -437,7 +476,7 @@ final class Online: ObservableObject {
     }
 
     func recordItems(_ page: JobItemsPage, for job: QueueEntry) {
-        guard selectedJobID == job.id else { return }
+        guard (selectedJobID ?? expandedJobID) == job.id else { return }
         progressHistory.record(page, for: job)
     }
 
@@ -487,6 +526,7 @@ final class Online: ObservableObject {
         activeJobs = []
         smokePreviewJobs = nil
         smokePreviewItems = nil
+        expandedJobID = nil
         closeJob()
         jobs = []
         jobError = ""
@@ -596,7 +636,7 @@ final class Online: ObservableObject {
     func create(_ request: CreateJobRequest) async throws -> Int {
         guard !closed else { throw ProbeError("本地服务已停止，请重新连接后再试") }
         guard !creating else { throw ProbeError("已有任务正在提交，请稍候") }
-        guard !refreshing, cancelling == nil else { throw ProbeError("任务状态正在刷新，请稍后再试") }
+        guard !refreshing, !changingJobs, operation == nil, cancelling == nil else { throw ProbeError("任务状态正在刷新，请稍后再试") }
         guard !CommandLine.arguments.contains("--smoke") else {
             throw ProbeError("自动验收不会创建真实下载任务")
         }
@@ -631,6 +671,9 @@ final class Online: ObservableObject {
         catch is DecodingError { throw ProbeError("回执格式无效，请先刷新任务列表") }
         guard !closed else { throw ProbeError("连接已断开，请重新连接后刷新队列核对任务") }
         let created = try request.verified(result.jobs)
+        if let labels = input.titles {
+            for (url, label) in zip(urls, labels) { titleCache.save(label, url: url) }
+        }
         applyCreated(created)
         return created.count
     }
@@ -655,12 +698,14 @@ final class Online: ObservableObject {
     func cancel(_ job: QueueEntry) async {
         guard !closed, cancelling == nil, !refreshing, !creating, job.canCancel,
               !CommandLine.arguments.contains("--smoke") else { return }
+        guard operation == nil, !changingJobs else { return }
         cancelling = job.id
+        feedback = nil
         defer { cancelling = nil }
         do {
             let result = try await api.cancelJob(job.id)
             if result.id == job.id, let i = jobs.firstIndex(where: { $0.id == job.id }) { jobs[i] = result }
             jobError = ""
-        } catch { jobError = "取消未确认，请刷新任务状态" }
+        } catch { report("取消未确认，请刷新任务状态", for: job.id) }
     }
 }

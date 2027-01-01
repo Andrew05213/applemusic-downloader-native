@@ -293,9 +293,19 @@ enum Smoke {
         online.installSmokePreview(job: failed.job, items: failed.items)
         try await Task.sleep(for: .milliseconds(500))
         try await Capture.save("failure-reasons", in: folder)
-        online.installSmokePreview(job: fixture.job, items: fixture.items)
+        let history = try detailFixture()
+        online.installSmokePreview(job: history.job, items: history.items)
         try online.showHistoryFixture()
         try await Capture.save("download-history", in: folder)
+        online.expandedJobID = history.job.id
+        try await Capture.save("download-inline", in: folder)
+        online.expandedJobID = nil
+        library.dark = false
+        try await Capture.save("download-light", in: folder)
+        library.dark = true
+        let monitor = try detailFixture()
+        online.installSmokePreview(job: monitor.job, items: monitor.items)
+        try online.showHistoryFixture()
         library.page = .music
         try await Capture.save("download-monitor", in: folder)
         online.clearSmokePreview()
@@ -600,7 +610,8 @@ enum Smoke {
                                                  "player-queue", "player-speed", "player-expanded-queue",
                                                  "interlude", "download-history", "download-monitor", "startup", "recovery",
                                                  "local-empty", "home-installed", "compact-discover", "my-playlist-download", "settings-runtime",
-                                                 "accent-ice", "ice-discover", "compact-search", "player-cover", "player-portrait", "player-idle"]
+                                                 "accent-ice", "ice-discover", "compact-search", "player-cover", "player-portrait", "player-idle",
+            "download-inline", "download-light"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

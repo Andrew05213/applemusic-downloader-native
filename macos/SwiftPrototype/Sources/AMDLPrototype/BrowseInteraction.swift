@@ -80,7 +80,8 @@ private struct BrowseHint: ViewModifier {
             .environment(\.coverFocus, focused)
             .task(id: destination) {
                 guard let destination, memory?.trigger == destination else { return }
-                await Task.yield()
+                // Let the enclosing scroll view restore its position before focusing the link.
+                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
                 if !Task.isCancelled, memory?.trigger == destination {
                     memory?.trigger = nil
                     focused = true
@@ -90,10 +91,8 @@ private struct BrowseHint: ViewModifier {
             .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovering)
             .onHover { hovering = $0 }
             .task(id: hovering || focused ? destination : nil) {
-                guard hovering || focused, let destination, let api, await BrowseCache.shared.limit > 0 else { return }
-                do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
-                guard !Task.isCancelled else { return }
-                _ = try? await api.catalogDetail(destination)
+                guard hovering || focused, let destination, let api else { return }
+                await api.hints.warm(.detail(destination), api: api)
             }
     }
 }
@@ -101,6 +100,9 @@ private struct BrowseHint: ViewModifier {
 extension View {
     func rememberScroll(_ key: String, in memory: ScrollMemory) -> some View {
         modifier(RememberScroll(key: key, memory: memory))
+    }
+    func browseHint(_ destination: CatalogDestination) -> some View {
+        modifier(BrowseHint(destination: destination))
     }
     func browseHint(_ item: CatalogItem, region: String) -> some View {
         modifier(BrowseHint(destination: item.kind.map { CatalogDestination(kind: $0, id: item.id, region: region) }))

@@ -17,7 +17,7 @@ struct HistoryControls: View {
             }.disabled(!online.hasMore).help("下一页")
             Spacer()
             Button("重试全部失败项") { Task { await online.prepareBatch() } }
-                .disabled(PreferencesStore.smoke || online.changingJobs || online.cancelling != nil)
+                .disabled(PreferencesStore.smoke || online.operation != nil || online.changingJobs || online.cancelling != nil)
         }
         .alert("重试全部历史记录中 \(online.retrySelection.count) 个任务的失败曲目？",
                isPresented: Binding(get: { !online.retrySelection.isEmpty },
@@ -34,24 +34,28 @@ struct JobCommands: View {
     let job: QueueEntry
     @State private var action: JobCommand?
     var body: some View {
-        Menu {
-            Button("在 Finder 中显示", systemImage: "folder") { Task { await online.reveal(job) } }
-            if job.active {
-                if job.waitingForSession == true {
-                    Button("继续", systemImage: "play") { online.submit(.recheck, forJob: job.id) }.disabled(online.signing)
-                }
-            } else {
-                if job.status == "interrupted" { option(.resume, "play") }
-                if ["partial","failed","cancelled"].contains(job.status) { option(.retry, "arrow.clockwise") }
-                Divider()
-                option(.record, "minus.circle")
-                option(.files, "trash")
+        HStack(spacing: 8) {
+            if job.active && job.waitingForSession == true {
+                Button("继续") { online.submit(.recheck, forJob: job.id) }.disabled(online.signing)
+            } else if job.status == "interrupted" {
+                Button(JobCommand.resume.rawValue) { action = .resume }
+            } else if ["partial", "failed", "cancelled"].contains(job.status) {
+                Button(JobCommand.retry.rawValue) { action = .retry }
             }
-        } label: {
-            Image(systemName: "ellipsis.circle").font(.system(size: 17)).frame(width: 27, height: 28)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .disabled(online.changingJobs || online.cancelling != nil || PreferencesStore.smoke)
-            .help("任务操作")
+            Button { Task { await online.reveal(job) } } label: {
+                Label("在 Finder 中显示", systemImage: "folder").labelStyle(.iconOnly)
+                    .font(.system(size: 16)).frame(width: 26, height: 26).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("在 Finder 中显示")
+            if !job.active {
+                Menu {
+                    option(.record, "minus.circle")
+                    option(.files, "trash")
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.system(size: 17)).frame(width: 26, height: 26)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("任务操作")
+            }
+        }.controlSize(.small)
+        .disabled(online.operation != nil || online.changingJobs || online.cancelling != nil || PreferencesStore.smoke)
             .alert(action?.rawValue ?? "确认操作", isPresented: Binding(
                 get: { action != nil }, set: { if !$0 { action = nil } }
             ), presenting: action) { choice in
@@ -87,7 +91,7 @@ struct TransferPulse: View {
     private func indicator(_ job: QueueEntry, now: Int64) -> some View {
         let progress = online.progressHistory.progress(job, at: now)
         let speed = ProgressHistory.combinedSpeed(online.activeJobs, at: now)
-        let detail = job.transferAmount(at: now) ?? "已处理 \(progress.done) / \(progress.total) 首"
+        let detail = job.received(at: now) ?? "已处理 \(progress.done) / \(progress.total) 首"
         return Button {
             online.openJob(job)
             library.page = .downloads
@@ -95,16 +99,21 @@ struct TransferPulse: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.rose).font(.title3)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(online.heading(job)).lineLimit(1)
+                    Text(online.heading(job)).fontWeight(.medium).lineLimit(1)
+                    Text(detail).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                     if progress.known {
                         ProgressView(value: progress.fraction).tint(Color.rose).controlSize(.small)
                     } else {
                         ProgressView().progressViewStyle(.linear).controlSize(.small)
                     }
-                }.frame(maxWidth: 115)
-                if progress.known { Text(progress.percent + "%") }
-                Text(speed.map { DownloadFormat.bytes($0) + "/s" } ?? job.phaseLabel(at: now))
-                    .foregroundStyle(.secondary)
+                }.frame(maxWidth: 210)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(speed.map { DownloadFormat.bytes($0) + "/s" } ?? job.phaseLabel(at: now)).bold()
+                    HStack(spacing: 6) {
+                        if progress.known { Text(progress.percent + "%") }
+                        if online.activeJobs.count > 1 { Text("\(online.activeJobs.count) 项") }
+                    }.foregroundStyle(.secondary)
+                }.fixedSize()
             }.font(.system(size: 13)).monospacedDigit().lineLimit(1).contentShape(Rectangle())
         }.buttonStyle(.plain).help("\(detail) · \(online.activeJobs.count) 项活动任务")
     }

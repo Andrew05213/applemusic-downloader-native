@@ -48,10 +48,12 @@ struct CacheControls: View {
             do {
                 if clear {
                     used = try await BrowseCache.shared.prune(clear: true)
+                    if !PreferencesStore.smoke { JobTitleCache(defaults: .standard).clear() }
                     notice = "已清理"
                 } else {
                     used = try await BrowseCache.shared.configure(mb)
                     if !PreferencesStore.smoke { UserDefaults.standard.set(mb, forKey: BrowseCache.key) }
+                    if mb == 0, !PreferencesStore.smoke { JobTitleCache(defaults: .standard).clear() }
                     limit = mb
                     amount = String(mb)
                     notice = mb == 0 ? "已关闭" : "已调整"

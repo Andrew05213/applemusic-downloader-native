@@ -119,6 +119,7 @@ final class Library: ObservableObject {
     private func visit(_ next: Visit) {
         guard location != next else { return }
         goingBack = false
+        scrollMemory.trigger = nil
         back.append(location)
         if back.count > 50 { back.removeFirst() }
         forward.removeAll()
@@ -227,6 +228,7 @@ final class Library: ObservableObject {
             forward.append(location)
             location = dest
         } else if !previous, let dest = forward.popLast() {
+            scrollMemory.trigger = nil
             back.append(location)
             location = dest
         } else { return }

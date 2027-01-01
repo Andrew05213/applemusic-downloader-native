@@ -436,6 +436,7 @@ enum AccountAction {
 
 // One process, one ephemeral session. Only these typed operations can reach the loopback service.
 final class DesktopAPI {
+    @MainActor lazy var hints = CatalogPrefetch()
     private let session: URLSession
     private let port: UInt16
     private let key: String

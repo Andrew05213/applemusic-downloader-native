@@ -47,6 +47,12 @@ struct CatalogPage {
         if destination.kind == .songs && tracks.isEmpty { tracks = [item] }
     }
 
+    static func showsArtist(kind: CatalogKind, release: String, track: String) -> Bool {
+        let name = track.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        return kind == .playlists || (kind == .albums && name != release.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     mutating func append(_ reply: CatalogResult, offset: Int) {
         guard offset == (next ?? 0) else { return }
         if destination.kind == .artists {
@@ -110,7 +116,12 @@ final class CatalogReader: ObservableObject {
         issue = ""
         defer { if generation == request { loading = false } }
         do {
-            let result = try await api.catalogDetail(destination, offset: offset, cached: !refresh)
+            let result: CatalogResult
+            if !more, !refresh, let prefetched = await api.hints.result(.detail(destination)) {
+                result = prefetched
+            } else {
+                result = try await api.catalogDetail(destination, offset: offset, cached: !refresh)
+            }
             guard !Task.isCancelled, generation == request else { return }
             if more { page?.append(result, offset: offset) }
             else { page = try CatalogPage(destination, result) }

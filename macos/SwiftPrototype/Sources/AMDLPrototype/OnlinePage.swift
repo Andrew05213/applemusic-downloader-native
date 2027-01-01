@@ -15,9 +15,10 @@ struct OnlinePage: View {
                         Text(online.searched).lineLimit(1).help(online.searched)
                         if online.searching { ProgressView().controlSize(.small) }
                     } else {
-                        Text(library.page.rawValue)
+                        Text(library.page.rawValue).lineLimit(1).layoutPriority(1)
                     }
                     Spacer()
+                    if library.page == .downloads { QuickJobBar(online: online) }
                     if library.page == .playlists {
                         PlaylistRefresh(online: online, library: library, store: online.playlists)
                     }
@@ -277,13 +278,12 @@ private struct QueueView: View {
     @State private var notice = ""
     @State private var noticeIsError = false
     private var entries: [QueueEntry] { online.jobs }
-    private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private var request: CreateJobRequest {
         CreateJobRequest(urlText: urlText, quality: quality, existingPolicy: existingPolicy)
     }
     private var canSubmit: Bool {
         request.validationMessage == nil && online.creationIssue(for: quality) == nil &&
-            !online.creating && !online.refreshing && online.cancelling == nil
+            !online.creating && !online.refreshing && online.cancelling == nil && !online.changingJobs && online.operation == nil
     }
     private var statusText: String {
         if !notice.isEmpty { return notice }
@@ -342,7 +342,7 @@ private struct QueueView: View {
             DisclosureGroup(isExpanded: creatingVisible) {
                 creator
             } label: {
-                Label("新建下载任务", systemImage: "plus.circle").font(.system(size: 17, weight: .semibold))
+                Label("批量添加", systemImage: "plus.circle").font(.system(size: 17, weight: .semibold))
             }
             Divider()
             HStack {
@@ -372,64 +372,14 @@ private struct QueueView: View {
                 } else { Spacer() }
             } else {
                 ScrollView {
-                    LazyVStack {
+                    LazyVStack(spacing: 10) {
                         ForEach(entries) { entry in
-                            queueRow(entry)
-                            Divider()
+                            JobHistoryCard(online: online, job: entry) { target = entry }
                         }
-                    }
+                    }.padding(.vertical, 2)
                 }
             }
         }
-    }
-
-    private func queueRow(_ entry: QueueEntry) -> some View {
-        let progress = online.progressHistory.progress(entry, at: now)
-        let progressText: String
-        if progress.known {
-            progressText = entry.label + " · " + progress.percent + "%"
-        } else {
-            progressText = "\(entry.label) · \(entry.done)/\(entry.total)"
-        }
-        let barValue = progress.known ? progress.value : Double(progress.done)
-        let barColor: Color = entry.active ? .rose : (entry.status == "succeeded" ? .green : .orange)
-        let speedText = entry.realtimeSpeed(at: now) ?? "—"
-        let phaseText = entry.phaseLabel(at: now)
-        return HStack(spacing: 12) {
-            Button { online.openJob(entry) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: entry.active ? "arrow.down.circle" : "music.note")
-                        .font(.title2).foregroundStyle(entry.active ? Color.rose : Color.secondary)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Text(online.heading(entry)).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(progressText)
-                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        Text("\(entry.qualityLabel) · \(entry.policyLabel)")
-                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                        if progress.known && progress.total > 0 {
-                            ProgressView(value: barValue, total: Double(progress.total)).tint(barColor)
-                        } else if entry.active {
-                            ProgressView().progressViewStyle(.linear).tint(barColor)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    if entry.active {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(speedText).font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                            Text(phaseText).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                        }.frame(width: 82, alignment: .trailing)
-                    }
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help("查看任务详情、实时速度和曲目明细")
-            JobCommands(online: online, job: entry)
-            if entry.canCancel {
-                Button("取消任务") { target = entry }
-                    .controlSize(.small).disabled(online.cancelling != nil || online.refreshing)
-            }
-        }.padding(.vertical, 8)
     }
 
     private var creator: some View {

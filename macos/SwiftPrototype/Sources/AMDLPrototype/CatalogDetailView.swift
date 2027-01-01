@@ -93,6 +93,16 @@ struct CatalogDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: destination) { await reader.load(destination, api: online.api) }
+        .background {
+            if online.downloadDraft == nil && library.transportPanel == nil && !library.compactSearch {
+                Button("返回上一级") {
+                    if selectingTracks { selectingTracks = false; selectedTracks.removeAll() }
+                    else if info { info = false }
+                    else { library.navigate(true) }
+                }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var progress: some View {
@@ -311,12 +321,14 @@ struct CatalogDetailView: View {
                 HStack(spacing: 12) {
                     ForEach(refs) { ref in
                         Button(ref.name.isEmpty ? item.artist : ref.name) { library.openCatalog(.artists, id: ref.id) }
+                            .browseHint(CatalogDestination(kind: .artists, id: ref.id, region: destination.region))
                     }
                 }.buttonStyle(.plain).font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Color.accentHighlight)
             }.fixedSize(horizontal: false, vertical: true)
         } else if let id = item.artistId, CatalogKind.artists.accepts(id) {
             Button(item.relatedArtist ?? item.artist) { library.openCatalog(.artists, id: id) }
+                .browseHint(CatalogDestination(kind: .artists, id: id, region: destination.region))
                 .buttonStyle(.plain).font(.system(size: 18, weight: .medium)).foregroundStyle(Color.accentHighlight)
         } else if !item.artist.isEmpty {
             Text(item.artist).font(.system(size: 18, weight: .medium)).lineLimit(1)
@@ -334,7 +346,7 @@ struct CatalogDetailView: View {
                     Text("光盘 \(song.discNumber ?? 1)").font(.system(size: 17, weight: .semibold))
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
                 }
-                row(song, index: index, list: list, cover: playlist)
+                row(song, index: index, list: list, cover: playlist, releaseArtist: page.resource.artist)
             }
         }
     }
@@ -374,7 +386,7 @@ struct CatalogDetailView: View {
         selectedTracks.removeAll()
     }
 
-    private func row(_ song: CatalogItem, index: Int, list: [CatalogItem], cover: Bool) -> some View {
+    private func row(_ song: CatalogItem, index: Int, list: [CatalogItem], cover: Bool, releaseArtist: String = "") -> some View {
         let active = isCurrent(song)
         let number = cover ? index + 1 : song.trackNumber ?? index + 1
         let playable = canPlay(song)
@@ -411,7 +423,7 @@ struct CatalogDetailView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(song.title).font(.system(size: 16, weight: .medium))
                             .foregroundStyle(active ? Color.rose : .primary)
-                        if cover && !song.artist.isEmpty && destination.kind != .artists {
+                        if CatalogPage.showsArtist(kind: destination.kind, release: releaseArtist, track: song.artist) {
                             Text(song.artist).font(.system(size: 14)).foregroundStyle(.secondary)
                         }
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
@@ -433,6 +445,7 @@ struct CatalogDetailView: View {
                             Image(systemName: "info.circle").font(.system(size: 15))
                                 .frame(width: 24, height: 30).contentShape(Rectangle())
                         }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情").accessibilityLabel("查看 " + song.title + " 详情")
+                            .browseHint(song, region: destination.region)
                     }
                     Button { singleDownload(song, index: index) } label: {
                         Image(systemName: "arrow.down.circle").font(.system(size: 17))
@@ -497,7 +510,7 @@ struct CatalogDetailView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                 Text(latest.title).font(.system(size: 15, weight: .medium)).lineLimit(2)
                             }.frame(width: 168, alignment: .leading)
-                        }.buttonStyle(.plain).help(latest.title)
+                        }.buttonStyle(.plain).help(latest.title).browseHint(latest, region: destination.region)
                         Button { wholeDownload(latest) } label: { Label("下载专辑", systemImage: "arrow.down.circle") }
                             .buttonStyle(.plain).foregroundStyle(online.canStartCatalogDownload(latest) ? Color.rose : Color.secondary)
                             .disabled(!online.canStartCatalogDownload(latest)).help(downloadHelp(latest))

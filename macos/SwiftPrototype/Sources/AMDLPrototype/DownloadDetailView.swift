@@ -81,6 +81,7 @@ enum DownloadFormat {
 struct DownloadDetailView: View {
     @ObservedObject var online: Online
     let initial: QueueEntry
+    var inline = false
     @State private var items = [JobItem]()
     @State private var pageTotal = 0
     @State private var offset = 0
@@ -90,7 +91,7 @@ struct DownloadDetailView: View {
     @State private var confirmCancel = false
     private let pageSize = 50
 
-    private var job: QueueEntry { online.selectedJob ?? initial }
+    private var job: QueueEntry { inline ? initial : (online.selectedJob ?? initial) }
     private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private var itemTotal: Int { max(pageTotal, job.itemCount ?? 0, items.count) }
     private var loadKey: String {
@@ -98,6 +99,23 @@ struct DownloadDetailView: View {
     }
 
     var body: some View {
+        Group {
+            if inline { tracksCard } else { fullDetail }
+        }
+        .task(id: loadKey) { await loadItems() }
+        .onChange(of: job.id) { _, _ in
+            offset = 0
+            items = []
+            pageTotal = 0
+            itemsError = ""
+        }
+        .confirmationDialog("确定取消此下载任务？", isPresented: $confirmCancel) {
+            Button("取消任务", role: .destructive) { Task { await online.cancel(job) } }
+            Button("保留任务", role: .cancel) {}
+        } message: { Text(online.heading(job)) }
+    }
+
+    private var fullDetail: some View {
         VStack(alignment: .leading, spacing: 11) {
             heading
             progressCard
@@ -111,17 +129,6 @@ struct DownloadDetailView: View {
             tracksCard
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task(id: loadKey) { await loadItems() }
-        .onChange(of: job.id) { _, _ in
-            offset = 0
-            items = []
-            pageTotal = 0
-            itemsError = ""
-        }
-        .confirmationDialog("确定取消此下载任务？", isPresented: $confirmCancel) {
-            Button("取消任务", role: .destructive) { Task { await online.cancel(job) } }
-            Button("保留任务", role: .cancel) {}
-        } message: { Text(online.heading(job)) }
     }
 
     private var heading: some View {
@@ -254,16 +261,18 @@ struct DownloadDetailView: View {
             }.padding(.horizontal, 12).frame(height: 36)
             Divider()
             trackContent
-            Divider()
-            HStack {
-                Button("上一页") { offset = max(0, offset - pageSize) }
-                    .disabled(offset == 0 || loadingItems)
-                Spacer()
-                Text(pageRange).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
-                Spacer()
-                Button("下一页") { offset += pageSize }
-                    .disabled(offset + pageSize >= itemTotal || loadingItems)
-            }.controlSize(.small).padding(.horizontal, 10).frame(height: 34)
+            if !inline || itemTotal > pageSize || offset > 0 {
+                Divider()
+                HStack {
+                    Button("上一页") { offset = max(0, offset - pageSize) }
+                        .disabled(offset == 0 || loadingItems)
+                    Spacer()
+                    Text(pageRange).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                    Spacer()
+                    Button("下一页") { offset += pageSize }
+                        .disabled(offset + pageSize >= itemTotal || loadingItems)
+                }.controlSize(.small).padding(.horizontal, 10).frame(height: 34)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 13))

@@ -102,6 +102,12 @@ private struct Dashboard: View {
                 pageBody
                 if library.hasSelection { Transport(library: library, player: player, motion: playerMotion) }
             }
+            .background {
+                if let destination = library.location.detail, let online = service.online,
+                   destination.kind == .albums || destination.kind == .playlists {
+                    ReleaseBackground(reader: online.reader, destination: destination)
+                }
+            }
         }
     }
 
@@ -370,6 +376,6 @@ private struct Sidebar: View {
             }
             .padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
             .modifier(NavigationHighlight(selected: active, namespace: selection))
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).feedHint(page, library: library)
     }
 }
