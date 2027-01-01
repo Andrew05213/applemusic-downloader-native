@@ -29,6 +29,18 @@ async function install(page,overrides={}){
  await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
 }
 
+test('installed x64 upgrade check reads the restored controls without repairing lost preferences',async({page})=>{
+ const {upgradeAppearance}=require('../test/native/native-electron-live.cjs');
+ await install(page);
+ expect(await upgradeAppearance(page,true)).toBe('seeded');
+ await page.evaluate(()=>localStorage.setItem('native-v2-download-defaults',JSON.stringify({quality:'flac',existing:'fail'})));
+ await page.reload();
+ expect(await upgradeAppearance(page,false)).toBe('restored');
+ await page.evaluate(()=>localStorage.removeItem('native-v2-accent'));
+ await expect(upgradeAppearance(page,false)).rejects.toThrow();
+ expect(await page.evaluate(()=>localStorage.getItem('native-v2-accent'))).toBeNull();
+});
+
 test('beta.3 x64 preferences survive startup and a WoA migration hint without rewriting download defaults',async({page})=>{
  const saved={
    'native-v2-theme':'light',

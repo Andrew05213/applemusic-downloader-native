@@ -79,7 +79,7 @@ test('only a manual main run can request a new draft and collisions or a moved m
 test('all offline gates precede aggregation and the only write job is opt-in',()=>{
   const workflow=file=>require('js-yaml').load(fs.readFileSync(path.join(ROOT,'.github/workflows',file),'utf8'));
   const preview=workflow('preview-arm64.yml'), release=workflow('release-dual.yml');
-  for(const id of ['woa-whpx-probe','woa-recovery','woa-stability','woa-history','woa-switch','woa-tcg','woa-x64-guest','installer','installer-x64']){
+  for(const id of ['woa-whpx-probe','woa-recovery','woa-stability','woa-history','woa-switch','woa-tcg','woa-x64-guest','woa-x64-upgrade','installer','installer-x64']){
     assert.ok(preview.jobs['dual-verify'].needs.includes(id));
     assert.ok(!preview.jobs[id]['continue-on-error']);
   }

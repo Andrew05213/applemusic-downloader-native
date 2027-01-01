@@ -222,7 +222,7 @@ function installedRuntime(directory, version, scratch, expected, arch = 'arm64')
 function switchDiagnostics(stdout) {
   try {
     const raw = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
-    const allowed = ['identity','control','login_window','startup_trace','profile','migration','updates'];
+    const allowed = ['identity','control','login_window','startup_trace','profile','appearance','migration','updates'];
     return {checkpoint: allowed.includes(raw.checkpoint) ? raw.checkpoint : 'unknown',
       runtime: require('../../electron/native-diagnostics').safeRuntime(raw.switchRuntime)};
   } catch { return {checkpoint: 'no_result'}; }
@@ -246,7 +246,7 @@ function x64ProfileEvidence(raw, version, test) {
     sessionState:raw.sessionState, guestRequired:false, guestReady:ready, realAccountsUsed:0, mediaRequestsAttempted:0};
 }
 function launch(directory, version, manifest, env, switchTest, arch = switchTest?.arch || 'arm64') {
-  const mode = switchTest ? ['--woa-switch'] : arch === 'amd64' ? [] : ['--woa-device'];
+  const mode = switchTest?.upgrade ? ['--woa-x64-upgrade'] : switchTest ? ['--woa-switch'] : arch === 'amd64' ? [] : ['--woa-device'];
   const child = command(process.execPath, [path.join(__dirname, 'native-electron-live.cjs'),
     path.join(directory, productName + '.exe'), manifest, '--packaged', '--startup-only', ...mode],
     {env, timeout: env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10' ? 2200000 : 240000});
@@ -262,7 +262,11 @@ function launch(directory, version, manifest, env, switchTest, arch = switchTest
     extra.updates=update;
   }
   if (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10') extra.soak=raw.soak;
-  if (switchTest?.arch === 'amd64') return {...x64ProfileEvidence(raw, version, switchTest),...extra};
+  if (switchTest?.upgrade) {
+    if (arch !== 'amd64' || raw.appearanceCheck !== switchTest.check) fail('x64_appearance_missing');
+    extra.appearanceCheck = raw.appearanceCheck;
+    extra.profileCheck = raw.profileCheck;
+  } else if (switchTest?.arch === 'amd64') return {...x64ProfileEvidence(raw, version, switchTest),...extra};
   const summary = packagedEvidence(raw, version, arch);
   if (switchTest && raw.profileCheck !== switchTest.check) fail('profile_check_missing');
   return {...summary, ...extra, acceleratorFallback: checkedFallback(raw)};
@@ -457,4 +461,4 @@ if (require.main === module) {
   catch (error) { console.error(reason(error) + '\n' + usage); process.exitCode = 1; }
 }
 module.exports = {packages, hostedContext, ciPackages, preflight, ownsInstall, acceleratorResults, lifecycle, outcome, offlineEnvironment,
-  inventory, install, installedRuntime, launch, removeInstalled, reason, checkTools, accelerators, profileGuard, switchDiagnostics, x64ProfileEvidence, checkedFallback};
+  inventory, install, assertOwned, installedRuntime, launch, removeInstalled, reason, checkTools, accelerators, profileGuard, switchDiagnostics, x64ProfileEvidence, checkedFallback};

@@ -125,7 +125,12 @@ function profileGuard(profile, scratch, historical) {
       // Only the disk of the just-booted guest is allowed to change contents.
       if (previous && (previous.id !== id || previous.size !== bytes.length ||
           (arch !== booted && previous.sha !== sha))) fail('switch_disk_changed');
-      disks.set(arch, {id, sha, size: bytes.length});
+      // The historical disk is mounted read/write by both versions only in
+      // a same-architecture upgrade. Require a new ext4 mount, not just a
+      // surviving filename or a newly initialized copy of the template.
+      const mounts = legacy ? bytes.readUInt16LE(0x434) : undefined;
+      if (legacy && booted === arch && previous && mounts <= previous.mounts) fail('legacy_disk_not_reused');
+      disks.set(arch, {id, sha, size: bytes.length, mounts});
     }
     if (!jobsID && !booted) return;
     const id = identity(jobs);
@@ -134,6 +139,7 @@ function profileGuard(profile, scratch, historical) {
     if (preferences && preferences !== prefs) fail('switch_preferences_changed');
     jobsID = id;
     preferences = prefs;
+    return disks.get('amd64')?.mounts;
   };
 }
 
@@ -205,11 +211,18 @@ function roundTrip(packages, work, profile, report, ops = device) {
     taskHistoryPreserved:true, downloadSettingsPreserved:true});
 }
 
-function nativeContext(env) {
+function nativeContext(env, upgrade = false) {
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
-      env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'X64' || env.GITHUB_JOB !== 'woa-x64-guest' ||
+      env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'X64' || env.GITHUB_JOB !== (upgrade ? 'woa-x64-upgrade' : 'woa-x64-guest') ||
       !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) || !digest(env.WOA_AMD64_PROOF)) fail('x64_context_invalid');
-  return {commit: env.GITHUB_SHA, proofs: {amd64: env.WOA_AMD64_PROOF}};
+  const result = {commit: env.GITHUB_SHA, proofs: {amd64: env.WOA_AMD64_PROOF}};
+  if (upgrade) {
+    if (env.WOA_HISTORY_VERSION !== '1.1.0-beta.3' || !require('semver').lt(env.WOA_HISTORY_VERSION, VERSION)) {
+      fail('x64_upgrade_version_invalid');
+    }
+    result.sourceVersion = env.WOA_HISTORY_VERSION;
+  }
+  return result;
 }
 
 function nativeGuest(pkg, work, report, ops = device) {
@@ -240,14 +253,75 @@ function nativeGuest(pkg, work, report, ops = device) {
   }
 }
 
+// Keep the original registration and default profile through the second
+// NSIS invocation. Only the final owned installation may be uninstalled.
+function nativeUpgrade(source, target, work, profile, report, ops = device) {
+  if (source.arch !== 'amd64' || target.arch !== 'amd64' || source.version !== report.sourceVersion ||
+      source.sha256 !== history.pin(report.sourceVersion).sha256 || target.version !== VERSION ||
+      source.sha256 === target.sha256) fail('x64_upgrade_pair_invalid');
+  const directory = path.join(work, 'installed');
+  const scratch = path.join(work, 'scratch');
+  fs.mkdirSync(scratch);
+  const check = profileGuard(profile, scratch, true);
+  report.steps = [];
+  let installed;
+  try {
+    for (const pkg of [source, target]) {
+      const legacy = pkg === source;
+      const expected = legacy ? 'seeded' : 'restored';
+      const step = {version:pkg.version, arch:'amd64', action:legacy ? 'install' : 'upgrade'};
+      report.steps.push(step);
+      report.stage = step.action;
+      if (!legacy) ops.assertOwned(directory, source.version);
+      check();
+      ops.install(pkg, directory);
+      installed = pkg;
+      report.uninstall = 'pending';
+      report.stage = 'verify';
+      check(); // Before startup even the old disk's entire SHA-256 must still match.
+      const manifest = legacy
+        ? (ops.historicalRuntime || history.installedRuntime)(directory, scratch, source.version)
+        : ops.installedRuntime(directory, VERSION, scratch, target.expected, 'amd64');
+      report.stage = 'launch';
+      const env = {...device.offlineEnvironment(scratch), WOA_CHECK:expected};
+      const launch = ops.launch(directory, pkg.version, manifest, env,
+        {arch:'amd64', upgrade:true, legacy, check:expected, step});
+      step.launch = {...verifiedSmoke(launch, 'amd64'), acceleratorFallback:device.checkedFallback(launch)};
+      if (launch.profileCheck !== expected || launch.appearanceCheck !== expected) fail('x64_preferences_missing');
+      step.launch.machineSource = legacy ? 'pinned-x64-bundle' : 'runtime';
+      step.profile = expected;
+      step.appearance = expected;
+      report.stage = 'profile';
+      step.legacyDiskMounts = check('amd64');
+      if (!step.legacyDiskMounts) fail('legacy_disk_not_mounted');
+    }
+  } finally {
+    if (installed) {
+      try {
+        ops.removeInstalled(directory, installed.version);
+        report.uninstall = 'removed';
+      } catch (error) {
+        report.cleanupFailure = device.reason(error);
+        throw error;
+      }
+    }
+  }
+  report.stage = 'after_uninstall';
+  check();
+  Object.assign(report, {upgrade:'passed', legacyDiskPreserved:true, legacyDiskReused:true,
+    profilePreserved:true, taskHistoryPreserved:true, downloadSettingsPreserved:true, appearancePreserved:true});
+}
+
 function main() {
   const jobs = {
     '--run': {name:'woa-switch', mode:'ci-switch', context},
     '--history': {name:'woa-history', mode:'ci-history', context:historyContext},
+    '--x64-upgrade': {name:'woa-x64-upgrade', mode:'ci-x64-upgrade', context:env=>nativeContext(env, true)},
     '--native-x64': {name:'woa-x64-guest', mode:'ci-x64-guest', context:nativeContext},
   };
   const flag = process.argv[2];
-  const native = flag === '--native-x64';
+  const upgrade = flag === '--x64-upgrade';
+  const native = upgrade || flag === '--native-x64';
   const historical = flag === '--history';
   if (process.argv.length !== 3 || !Object.hasOwn(jobs, flag) || process.platform !== 'win32' ||
       process.arch !== (native ? 'x64' : 'arm64')) fail('hosted_windows_required');
@@ -271,7 +345,11 @@ function main() {
     const work = path.join(ROOT, '.artifacts', name + '-work');
     fs.mkdirSync(work);
     device.preflight(device.inventory(), hostArch);
-    if (native) {
+    if (upgrade) {
+      const source = history.installer(path.join(input, 'legacy-x64'), report.sourceVersion);
+      report.installers.source = source.sha256;
+      nativeUpgrade(source, packages.amd64, work, path.join(process.env.APPDATA, 'AppleMusicDownloader-v2-test'), report);
+    } else if (native) {
       nativeGuest(packages.amd64, work, report);
     } else {
       if (packages.amd64.sha256 === packages.arm64.sha256) fail('switch_packages_identical');
@@ -296,4 +374,4 @@ if (require.main === module) {
   try { process.exitCode = main(); }
   catch (error) { console.error(device.reason(error)); process.exitCode = 1; }
 }
-module.exports = {context, historyContext, readPackage, roundTrip, nativeContext, nativeGuest};
+module.exports = {context, historyContext, readPackage, roundTrip, nativeContext, nativeGuest, nativeUpgrade};

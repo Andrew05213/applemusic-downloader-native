@@ -127,6 +127,15 @@ Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64
 
 查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，两份重装报告和原生 x64 报告均保留 7 天，均应为 `passed`。每份重装报告应有 3 次安装、资料检查和卸载，且 `profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该矩阵覆盖同版本两种架构的新盘。WHPX 和故障回退留给实机。
 
+### x64 beta.3 直接覆盖升级到新版 x64
+
+Beta Preview 的必过任务 `woa-x64-upgrade` 仅在干净的 GitHub 托管 `windows-2025` x64 运行器上执行。准备阶段下载 [公开 x64 beta.3](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.3) 及其校验文件，复用历史迁移的固定摘要。新版来自同一次运行的 `installer-x64`，必须通过提交、版本、架构、安装器和审计证据校验，且版本高于 beta.3。
+
+1. 离线安装旧版并启动隔离的 Guest。使用临时 Windows 用户的默认资料目录，保存语言、并发数、音质、同名文件策略、浅色、冰蓝、收起侧栏和关闭动态封面。旧版退出后，在其 SQLite 数据库中写入一条合成的已完成任务和自定义下载目录。
+2. 确认旧版仍注册在原目录，直接运行新版安装器，中间不单独卸载。新版首次启动前检查资料标记、数据库文件标识、任务与设置，并要求旧 `data.img` 的文件标识、大小、ext4 UUID 和完整摘要不变。
+3. 新版启动后从服务和界面读回原值，检查原生 x64 不显示 ARM64 迁移提示。两个版本的 Guest 都必须达到 `ready` 和 `needs_login`。beta.3 未提供 Guest 架构字段，架构依据已校验的 QEMU 清单，新版使用运行时报告。旧盘的 ext4 挂载计数必须增加，不能另建架构专用盘。
+4. 最后卸载新版，再核对资料、数据库和旧盘。只上传保留 7 天的 `native-woa-x64-upgrade-evidence/woa-x64-upgrade-report.json`。检查 `steps` 依次为 `install` 和 `upgrade`，`legacyDiskMounts` 递增，`profile` 和 `appearance` 从 `seeded` 变为 `restored`。成功时 `passed`、`legacyDiskPreserved`、`legacyDiskReused`、`profilePreserved`、`taskHistoryPreserved`、`downloadSettingsPreserved` 和 `appearancePreserved` 均为 `true`，`uninstall` 为 `removed`。失败时查看 `stage`、`failure` 和最后一步的 `diagnostics`。
+
 ### 历史 x64 正式版迁移到 ARM64
 
 Beta Preview 的矩阵任务 `woa-history` 在全新的 `windows-11-arm` 上运行。准备阶段从 [v1.0.5 正式发布页](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5) 获取 `AppleMusicDownloader-1.0.5-Setup.exe` 和同名 `.sha256`，并按本次构建的产物 ID 和证据摘要获取 ARM64 完整包。旧版安装器的 SHA-256 固定为 `25c5d9b2812bf5103328042246dc233eb00a58dc5304b67b1ab19f5891b921dd`。附件缺失或摘要不符会使任务失败，不能用现编的 x64 包替代。

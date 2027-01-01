@@ -129,8 +129,8 @@ test('ARM64 beta preview workflow is branch-scoped, least privilege and uploads 
   assert.match(workflow, /cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|workflow_run:|branches: \[(?:main|master)\]/);
   assert.match(workflow, /permissions:\r?\n  contents: read/);
-  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'ubuntu-24.04', 'windows-2025', 'windows-11-arm', 'windows-2025', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'ubuntu-24.04']);
-  for (const job of ['verify', 'verify-arm64', 'guest', 'guest-x64', 'installer', 'installer-x64', 'woa-x64-guest', 'woa-history', 'woa-switch', 'woa-tcg']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
+  assert.deepEqual([...workflow.matchAll(/runs-on:\s+(\S+)/g)].map(match => match[1]), ['ubuntu-24.04', 'ubuntu-24.04', 'windows-2025', 'windows-11-arm', 'windows-2025', 'windows-11-arm', 'windows-2025', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'windows-11-arm', 'ubuntu-24.04']);
+  for (const job of ['verify', 'verify-arm64', 'guest', 'guest-x64', 'installer', 'installer-x64', 'woa-x64-guest', 'woa-x64-upgrade', 'woa-history', 'woa-switch', 'woa-tcg']) assert.match(workflow, new RegExp('^  ' + job + ':', 'm'));
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify\.yml/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/verify-arm64\.yml/);
   assert.match(workflow, /needs: \[verify, verify-arm64, guest\]/);

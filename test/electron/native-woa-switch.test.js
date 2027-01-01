@@ -8,7 +8,7 @@ const {DatabaseSync} = require('node:sqlite');
 const {ROOT, hash} = require('../../electron/native-package');
 const {VERSION} = require('../../electron/native-version');
 const history = require('../native/woa-history.cjs');
-const {context, historyContext, readPackage, roundTrip, nativeContext, nativeGuest} = require('../native/woa-switch.cjs');
+const {context, historyContext, readPackage, roundTrip, nativeContext, nativeGuest, nativeUpgrade} = require('../native/woa-switch.cjs');
 const {isolatedRuntime} = require('../../electron/native-cloud-arm64-preview');
 const {makeManifest} = require('../../electron/build-native-runtime');
 const env = {GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted', RUNNER_OS:'Windows',
@@ -176,6 +176,13 @@ test('x64 isolated runtime is opt-in and rejects substituted files', t => {
   assert.throws(() => isolatedRuntime(root,path.join(root,'other'),hash(file),'amd64'), /payload_changed/);
 });
 
+function createHistoryDatabase(sql) {
+  sql("CREATE TABLE jobs(id PRIMARY KEY,url,quality,existing_policy,status,created_at,updated_at,finished_at,output_directory,deleted_at);" +
+    "CREATE TABLE service_settings(key PRIMARY KEY,value);" +
+    "INSERT INTO service_settings VALUES('native_download_directory','initial'),('download_concurrency','2')," +
+    `('downloadPreferences.v1','{"language":"fr-CA"}');`);
+}
+
 function run(t, first, issue, historical = false, sourceVersion = history.version) {
   const work = temporary(t);
   const profile = path.join(work,'profile');
@@ -230,10 +237,7 @@ function run(t, first, issue, historical = false, sourceVersion = history.versio
         if (issue==='legacyName') fs.renameSync(disk(arch),path.join(data,'runtime','data-amd64.img'));
       }
       if (!fs.existsSync(jobs)) {
-        sql("CREATE TABLE jobs(id PRIMARY KEY,url,quality,existing_policy,status,created_at,updated_at,finished_at,output_directory,deleted_at);" +
-          "CREATE TABLE service_settings(key PRIMARY KEY,value);" +
-          "INSERT INTO service_settings VALUES('native_download_directory','initial'),('download_concurrency','2')," +
-          `('downloadPreferences.v1','{"language":"fr-CA"}');`);
+        createHistoryDatabase(sql);
       }
       if (report.steps.length===2) {
         if (issue==='foreign') fs.writeFileSync(disk(first),Buffer.of(9),{flag:'r+'});
@@ -474,5 +478,166 @@ test('existing profiles and unowned installations are left alone, every other fa
     if (issue==='existing'||issue==='ownership') assert.deepEqual(calls,[]);
     else assert.match(calls.at(-1),/^uninstall /);
     if (issue==='residual') assert.equal(report.cleanupFailure,'woa_uninstall_residual');
+  }
+});
+
+const beta3 = '1.1.0-beta.3';
+
+test('native x64 in-place upgrade is gated on beta.3 and the same-run installer, exporting only a report',()=>{
+  const workflow = require('js-yaml').load(fs.readFileSync(path.join(ROOT,'.github/workflows/preview-arm64.yml'),'utf8'));
+  const job = workflow.jobs['woa-x64-upgrade'];
+  assert.equal(job.needs,'installer-x64');
+  assert.equal(job['runs-on'],'windows-2025');
+  assert.equal(job.env.WOA_HISTORY_VERSION,beta3);
+  assert.doesNotMatch(JSON.stringify(job),/continue-on-error|GH_TOKEN|secrets\.|CloudRelease|--ci-tcg/);
+  const input = job.steps.find(s=>s.uses?.startsWith('actions/download-artifact@'));
+  assert.equal(input.with['artifact-ids'],'${{ needs.installer-x64.outputs.preview_id }}');
+  assert.equal(input.with.path,'.artifacts/woa-switch/amd64');
+  const stage = job.steps.find(s=>s.run?.includes('curl.exe'));
+  assert.deepEqual(stage,workflow.jobs['woa-history'].steps.find(s=>s.run?.includes('curl.exe')));
+  const run = job.steps.find(s=>s.id==='x64-upgrade');
+  assert.ok(job.steps.indexOf(stage)>job.steps.indexOf(input) && job.steps.indexOf(stage)<job.steps.indexOf(run));
+  assert.equal(run.env.WOA_AMD64_PROOF,'${{ needs.installer-x64.outputs.proof_sha256 }}');
+  assert.equal(run.run,'./electron/native-ci-windows.ps1 -WoAX64Upgrade');
+  assert.match(fs.readFileSync(path.join(ROOT,'electron/native-ci-windows.ps1'),'utf8'),
+    /if \(\$WoAX64Upgrade\) \{\s+& node test\/native\/woa-switch\.cjs --x64-upgrade/);
+  const uploads = job.steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(uploads.length,1);
+  assert.equal(uploads[0].with.name,'native-woa-x64-upgrade-evidence');
+  assert.equal(uploads[0].with.path,'.artifacts/woa-x64-upgrade-report.json');
+  assert.equal(uploads[0].with['retention-days'],7);
+  assert.equal(uploads[0].with['if-no-files-found'],'error');
+  const valid = {...env,GITHUB_JOB:'woa-x64-upgrade',RUNNER_ARCH:'X64',WOA_HISTORY_VERSION:beta3};
+  assert.deepEqual(nativeContext(valid,true),{sourceVersion:beta3,commit:env.GITHUB_SHA,proofs:{amd64:env.WOA_AMD64_PROOF}});
+  assert.throws(()=>nativeContext(valid),/x64_context_invalid/);
+  for(const change of [{GITHUB_JOB:'woa-x64-guest'},{RUNNER_ARCH:'ARM64'},{RUNNER_ENVIRONMENT:'self-hosted'},
+    {WOA_HISTORY_VERSION:history.version},{WOA_HISTORY_VERSION:VERSION},{WOA_AMD64_PROOF:''},{GITHUB_SHA:'main'}]){
+    assert.throws(()=>nativeContext({...valid,...change},true),/x64_context_invalid|x64_upgrade_version_invalid/);
+  }
+});
+
+test('beta.3 must boot the verified x64 bundle even though its API predates guestMachine',()=>{
+  const {beta3StartupState,offlineStartupState} = require('../native/native-electron-live.cjs');
+  const runtime = {phase:'ready',sessionVerified:false,accelerator:'whpx'};
+  const state = {native:true,runtime,session:{state:'needs_login'}};
+  const bundle = {qemu:'qemu/qemu-system-x86_64.exe'};
+  assert.equal(beta3StartupState(state,bundle).guestMachine,'x86_64');
+  assert.throws(()=>offlineStartupState(state,'amd64'));
+  assert.throws(()=>beta3StartupState(state,{qemu:'qemu/qemu-system-aarch64.exe'}));
+  for(const change of [{phase:'failed'},{sessionVerified:true},{guestMachine:'aarch64'}]){
+    assert.throws(()=>beta3StartupState({...state,runtime:{...runtime,...change}},bundle));
+  }
+});
+
+function upgradeFixture(t,issue){
+  const work=temporary(t), profile=path.join(work,'profile'), data=path.join(profile,'native-v2');
+  const disk=path.join(data,'runtime','data.img'), jobs=path.join(data,'jobs.db');
+  const source={version:beta3,arch:'amd64',sha256:history.pin(beta3).sha256};
+  const target={version:VERSION,arch:'amd64',sha256:'d'.repeat(64),expected:{}};
+  const calls=[], report={sourceVersion:beta3};
+  let registered;
+  function sql(query){
+    const db=new DatabaseSync(jobs);
+    try{db.exec(query);}finally{db.close();}
+  }
+  const ops={
+    install(pkg,dir){
+      assert.equal(dir,path.join(work,'installed'));
+      assert.equal(registered,pkg===source?undefined:beta3);
+      registered=pkg.version;
+      calls.push('install '+registered);
+      if(pkg===source)return;
+      if(issue==='overwrite')fs.writeFileSync(disk,Buffer.of(1),{flag:'r+'});
+      if(issue==='replace'){
+        fs.renameSync(disk,disk+'.old');
+        fs.copyFileSync(disk+'.old',disk);
+      }
+      if(issue==='new-disk')fs.writeFileSync(path.join(data,'runtime','data-amd64.img'),'bad');
+      if(issue==='marker')fs.writeFileSync(path.join(profile,'.native-fixture'),'changed');
+      if(issue==='task')sql('DELETE FROM jobs');
+      if(issue==='directory')sql("UPDATE service_settings SET value='bad' WHERE key='native_download_directory'");
+      if(issue==='prefs')sql("UPDATE service_settings SET value='1' WHERE key='download_concurrency'");
+    },
+    assertOwned(dir,version){
+      assert.equal(dir,path.join(work,'installed'));
+      assert.equal(version,beta3);
+      assert.equal(registered,version);
+      calls.push('owned');
+      if(issue==='ownership')throw Error('woa_installation_ownership_unconfirmed');
+    },
+    historicalRuntime(dir,scratch,version){
+      assert.equal(version,beta3);
+      return path.join(scratch,version);
+    },
+    installedRuntime(dir,version,scratch,expected,arch){
+      assert.equal(version,VERSION);
+      assert.equal(arch,'amd64');
+      assert.equal(expected,target.expected);
+      return path.join(scratch,version);
+    },
+    launch(dir,version,manifest,options,test){
+      assert.equal(registered,version);
+      assert.equal(manifest,path.join(options.TEMP,version));
+      assert.equal(options.GOPROXY,'off');
+      assert.equal(test.upgrade,true);
+      assert.equal(test.legacy,version===beta3);
+      assert.equal(options.WOA_CHECK,test.legacy?'seeded':'restored');
+      calls.push('launch '+version);
+      if(test.legacy){
+        fs.mkdirSync(path.dirname(disk),{recursive:true});
+        const bytes=Buffer.alloc(2048);
+        bytes.writeUInt16LE(1,0x434);
+        bytes.writeUInt16LE(0xef53,0x438);
+        bytes.write('AMDLV2',0x478);
+        bytes.write('5d3be52649264d35b4f52b8ec0784c01',0x468,'hex');
+        fs.writeFileSync(disk,bytes);
+        fs.truncateSync(disk,67108864);
+        createHistoryDatabase(sql);
+      }else if(issue!=='unused'){
+        const fd=fs.openSync(disk,'r+');
+        try{fs.writeSync(fd,Buffer.of(2,0),0,2,0x434);}finally{fs.closeSync(fd);}
+      }
+      const result={...smoke('amd64'),profileCheck:test.check,appearanceCheck:test.check};
+      if(issue==='legacy-failed' && test.legacy)result.runtimePhase='failed';
+      if(issue==='wrong-guest' && !test.legacy)result.guestMachine='aarch64';
+      if(issue==='appearance' && !test.legacy)delete result.appearanceCheck;
+      if(issue==='reseed' && !test.legacy)result.profileCheck='seeded';
+      return result;
+    },
+    removeInstalled(dir,version){
+      assert.equal(registered,version);
+      calls.push('uninstall '+version);
+      if(issue==='cleanup')throw Error('woa_uninstall_residual');
+      if(issue==='last')sql('DELETE FROM jobs');
+    }
+  };
+  return {calls,report,invoke:()=>nativeUpgrade(source,target,work,profile,report,ops)};
+}
+
+test('beta.3 is overwritten in the same directory without intermediate uninstall, then both storage layers are rechecked',t=>{
+  const {invoke,calls,report}=upgradeFixture(t);
+  invoke();
+  assert.deepEqual(calls,['install '+beta3,'launch '+beta3,'owned','install '+VERSION,'launch '+VERSION,'uninstall '+VERSION]);
+  assert.deepEqual(report.steps.map(step=>step.appearance),['seeded','restored']);
+  assert.equal(report.uninstall,'removed');
+  for(const field of ['profilePreserved','legacyDiskPreserved','legacyDiskReused','taskHistoryPreserved','downloadSettingsPreserved','appearancePreserved']){
+    assert.equal(report[field],true,field);
+  }
+  assert.doesNotMatch(JSON.stringify(report),/woa-history|fr-CA|downloads|native-v2/);
+});
+
+test('x64 upgrade fails closed on loss, replacement, unused legacy disk, re-seeding and failed boots',t=>{
+  for(const [issue,reason] of Object.entries({
+    ownership:/ownership_unconfirmed/, overwrite:/disk_changed/, replace:/disk_changed/, 'new-disk':/unexpected_disk/,
+    unused:/legacy_disk_not_reused/, marker:/marker_lost/, task:/data_lost/, prefs:/data_lost/, directory:/data_lost/,
+    appearance:/preferences_missing/, reseed:/preferences_missing/, 'legacy-failed':/smoke_failed/,
+    'wrong-guest':/smoke_failed/, last:/data_lost/, cleanup:/uninstall_residual/
+  })){
+    const {invoke,report,calls}=upgradeFixture(t,issue);
+    assert.throws(invoke,reason,issue);
+    assert.equal(report.upgrade,undefined);
+    assert.equal(calls.filter(c=>c.startsWith('uninstall ')).length,1);
+    if(issue==='ownership'||issue==='legacy-failed')assert.ok(!calls.includes('install '+VERSION));
+    if(issue==='cleanup')assert.equal(report.cleanupFailure,'woa_uninstall_residual');
   }
 });

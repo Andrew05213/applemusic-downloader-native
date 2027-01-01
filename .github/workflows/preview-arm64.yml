@@ -268,7 +268,8 @@ jobs:
           artifact-ids: ${{ needs.installer.outputs.preview_id }}
           path: .artifacts/woa-switch/arm64
           merge-multiple: true
-      - name: Stage the public x64 release and checksum before offline acceptance
+      - &stage-historical-x64
+        name: Stage the public x64 release and checksum before offline acceptance
         shell: pwsh
         run: |
           $dir = New-Item -ItemType Directory -Path '.artifacts/woa-switch/legacy-x64'
@@ -291,6 +292,47 @@ jobs:
         with:
           name: ${{ matrix.report }}
           path: .artifacts/woa-history-report.json
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true
+
+  woa-x64-upgrade:
+    name: Upgrade released x64 beta.3 in place on native Windows x64 (offline)
+    needs: installer-x64
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      WOA_HISTORY_VERSION: '1.1.0-beta.3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Prepare the test harness without downloading a separate Electron runtime
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.installer-x64.outputs.preview_id }}
+          path: .artifacts/woa-switch/amd64
+          merge-multiple: true
+      - *stage-historical-x64
+      - name: Install beta.3, upgrade in place, verify the original profile and uninstall
+        id: x64-upgrade
+        shell: powershell
+        env:
+          WOA_AMD64_PROOF: ${{ needs.installer-x64.outputs.proof_sha256 }}
+        run: ./electron/native-ci-windows.ps1 -WoAX64Upgrade
+      - name: Upload only the x64 in-place upgrade report
+        if: ${{ !cancelled() && (steps.x64-upgrade.outcome == 'success' || steps.x64-upgrade.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-woa-x64-upgrade-evidence
+          path: .artifacts/woa-x64-upgrade-report.json
           retention-days: 7
           if-no-files-found: error
           include-hidden-files: true
@@ -512,7 +554,7 @@ jobs:
           include-hidden-files: true
 
   dual-verify:
-    needs: [installer, installer-x64, woa-x64-guest, woa-switch, woa-history, woa-tcg, woa-whpx-probe, woa-recovery, woa-stability]
+    needs: [installer, installer-x64, woa-x64-guest, woa-x64-upgrade, woa-switch, woa-history, woa-tcg, woa-whpx-probe, woa-recovery, woa-stability]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
