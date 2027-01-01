@@ -66,12 +66,20 @@ final class SettingsTests: XCTestCase {
     }
 
     func testUpdateChannel() throws {
-        let items = [AppVersion.Release(tag_name: "v1.0.6", draft: false, prerelease: false),
-                     AppVersion.Release(tag_name: "v1.1.0-beta.2", draft: false, prerelease: true),
-                     AppVersion.Release(tag_name: "v5.0.0", draft: true, prerelease: false),
-                     AppVersion.Release(tag_name: "v8.0.0/redirect", draft: false, prerelease: false)]
+        func release(_ version: String, beta: Bool = false, draft: Bool = false) -> AppVersion.Release {
+            let name = AppVersion.installer(version)
+            return .init(assets: [.init(name: name), .init(name: name + ".sha256")],
+                         tag_name: "v" + version, draft: draft, prerelease: beta)
+        }
+        let items = [release("1.0.6"), release("1.1.0-beta.2", beta: true),
+                     release("5.0.0", draft: true), release("8.0.0/redirect"),
+                     release("3.1.0-beta.1"), release("3.2.0", beta: true)]
         XCTAssertEqual(try AppVersion.newest(items, current: "1.0.5"), "1.0.6")
         XCTAssertEqual(try AppVersion.newest(items, current: "1.0.5-beta.1"), "1.1.0-beta.2")
         XCTAssertNil(try AppVersion.newest(items, current: "1.0.6"))
+        XCTAssertEqual(try AppVersion.newest(items + [release("1.1.0")], current: "1.1.0-beta.2"), "1.1.0")
+        XCTAssertEqual(try AppVersion.newest(items + [release("1.1.0-beta.10", beta: true)],
+                                             current: "1.1.0-beta.9"), "1.1.0-beta.10")
+        XCTAssertThrowsError(try AppVersion.newest(items, current: "1.1.0-beta.0"))
     }
 }

@@ -10,6 +10,7 @@ mkdir -p "$work"
 mkdir "$work/arm-guest"
 tar -C "$work/arm-guest" -xzf "$archive"
 python3 scripts/mac-trial/runtime-tools.py --output "$work/tools"
+python3 macos/SwiftPrototype/signing.py tools "$work/tools"
 node scripts/mac-trial/stage.cjs
 res="$work/resources"
 cp LICENSE NOTICE NATIVE-LOCAL-NOTICE.md "$res/"

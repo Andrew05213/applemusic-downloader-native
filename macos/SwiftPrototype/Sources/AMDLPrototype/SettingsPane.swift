@@ -113,7 +113,7 @@ struct SettingsPane: View {
                         set: { settings.draft.preferences.folderFormat = $0.isEmpty ? nil : $0 }), folder: true)
                 case .cache: CacheControls()
                 case .account: account
-                case .about: AboutControls()
+                case .about: AboutControls(preview: settings.updatePreview)
                 }
             }
             .id(settings.page)

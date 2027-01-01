@@ -29,7 +29,33 @@ final class ClientProfile {
             Darwin.close(fd)
             throw ProbeError("另一个 SwiftUI 窗口正在使用此资料库")
         }
-        lockFD = fd
+        do {
+            try Self.checkVersion(in: root, current: AppVersion.current)
+            lockFD = fd
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
+    }
+
+    // Called under client.lock, before either the library or service can write.
+    static func checkVersion(in root: URL, current: String) throws {
+        let marker = root.appendingPathComponent("profile-version")
+        guard let next = AppVersion.parse(current) else { throw ProbeError("应用版本无效") }
+        do {
+            let info = try FileManager.default.attributesOfItem(atPath: marker.path)
+            guard info[.type] as? FileAttributeType == .typeRegular,
+                  let bytes = info[.size] as? NSNumber, bytes.intValue <= 64,
+                  let previous = String(data: try Data(contentsOf: marker), encoding: .utf8),
+                  let saved = AppVersion.parse(previous) else { throw ProbeError("资料库版本记录无效") }
+            guard !next.lexicographicallyPrecedes(saved) else {
+                throw ProbeError("此资料库已由 \(previous) 使用，请安装该版本或更新版本。")
+            }
+            if saved == next { return }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // First launch, including migration from a version without a marker.
+        }
+        try Data(current.utf8).write(to: marker, options: .atomic)
     }
 
     func discardTemporary() {

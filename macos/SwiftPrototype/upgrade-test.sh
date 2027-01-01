@@ -15,4 +15,7 @@ cp "$current/Tests/AMDLPrototypeTests/UpgradeTests.swift" "$old/Tests/AMDLProtot
 AMDL_WRITE_BASELINE="$stage/profile" swift test --package-path "$old" --filter UpgradeTests.testPreviousProfile
 test -s "$stage/profile/library.json"
 test -s "$stage/profile/downloadPlan.v1"
+oldbin="$(swift build --package-path "$old" --show-bin-path)/AMDLPrototype"
+test -x "$oldbin"
+echo "AMDL_OLD_BINARY=$oldbin" >> "$GITHUB_ENV"
 echo "AMDL_READ_BASELINE=$stage/profile" >> "$GITHUB_ENV"

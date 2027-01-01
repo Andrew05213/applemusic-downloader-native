@@ -48,11 +48,49 @@ final class DesktopPolishTests: XCTestCase {
         XCTAssertNil(removed)
     }
 
-    func testMacUpdateAssets() {
-        XCTAssertTrue(AppVersion.Asset(name: "AMDL-1.1.0-macOS-arm64.dmg").matches)
-        for name in ["AMDL-win64.exe","AMDL-macOS-x64.dmg","AMDL-macOS-arm64-guest.dmg",
-                     "AMDL-macOS-arm64-trial.dmg","AMDL-macOS-arm64.dmg.sha256"] {
-            XCTAssertFalse(AppVersion.Asset(name: name).matches)
+    func testProfileUpgradeAndDowngrade() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = root.appendingPathComponent("profile-version")
+        for version in ["1.0.5", "1.1.0-beta.2", "1.1.0-beta.10", "1.1.0", "1.1.0"] {
+            try ClientProfile.checkVersion(in: root, current: version)
+            XCTAssertEqual(try Data(contentsOf: marker), Data(version.utf8))
         }
+        for version in ["1.1.0-beta.11", "1.0.5"] {
+            XCTAssertThrowsError(try ClientProfile.checkVersion(in: root, current: version))
+            XCTAssertEqual(try Data(contentsOf: marker), Data("1.1.0".utf8))
+        }
+        try Data("invalid".utf8).write(to: marker)
+        XCTAssertThrowsError(try ClientProfile.checkVersion(in: root, current: "1.2.0"))
+        XCTAssertEqual(try Data(contentsOf: marker), Data("invalid".utf8))
+    }
+
+    func testProfileLockReleasedAfterDowngradeRefusal() throws {
+        let profile = ClientProfile(temporary: true)
+        try FileManager.default.createDirectory(at: profile.root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: profile.root) }
+        let marker = profile.root.appendingPathComponent("profile-version")
+        try Data("999.0.0".utf8).write(to: marker)
+        XCTAssertThrowsError(try profile.acquire())
+        try Data("1.0.5".utf8).write(to: marker)
+        try profile.acquire()
+        XCTAssertEqual(try Data(contentsOf: marker), Data(AppVersion.current.utf8))
+        profile.discardTemporary()
+    }
+
+    func testMacUpdateAssets() throws {
+        let name = "AppleMusicDownloader-1.1.0-macOS-arm64.dmg"
+        let sum = name + ".sha256"
+        func release(_ files: [String]) -> AppVersion.Release {
+            .init(assets: files.map { .init(name: $0) }, tag_name: "v1.1.0", draft: false, prerelease: false)
+        }
+        let wrongVersion = AppVersion.installer("1.1.1")
+        for files: [String] in [[], [name], [sum], [name, name, sum], [name, sum, sum],
+                      [wrongVersion, wrongVersion + ".sha256"], [name, wrongVersion + ".sha256"],
+                      ["AppleMusicDownloader-1.1.0-macOS-x64.dmg", sum], ["trial-" + name, sum]] {
+            XCTAssertThrowsError(try AppVersion.newest([release(files)], current: "1.0.5"))
+        }
+        XCTAssertEqual(try AppVersion.newest([release([sum, "win.exe", name])], current: "1.0.5"), "1.1.0")
     }
 }

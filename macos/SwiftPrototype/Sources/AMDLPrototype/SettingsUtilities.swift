@@ -65,18 +65,23 @@ struct CacheControls: View {
 enum AppVersion {
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "AMDLVersion") as? String ?? "1.1.0-beta.2" }
     static let project = "Andrew05213/applemusic-downloader-native"
-    struct Asset: Decodable {
-        let name: String
-        var matches: Bool {
-            let lower = name.lowercased()
-            return lower.hasSuffix(".dmg") && lower.contains("macos-arm64") &&
-                !lower.contains("trial") && !lower.contains("guest") && !lower.contains("preview")
-        }
+    static func installer(_ version: String) -> String {
+        "AppleMusicDownloader-\(version)-macOS-arm64.dmg"
     }
+
+    struct Asset: Decodable { let name: String }
     struct Release: Decodable {
         var assets: [Asset]? = nil
         let tag_name: String
         let draft, prerelease: Bool
+
+        func containsPair(for version: String) -> Bool {
+            guard let assets else { return false }
+            let image = AppVersion.installer(version)
+            return [image, image + ".sha256"].allSatisfy { expected in
+                assets.filter { $0.name == expected }.count == 1
+            }
+        }
     }
 
     static func parse(_ text: String) -> [Int]? {
@@ -99,10 +104,11 @@ enum AppVersion {
         for release in releases where !release.draft && release.tag_name.hasPrefix("v") {
             let version = String(release.tag_name.dropFirst())
             guard let parts = parse(version), release.prerelease == (parts[3] != Int.max),
-                  !release.prerelease || local[3] != Int.max else { continue }
+                  !release.prerelease || local[3] != Int.max,
+                  release.containsPair(for: version) else { continue }
             if best == nil || best!.1.lexicographicallyPrecedes(parts) { best = (version, parts) }
         }
-        guard let best else { throw ProbeError("未找到适用版本") }
+        guard let best else { throw ProbeError("未找到带校验文件的 Apple Silicon 版本") }
         return local.lexicographicallyPrecedes(best.1) ? best.0 : nil
     }
 
@@ -119,12 +125,13 @@ enum AppVersion {
         if [403, 429].contains(http.statusCode) { throw ProbeError("请求过于频繁，请稍后重试") }
         guard http.statusCode == 200, data.count <= 8 << 20 else { throw ProbeError("暂时无法检查更新") }
         let decoder = JSONDecoder()
-        let releases = try decoder.decode([Release].self, from: data).filter { $0.assets?.contains(where: \.matches) == true }
+        let releases = try decoder.decode([Release].self, from: data)
         return try newest(releases, current: current)
     }
 }
 
 struct AboutControls: View {
+    let preview: String?
     @State private var result = ""
     @State private var available: String?
     @State private var checking = false
@@ -134,7 +141,7 @@ struct AboutControls: View {
                 AppMark(size: 62)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Apple Music Downloader Native").font(.system(size: 18, weight: .semibold))
-                    Text("macOS · Apple Silicon · \(AppVersion.current)").foregroundStyle(.secondary)
+                    Text("Apple Silicon · \(AppVersion.current) · \(AppVersion.current.contains("-beta.") ? "测试版" : "正式版")").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(checking ? "正在检查…" : "检查更新") {
@@ -148,16 +155,20 @@ struct AboutControls: View {
                             result = available.map { "发现新版本 \($0)" } ?? "已是最新版本"
                         } catch { result = (error as? ProbeError)?.message ?? "暂时无法检查更新" }
                     }
-                }.disabled(checking)
+                }.disabled(checking || preview != nil)
             }.padding(.vertical, 8)
-            if !result.isEmpty {
+            if !result.isEmpty || preview != nil {
                 HStack {
-                    Text(result)
+                    Text(preview.map { "发现新版本 \($0)（模拟）" } ?? result).fontWeight(.medium)
                     Spacer()
                     if let version = available,
                        let url = URL(string: "https://github.com/\(AppVersion.project)/releases/tag/v\(version)") {
                         Link("查看发布页", destination: url)
                     }
+                }
+                if let version = preview ?? available {
+                    Label(AppVersion.installer(version), systemImage: "externaldrive")
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

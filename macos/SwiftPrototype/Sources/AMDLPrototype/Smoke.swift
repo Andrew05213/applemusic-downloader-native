@@ -170,6 +170,15 @@ enum Smoke {
             store.page = page
             store.secondary = secondary
             try await Capture.save(name, in: folder)
+            if page == .about {
+                let image = AppVersion.installer("1.2.0")
+                let candidate = AppVersion.Release(assets: [.init(name: image), .init(name: image + ".sha256")],
+                                                   tag_name: "v1.2.0", draft: false, prerelease: false)
+                store.updatePreview = try AppVersion.newest([candidate], current: "1.1.0-beta.2")
+                defer { store.updatePreview = nil }
+                guard store.updatePreview == "1.2.0" else { throw ProbeError("模拟更新匹配失败") }
+                try await Capture.save("update-preview", in: folder)
+            }
             if page == .account {
                 store.showRuntime = true
                 try await Capture.save("settings-runtime", in: folder)
@@ -559,7 +568,7 @@ enum Smoke {
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
                                                  "downloads", "job-detail", "failure-reasons", "discover", "search", "lyrics",
                                                  "playlists", "favorites", "history", "queue",
-                                                 "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark",
+                                                 "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "update-preview", "settings-dark",
                                                  "catalog-results", "catalog-album", "catalog-album-actions", "catalog-album-download",
                                                  "catalog-artist", "catalog-artist-actions", "catalog-artist-download",
                                                  "catalog-playlist", "catalog-playlist-actions", "catalog-playlist-download",

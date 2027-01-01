@@ -78,6 +78,7 @@ final class PreferencesStore: ObservableObject {
     @Published var page: SettingsPage? { didSet { secondary = false } }
     @Published var secondary = false
     @Published var showRuntime = false
+    @Published var updatePreview: String?
     @Published var draft: DownloadPlan
     @Published private(set) var saved: DownloadPlan
     @Published private(set) var busy = false

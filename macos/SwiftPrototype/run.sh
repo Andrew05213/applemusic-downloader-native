@@ -54,14 +54,19 @@ ditto "$assets/bin/audio-tools" "$resources/bin/audio-tools"
 go -C "$module" build -mod=readonly -trimpath -buildvcs=false \
     -ldflags="-s -w -X github.com/Andrew05213/applemusic_downloader/internal/buildinfo.Version=$version" \
     -o "$resources/bin/amdl-service" .
-codesign --force --sign - "$resources/bin/amdl-service"
+python3 "$here/signing.py" sign "$resources/bin/amdl-service"
 ditto "$assets/native-runtime" "$resources/native-runtime"
 ditto "$assets/third-party-licenses" "$resources/third-party-licenses"
 for notice in LICENSE NOTICE NATIVE-LOCAL-NOTICE.md native-release-policy.json release-policy.json; do
   cp "$assets/$notice" "$resources/"
 done
+mkdir -p "$root/.artifacts"
+licenses="$(mktemp -d "$root/.artifacts/mac-go.XXXXXXXX")"
+GOMODCACHE="$(go -C "$module" env GOMODCACHE)" node "$root/native-runtime/collect-go-licenses.js" \
+  "$licenses/service-go" "$resources/bin/amdl-service"
+ditto "$licenses/service-go" "$resources/service-go"
 # Sign the outer app only. Re-signing QEMU or its libraries changes manifest hashes.
-codesign --force --sign - "$app"
+python3 "$here/signing.py" sign "$app"
 codesign --verify --deep --strict "$app"
 echo "App: $app"
 if [[ "$mode" == interactive ]]; then

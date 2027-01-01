@@ -3,8 +3,7 @@ set -euo pipefail
 work="${1:?Missing build directory}"
 app='Apple Music Downloader.app'
 version="$(plutil -extract AMDLVersion raw -o - "$work/$app/Contents/Info.plist")"
-revision="$(git rev-parse --short=7 HEAD)"
-image="$work/AppleMusicDownloader-$version-macOS-arm64-SwiftUI-$revision.dmg"
+image="$work/AppleMusicDownloader-$version-macOS-arm64.dmg"
 here="$(cd "$(dirname "$0")" && pwd -P)"
 mkdir "$work/installed"
 python3 -m venv "$work/dmg-tools"
@@ -12,7 +11,7 @@ python3 -m venv "$work/dmg-tools"
 swift "$here/Installer.swift" "$work/background.png"
 AMDL_APP="$work/$app" AMDL_BACKGROUND="$work/background.png" \
   "$work/dmg-tools/bin/dmgbuild" -s "$here/disk-layout.py" 'Apple Music Downloader' "$image"
-codesign --force --sign - "$image"
+python3 "$here/signing.py" image "$image"
 codesign --verify --strict "$image"
 hdiutil verify "$image"
 mountpoint="$(mktemp -d)"
@@ -22,7 +21,7 @@ test "$(readlink "$mountpoint/Applications")" = /Applications
 test -s "$mountpoint/.DS_Store"
 test -s "$mountpoint/.background.png" || test -s "$mountpoint/.background.tiff" || find "$mountpoint" -maxdepth 2 -iname '*background*' -type f | grep -q .
 installed="$work/installed/$app"
-ditto "$mountpoint/$app" "$installed"
+python3 "$here/lifecycle.py" "$mountpoint/$app" "$work"
 hdiutil detach -quiet "$mountpoint"
 trap - EXIT
 codesign --verify --deep --strict "$installed"
@@ -43,8 +42,9 @@ codesign -d --entitlements :- "$qemu" > "$work/installed-entitlements.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.hypervisor' "$work/installed-entitlements.plist")" = true
 "$qemu" -accel help | grep -w hvf
 "$res/bin/audio-tools/ffmpeg" -version >/dev/null
+python3 -B "$here/audit.py" "$installed" "$work/audit.json"
 python3 - "$image" "$installed" <<'PY'
-import hashlib, json, pathlib, plistlib, subprocess, sys
+import hashlib, json, os, pathlib, plistlib, subprocess, sys
 image, app = map(pathlib.Path, sys.argv[1:])
 with (app / "Contents/Info.plist").open("rb") as f:
     info = plistlib.load(f)
@@ -58,9 +58,12 @@ result = dict(commit=subprocess.check_output(["git","rev-parse","HEAD"],text=Tru
               name=image.name, sha256=digest.hexdigest(), bytes=image.stat().st_size,
               build=info["CFBundleVersion"], version=info["AMDLVersion"],
               hvfEntitlement=True, finderLayout=True,
-              bundleID=info["CFBundleIdentifier"], arch="arm64", signature="ad-hoc",
-              notarized=False, mountedAndCopied=True, verifiedAfterEject=True,
+              bundleID=info["CFBundleIdentifier"], arch="arm64", signature="Developer ID" if os.getenv("AMDL_DEVELOPER_ID") else "ad-hoc",
+              lifecycle=json.loads((image.parent / "lifecycle.json").read_bytes()),
+              gatekeeper=json.loads((image.parent / "audit.json").read_bytes())["gatekeeper"],
+              notarized=bool(os.getenv("AMDL_NOTARY_PROFILE")), mountedAndCopied=True, verifiedAfterEject=True,
               electron=False, bundledFixtures=False)
 (image.parent / "install.json").write_text(json.dumps(result, indent=2) + "\n")
+image.with_suffix(".dmg.sha256").write_text(digest.hexdigest() + "  " + image.name + "\n")
 print(json.dumps(result))
 PY
