@@ -32,6 +32,9 @@ final class CatalogTests: XCTestCase {
         """)
         var page = try CatalogPage(destination, first)
         XCTAssertEqual(page.latest?.title, "New")
+        XCTAssertNil(page.fallbackAlbum(hasPlayableHit: true))
+        XCTAssertEqual(page.fallbackAlbum(hasPlayableHit: false),
+                       CatalogDestination(kind: .albums, id: "4", region: "us"))
         XCTAssertEqual(page.hits.first?.id, "42")
         page.append(try decode("""
         {"groups":[{"type":"albums","items":[{"type":"albums","id":"4","title":"New","artist":"B"},

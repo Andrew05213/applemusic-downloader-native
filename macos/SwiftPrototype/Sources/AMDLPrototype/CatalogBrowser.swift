@@ -47,6 +47,11 @@ struct CatalogPage {
         if destination.kind == .songs && tracks.isEmpty { tracks = [item] }
     }
 
+    func fallbackAlbum(hasPlayableHit: Bool) -> CatalogDestination? {
+        guard !hasPlayableHit, destination.kind == .artists, let latest, latest.kind == .albums else { return nil }
+        return CatalogDestination(kind: .albums, id: latest.id, region: destination.region)
+    }
+
     static func showsArtist(kind: CatalogKind, release: String, track: String) -> Bool {
         let name = track.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return false }

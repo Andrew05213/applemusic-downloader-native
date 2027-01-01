@@ -198,7 +198,7 @@ struct LyricPane: View {
     @State private var glide: LyricGlide?
     @State private var moving: Task<Void, Never>?
     @State private var viewport = CGSize.zero
-    @State private var followTask: Task<Void, Never>?
+    @State private var contentHeight: CGFloat = 0
     private var ms: Int { Int((player.lyricPreview ?? player.position) * 1000) }
     private var active: Int? { lines.lastIndex { $0.start >= 0 && $0.start <= ms } }
     private var timed: Bool { lines.contains { $0.start >= 0 } }
@@ -234,6 +234,26 @@ struct LyricPane: View {
                     }
                     .scrollPosition($scroll)
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in offset = y }
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in contentHeight = h }
+                    .focusable()
+                    .accessibilityLabel("歌词")
+                    .onKeyPress(keys: [.upArrow, .downArrow, .pageUp, .pageDown, .home, .end]) { key in
+                        stopMoving()
+                        if timed { browsing = true }
+                        let height = geo.size.height
+                        let bottom = max(0, contentHeight - height)
+                        let next: CGFloat
+                        switch key.key {
+                        case .home: next = 0
+                        case .end: next = bottom
+                        case .upArrow: next = offset - 58
+                        case .downArrow: next = offset + 58
+                        case .pageUp: next = offset - height * 0.85
+                        default: next = offset + height * 0.85
+                        }
+                        scroll.scrollTo(y: min(bottom, max(0, next)))
+                        return .handled
+                    }
                     .scrollIndicators(.never)
                     .mask(LinearGradient(colors: [.clear,.black,.black,.clear], startPoint: .top, endPoint: .bottom))
                     .onScrollPhaseChange { _, phase in
@@ -241,13 +261,6 @@ struct LyricPane: View {
                         if phase == .interacting || phase == .tracking || phase == .decelerating {
                             stopMoving()
                             browsing = true
-                            followTask?.cancel()
-                        } else if phase == .idle && browsing {
-                            followTask?.cancel()
-                            followTask = Task {
-                                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                                browsing = false
-                            }
                         }
                     }
                     .onPreferenceChange(LyricCenter.self) { center in
@@ -288,7 +301,7 @@ struct LyricPane: View {
             guard !Task.isCancelled else { return }
             lines = LyricLine.arranged(result)
             loading = false
-        }.onDisappear { followTask?.cancel(); stopMoving(); browsing = false }
+        }.onDisappear { stopMoving(); browsing = false }
     }
 
     @ViewBuilder private func styledLine(_ index: Int, selected: Int?) -> some View {

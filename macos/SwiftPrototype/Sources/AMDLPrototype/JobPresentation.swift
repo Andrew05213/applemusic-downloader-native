@@ -75,7 +75,8 @@ extension QueueEntry {
 struct QuickJobBar: View {
     @ObservedObject var online: Online
     @EnvironmentObject private var settings: PreferencesStore
-    @State private var link = ""
+    @ObservedObject var library: Library
+    private var link: String { online.quickLink }
     @State private var error = ""
 
     private var request: CreateJobRequest {
@@ -95,19 +96,24 @@ struct QuickJobBar: View {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "link").foregroundStyle(.secondary)
-                TextField("粘贴歌曲、专辑或歌单链接", text: $link)
+                TextField("粘贴歌曲、专辑或歌单链接", text: $online.quickLink)
                     .textFieldStyle(.plain).autocorrectionDisabled().disabled(online.creating)
                     .onSubmit { submit() }
                     .onChange(of: link) { _, _ in error = "" }
                 if !link.isEmpty {
-                    Button { link = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { online.quickLink = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空链接")
                 }
             }.padding(.horizontal, 12).frame(height: 34)
                 .background(.primary.opacity(0.055), in: Capsule())
-            Button { submit() } label: { Label("加入任务", systemImage: "plus") }
-                .buttonStyle(.borderedProminent).disabled(busy || issue != nil || PreferencesStore.smoke)
-                .help(issue ?? "使用设置中的默认音质和已有文件策略")
+            if online.needsAccount {
+                Button(online.session.state == "needs_login" ? "登录后添加" : "继续验证") { library.page = .account }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button { submit() } label: { Label("加入任务", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).disabled(busy || issue != nil || PreferencesStore.smoke)
+                    .help(issue ?? "使用设置中的默认音质和已有文件策略")
+            }
         }
         .font(.system(size: 14)).frame(maxWidth: 495)
         .alert("无法加入任务", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
@@ -116,13 +122,14 @@ struct QuickJobBar: View {
     }
 
     private func submit() {
+        if online.needsAccount { library.page = .account; return }
         guard !busy, !PreferencesStore.smoke else { return }
         if let issue { error = issue; return }
         let input = request
         Task {
             do {
                 _ = try await online.create(input)
-                link = ""
+                online.quickLink = ""
                 online.jobNotice = "已加入下载队列"
             } catch {
                 self.error = (error as? ProbeError)?.message ?? "提交未确认，请先刷新任务列表"

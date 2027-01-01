@@ -55,6 +55,17 @@ final class Online: ObservableObject {
     @Published private(set) var monitorUnavailable = false
     @Published private(set) var changingJobs = false
     @Published var jobNotice = ""
+    @Published var quickLink = ""
+    var needsAccount: Bool { ["needs_login", "unverified", "needs_2fa", "needs_interaction"].contains(session.state) }
+
+    func watchCapabilities() async {
+        while !closed && !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if session.state == "authenticated", !capabilitiesLoading, smokePreviewJobs == nil {
+                await loadCapabilities()
+            }
+        }
+    }
     @Published var expandedJobID: String?
     @Published private(set) var operation: (id: String, label: String)?
     @Published private(set) var feedback: (id: String, text: String)?

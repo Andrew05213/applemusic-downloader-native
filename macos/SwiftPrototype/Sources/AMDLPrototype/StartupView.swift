@@ -40,8 +40,11 @@ struct StartupView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 }.controlSize(.large)
-                Button("设置与诊断") { library.page = .service }.buttonStyle(.link)
             }
+            HStack(spacing: 18) {
+                ExportDiagnostics(service: service, title: "导出诊断")
+                Button("设置与诊断") { service.settings.page = .account; library.page = .service }
+            }.buttonStyle(.link)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

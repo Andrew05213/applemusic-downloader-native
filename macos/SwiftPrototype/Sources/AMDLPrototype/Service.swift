@@ -85,6 +85,24 @@ final class Service: ObservableObject {
     @Published private(set) var exitCode: Int32?
     @Published private(set) var failure: String?
     @Published private(set) var online: Online?
+    // Local history can be read after the service handshake, before the guest is ready.
+    @Published private(set) var historyAPI: DesktopAPI?
+    private(set) var lastHistory: [QueueEntry]?
+    @Published var smokeHistory: [QueueEntry]?
+
+    private func disconnectOnline() {
+        if let online {
+            if online.jobsRead && online.page == HistoryPage() {
+                lastHistory = online.jobs
+            } else if !online.activeJobs.isEmpty {
+                lastHistory = online.activeJobs
+            }
+            online.close()
+        }
+        online = nil
+        settings.detach()
+    }
+
     private var child: Process?
     private var input: Pipe?
     let profile = ClientProfile(temporary: PreferencesStore.smoke)
@@ -210,6 +228,7 @@ final class Service: ObservableObject {
         config.connectionProxyDictionary = [:]
         let client = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         session = client
+        historyAPI = DesktopAPI(session: client, port: port, key: key)
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/native/state")!,
                                  timeoutInterval: 10)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -242,9 +261,7 @@ final class Service: ObservableObject {
             snapshot = info
             if runtime.phase == "failed" { throw ProbeError(runtime.code ?? "Guest 启动失败") }
             if runtime.phase != "ready", online != nil {
-                online?.close()
-                online = nil
-                settings.detach()
+                disconnectOnline()
                 readyMS = nil
                 status = "正在恢复服务"
                 setDeadline(180, message: "服务恢复超时")
@@ -328,9 +345,8 @@ final class Service: ObservableObject {
         deadline?.cancel()
         monitor?.cancel()
         stable?.cancel()
-        settings.detach()
-        online?.close()
-        online = nil
+        historyAPI = nil
+        disconnectOnline()
         session?.invalidateAndCancel()
         session = nil
     }

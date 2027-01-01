@@ -121,6 +121,29 @@ final class PreferencesStore: ObservableObject {
 
     func detach() { connectedAPI = nil }
 
+    func reload() async {
+        guard !busy, !dirty, let api = connectedAPI else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            let options = try await api.preferences()
+            let counts = try await api.concurrency()
+            let state = try await api.settingsSnapshot()
+            guard connectedAPI === api, !dirty else { return }
+            var plan = saved
+            plan.preferences = options.settings
+            plan.concurrency = counts.downloadConcurrency
+            plan.directory = state.downloadDirectory
+            if let error = plan.validationError { throw ProbeError(error) }
+            defaults?.set(try JSONEncoder().encode(plan), forKey: storageKey)
+            factory.preferences = options.defaults
+            factory.concurrency = counts.defaultDownloadConcurrency
+            saved = plan
+            draft = plan
+        } catch { problem = "读取设置失败，已保留原设置" }
+    }
+
     func chooseDirectory(_ path: String) async {
         guard !busy else { return }
         busy = true

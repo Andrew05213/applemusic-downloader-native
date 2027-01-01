@@ -168,3 +168,12 @@ Mac 版本以 Info.plist 为准，SwiftUI、Go 服务和 DMG 共用该版本。�
 正式签名采用本机钥匙串中的 Developer ID Application 身份。签名前核对身份唯一性，签名后核对团队、时间戳和加固运行时。只有获准向 Apple 提交时才指定公证配置。公证和装订对象为外层 DMG，验收检查票据、镜像及复制后的应用。流程参见 [Apple 公证文档](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)。CI 使用临时签名，在报告中保留实际 Gatekeeper 结果。
 
 在独立测试用户中验证受隔离标记的 DMG、首次打开、升级前后资料保留、卸载与重装。另由获授权的测试者验证真实账号登录、双重认证、退出及账号功能。仅记录操作结果，不采集账号输入、验证码或会话内容。自动验收在临时目录进行，模拟升级和卸载不会替代上述实测。
+
+## SwiftUI 第二十八至三十阶段
+
+- 启动中可直接导出诊断。服务完成握手后可只读查看最近一页下载记录。服务断开时只显示本次运行保留的记录，首次启动未取得数据时显示不可用。恢复连接后自动回到正常队列。
+- 账号页与快速添加共用本次会话。跳转登录保留输入，不自动提交。登录后定期检查服务能力。设置页用 ⌘R 刷新，存在未保存改动时禁用刷新。
+- 诊断保留原有 Mac 字段，新增 session、runtime、diagnostics.events、downloadTasks.jobs[].trackTimings。服务不可用时 downloadTasks.available 为 false。
+- 歌手页在热门歌曲不可用时提供最新专辑播放。动态封面按播放器、可见详情、预览的顺序调度，暂停偏好只在本次运行内保留。低数据模式、窗口失活或开启减少动态效果时停用。
+- ⌘K 选中搜索词。队列编辑后恢复焦点。歌词支持方向键、翻页键、Home 和 End。手动浏览后用“回到当前歌词”恢复同步，定位或切歌时也会恢复。
+- 自动截图新增只读历史模拟页 recovery-history 和关闭歌单标签选项后的 playlist-tag-warning。HVF、TCG 回退和签名权限维持原配置。

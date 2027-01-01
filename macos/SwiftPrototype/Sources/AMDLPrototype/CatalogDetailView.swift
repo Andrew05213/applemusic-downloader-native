@@ -41,6 +41,8 @@ struct CatalogDetailView: View {
     @ObservedObject var online: Online
     @EnvironmentObject private var settings: PreferencesStore
     @State private var expanded = false
+    @State private var releaseRequest: Task<Void, Never>?
+    @State private var releaseIssue = ""
     @State private var info = false
     @State private var selectingTracks = false
     @FocusState private var focusedTrack: Int?
@@ -93,6 +95,7 @@ struct CatalogDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: destination) { await reader.load(destination, api: online.api) }
+        .onDisappear { releaseRequest?.cancel(); releaseRequest = nil }
         .background {
             if online.downloadDraft == nil && library.transportPanel == nil && !library.compactSearch {
                 Button("返回上一级") {
@@ -493,6 +496,7 @@ struct CatalogDetailView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(item.title).font(.system(size: 32, weight: .bold)).lineLimit(2)
                 artistActions(page)
+                if !releaseIssue.isEmpty { Text(releaseIssue).foregroundStyle(.secondary) }
             }
             Spacer()
         }.padding(18).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
@@ -509,6 +513,11 @@ struct CatalogDetailView: View {
                                                            hoverOnly: true, kind: .albums) }
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                 Text(latest.title).font(.system(size: 15, weight: .medium)).lineLimit(2)
+                                let metadata = [latest.releaseDate.map { String($0.prefix(10)) },
+                                                latest.trackCount.map { "\($0) 首" }].compactMap { $0 }
+                                if !metadata.isEmpty {
+                                    Text(metadata.joined(separator: " · ")).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }.frame(width: 168, alignment: .leading)
                         }.buttonStyle(.plain).help(latest.title).browseHint(latest, region: destination.region)
                         Button { wholeDownload(latest) } label: { Label("下载专辑", systemImage: "arrow.down.circle") }
@@ -541,15 +550,42 @@ struct CatalogDetailView: View {
         }
     }
 
+    private func playLatest(_ album: CatalogDestination) {
+        let current = library.current
+        releaseIssue = ""
+        releaseRequest = Task {
+            defer { if !Task.isCancelled { releaseRequest = nil } }
+            do {
+                let reply = try await online.api.catalogDetail(album)
+                guard !Task.isCancelled, current == library.current,
+                      library.location.detail == destination, reader.page?.latest?.id == album.id else { return }
+                let tracks = try CatalogPage(album, reply).tracks
+                guard tracks.contains(where: canPlay) else {
+                    releaseIssue = "最新专辑暂无可播放的歌曲"
+                    return
+                }
+                play(tracks)
+            } catch {
+                if !Task.isCancelled { releaseIssue = "暂时无法加载最新专辑，请重试" }
+            }
+        }
+    }
+
     private func artistActions(_ page: CatalogPage) -> some View {
         let playable = page.hits.contains(where: canPlay)
         let downloadable = page.hits.contains { isDownloadable($0) } &&
             page.hits.contains { online.canStartCatalogDownload($0) }
         return HStack(spacing: 10) {
-            if !page.hits.isEmpty {
+            if let album = page.fallbackAlbum(hasPlayableHit: playable) {
+                Button { playLatest(album) } label: {
+                    Label(releaseRequest == nil ? "播放最新专辑" : "加载中…", systemImage: "play.fill")
+                }.buttonStyle(.borderedProminent).disabled(releaseRequest != nil)
+            } else if !page.hits.isEmpty {
                 Button { play(page.hits) } label: { Label("播放热门歌曲", systemImage: "play.fill") }
                     .buttonStyle(.borderedProminent).disabled(!playable)
                     .help(playable ? "播放热门歌曲" : "请先登录或检查播放权限")
+            }
+            if !page.hits.isEmpty {
                 Button { play(page.hits, shuffled: true) } label: { Image(systemName: "shuffle") }
                     .buttonStyle(.plain).font(.system(size: 17, weight: .semibold)).frame(width: 30, height: 30)
                     .disabled(!playable).help("随机播放热门歌曲").accessibilityLabel("随机播放热门歌曲")
@@ -659,7 +695,7 @@ private struct RelatedAlbums: View {
                 Button("重新载入相关作品") { attempt += 1 }
             } else if !albums.isEmpty {
                 CatalogShelf(items: albums, title: "更多" + (item.relatedArtist ?? item.artist) + "的作品",
-                             layout: "shelf", region: region, library: library)
+                             layout: "related", region: region, library: library)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

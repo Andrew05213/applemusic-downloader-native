@@ -654,6 +654,8 @@ final class DesktopAPI {
                        method: reset ? "DELETE" : (count == nil ? "GET" : "PUT"))
     }
 
+    func settingsSnapshot() async throws -> Snapshot { try await send("/api/native/state") }
+
     func directory(_ path: String) async throws -> DirectoryReply {
         try await send("/api/native/download-directory",
                        body: JSONEncoder().encode(["directory": path]), method: "PUT")

@@ -191,6 +191,12 @@ enum Smoke {
             store.page = page
             store.secondary = secondary
             try await Capture.save(name, in: folder)
+            if page == .download && secondary {
+                let original = store.draft.preferences.useSongInfoForPlaylist
+                store.draft.preferences.useSongInfoForPlaylist = false
+                try await Capture.save("playlist-tag-warning", in: folder)
+                store.draft.preferences.useSongInfoForPlaylist = original
+            }
             if page == .general {
                 MusicAppearance.shared.accent = .ice
                 try await Capture.save("accent-ice", in: folder)
@@ -242,10 +248,17 @@ enum Smoke {
         try await wait(8, "设置目录") {
             service.snapshot?.downloadDirectory == store.saved.directory
         }
+        await store.reload()
+        guard store.problem == nil, store.saved.preferences == fetched.settings, store.saved.concurrency == 5,
+              store.saved.directory == testOutput.resolvingSymlinksInPath().path else { throw ProbeError("设置刷新失败") }
         let summary = try await service.diagnostics()
         guard let exported = try JSONSerialization.jsonObject(with: summary) as? [String: Any],
               exported["schemaVersion"] as? Int == 2, exported["exportedAt"] is String,
               exported["loginTimeline"] is [Any],
+              (exported["runtime"] as? [String: Any])?["phase"] as? String == "ready",
+              (exported["diagnostics"] as? [String: Any])?["events"] is [Any],
+              let download = exported["downloadTasks"] as? [String: Any],
+              download["available"] as? Bool == true, (download["jobs"] as? [Any])?.isEmpty == true,
               let events = exported["runtimeEvents"] as? [[String: Any]],
               events.contains(where: { $0["phase"] as? String == "ready" }),
               let jobs = exported["downloadDiagnostics"] as? [Any], jobs.isEmpty else {
@@ -310,6 +323,9 @@ enum Smoke {
         library.dark = true
         try await Capture.save("downloads", in: folder)
         let fixture = try detailFixture()
+        service.smokeHistory = [fixture.job]
+        try await Capture.save("recovery-history", in: folder)
+        service.smokeHistory = nil
         online.installSmokePreview(job: fixture.job, items: fixture.items)
         try await Task.sleep(nanoseconds: 350_000_000)
         try await Capture.save("job-detail", in: folder)
@@ -636,7 +652,7 @@ enum Smoke {
                                                  "local-empty", "home-installed", "compact-discover", "my-playlist-download", "settings-runtime",
                                                  "accent-ice", "ice-discover", "compact-search", "player-cover", "player-portrait", "player-idle",
                                              "download-inline", "download-light",
-                                             "account-phone", "account-custom", "account-email", "account-verification"]
+                                             "account-phone", "account-custom", "account-email", "account-verification", "recovery-history", "playlist-tag-warning"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

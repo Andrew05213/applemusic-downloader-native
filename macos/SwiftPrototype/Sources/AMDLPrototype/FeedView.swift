@@ -70,6 +70,8 @@ struct CatalogShelf: View {
     var showAll: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var position: Int? = 0
+    @State private var railWidth: CGFloat = 0
+    private var pageSize: Int { max(1, Int((railWidth + 17) / (width + 17))) }
 
     private var tracks: Bool { layout == "tracks" || items.first?.kind == .songs }
     private var memoryKey: String { "rail/" + region + "/" + title + "/" + (items.first?.id ?? "") }
@@ -86,11 +88,11 @@ struct CatalogShelf: View {
                 if let showAll {
                     Button("显示全部", action: showAll).buttonStyle(.plain).foregroundStyle(Color.rose)
                 }
-                if count > (featured || tracks ? 2 : 4) {
+                if count > pageSize {
                     Button { move(-1) } label: { Image(systemName: "chevron.left") }
                         .disabled((position ?? 0) == 0).help("向左滚动")
                     Button { move(1) } label: { Image(systemName: "chevron.right") }
-                        .disabled((position ?? 0) >= count - 1).help("向右滚动")
+                        .disabled((position ?? 0) >= count - pageSize).help("向右滚动")
                 }
             }.buttonStyle(.plain).padding(.trailing, 6)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -108,6 +110,7 @@ struct CatalogShelf: View {
                     }
                 }.scrollTargetLayout()
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { railWidth = $0 }
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $position, anchor: .leading)
             .onAppear { position = min(max(0, count - 1), Int(library.scrollMemory.offset(memoryKey))) }
@@ -120,7 +123,7 @@ struct CatalogShelf: View {
 
     private func move(_ direction: Int) {
         withAnimation(reduced ? nil : .easeInOut(duration: 0.23)) {
-            position = min(count - 1, max(0, (position ?? 0) + direction))
+            position = min(max(0, count - pageSize), max(0, (position ?? 0) + direction * pageSize))
         }
     }
 
@@ -168,7 +171,9 @@ struct CatalogShelf: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: item.kind == .artists ? width / 2 : 10))
                     Text(item.title).font(.system(size: 16, weight: .medium))
-                    if item.kind != .artists && !item.artist.isEmpty {
+                    if layout == "related", let year = item.releaseDate?.prefix(4), year.count == 4, Int(year) != nil {
+                        Text(String(year) + "年").foregroundStyle(.secondary)
+                    } else if item.kind != .artists && !item.artist.isEmpty {
                         Text(item.artist).foregroundStyle(.secondary)
                     }
                 }.lineLimit(1).contentShape(Rectangle())

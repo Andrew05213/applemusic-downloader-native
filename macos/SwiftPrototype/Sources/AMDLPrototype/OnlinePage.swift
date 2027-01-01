@@ -18,7 +18,7 @@ struct OnlinePage: View {
                         Text(library.page.rawValue).lineLimit(1).layoutPriority(1)
                     }
                     Spacer()
-                    if library.page == .downloads { QuickJobBar(online: online) }
+                    if library.page == .downloads { QuickJobBar(online: online, library: library) }
                     if library.page == .playlists {
                         PlaylistRefresh(online: online, library: library, store: online.playlists)
                     }

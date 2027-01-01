@@ -146,6 +146,9 @@ private struct PlaybackOptions: View {
     @ObservedObject var player: Player
     var expanded = false
 
+    @FocusState private var control: TransportPanel?
+    @FocusState private var lyricsControl: Bool
+
     private func show(_ panel: TransportPanel) {
         library.transportPanel = library.transportPanel == panel ? nil : panel
     }
@@ -157,7 +160,7 @@ private struct PlaybackOptions: View {
                     .font(.system(size: 14, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(player.speed == 1 ? Color.primary : Color.rose)
                     .frame(width: 45, height: 30).contentShape(Rectangle())
-            }.help("播放速度").accessibilityLabel("播放速度 " + Player.rateLabel(player.speed))
+            }.focused($control, equals: .speed).help("播放速度").accessibilityLabel("播放速度 " + Player.rateLabel(player.speed))
             Button { library.repeatOne.toggle() } label: {
                 Image(systemName: library.repeatOne ? "repeat.1" : "repeat")
                     .foregroundStyle(library.repeatOne ? Color.rose : Color.primary)
@@ -165,20 +168,29 @@ private struct PlaybackOptions: View {
             }.help("单曲循环").accessibilityValue(library.repeatOne ? "开" : "关")
             Button {
                 if expanded { library.lyricsVisible.toggle() }
-                else { library.expanded = true }
+                else { library.showPlayer(from: .lyrics) }
             } label: {
                 Image(systemName: expanded && library.lyricsVisible ? "quote.bubble.fill" : "quote.bubble")
                     .frame(width: 24, height: 30).contentShape(Rectangle())
-            }.help(expanded && library.lyricsVisible ? "隐藏歌词" : "显示歌词")
+            }.focused($lyricsControl).help(expanded && library.lyricsVisible ? "隐藏歌词" : "显示歌词")
                 .accessibilityLabel(expanded && library.lyricsVisible ? "隐藏歌词" : "显示歌词")
             Button { show(.queue) } label: {
                 Image(systemName: "list.bullet").frame(width: 24, height: 30).contentShape(Rectangle())
                     .foregroundStyle(library.transportPanel == .queue ? Color.rose : Color.primary)
-            }.help("播放队列").keyboardShortcut("j", modifiers: .command)
+            }.focused($control, equals: .queue).help("播放队列").keyboardShortcut("j", modifiers: .command)
             Button { library.stopPlayback() } label: {
                 Image(systemName: "xmark").frame(width: 22, height: 30).contentShape(Rectangle())
             }.help("停止播放").accessibilityLabel("停止播放")
         }.font(.system(size: expanded ? 16 : 14, weight: .medium)).buttonStyle(.plain)
+        .onChange(of: library.transportPanel) { previous, next in
+            if next == nil && !library.compactSearch { control = previous }
+        }
+        .onAppear {
+            if !expanded && library.expansionSource == .lyrics {
+                library.expansionSource = nil
+                lyricsControl = true
+            }
+        }
     }
 }
 
@@ -196,10 +208,11 @@ struct Transport: View {
     @ObservedObject var player: Player
     let motion: Namespace.ID
     @Environment(\.colorScheme) private var appearance
+    @FocusState private var artworkControl: Bool
 
     var body: some View {
         HStack(spacing: 9) {
-            Button { library.expanded = true } label: {
+            Button { library.showPlayer(from: .artwork) } label: {
                 HStack(spacing: 9) {
                     ChangingCover(song: library.current).frame(width: 40, height: 40)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -210,7 +223,13 @@ struct Transport: View {
                             .foregroundStyle(player.failure == nil ? Color.secondary : Color.red)
                     }.lineLimit(1)
                 }.frame(minWidth: 117, idealWidth: 165, maxWidth: 205, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("展开播放页")
+            }.buttonStyle(.plain).help("展开播放页").focused($artworkControl)
+                .onAppear {
+                    if library.expansionSource == .artwork {
+                        library.expansionSource = nil
+                        artworkControl = true
+                    }
+                }
             PlaybackKeys(library: library, player: player, large: false)
             Timeline(player: player, large: false).frame(minWidth: 125, maxWidth: .infinity)
             Volume(player: player).frame(minWidth: 65, idealWidth: 94, maxWidth: 104)
@@ -234,6 +253,7 @@ struct NowPlaying: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.controlActiveState) private var active
     @State private var reading = false
+    @FocusState private var collapseControl: Bool
 
     private var idle: Bool {
         activity.idle && library.transportPanel == nil && !voiceOver && !reading && player.failure == nil
@@ -243,7 +263,7 @@ struct NowPlaying: View {
         ChangingCover(song: library.current).frame(width: layout.artwork, height: layout.artwork)
             .overlay {
                 MotionCover(region: library.current.catalogRegion ?? library.storefront,
-                            songID: library.current.catalogID)
+                            songID: library.current.catalogID, playerCover: true)
             }
             .clipShape(RoundedRectangle(cornerRadius: 17))
             .matchedGeometryEffect(id: "album", in: motion)
@@ -306,13 +326,14 @@ struct NowPlaying: View {
                 } label: {
                     Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36).contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(.leading, 24).padding(.top, 40).help("收起")
+                    .focused($collapseControl)
                     .keyboardShortcut(.escape, modifiers: [])
                     .opacity(idle ? 0 : 1)
                     .animation(reduced ? nil : .easeOut(duration: 0.2), value: idle)
             }
         }
         .environment(\.colorScheme, .dark).foregroundStyle(.white).tint(.white)
-        .onAppear { activity.start() }
+        .onAppear { activity.start(); collapseControl = true }
         .onDisappear { activity.stop() }
         .onChange(of: library.transportPanel) { _, _ in activity.wake() }
         .onChange(of: library.lyricsVisible) { _, _ in reading = false; activity.wake() }

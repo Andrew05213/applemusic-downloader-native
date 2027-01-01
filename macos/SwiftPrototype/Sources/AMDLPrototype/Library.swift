@@ -108,6 +108,13 @@ final class Library: ObservableObject {
     var goingBack = false
     @Published var searchFocus = 0
     var transferSearchFocus = false
+    var sidebarSearchFocused = false
+    enum ExpansionSource { case artwork, lyrics }
+    var expansionSource: ExpansionSource?
+    func showPlayer(from source: ExpansionSource) {
+        expansionSource = source
+        expanded = true
+    }
     @Published private(set) var location = Visit(page: .home)
     @Published private(set) var back = [Visit]()
     @Published private(set) var forward = [Visit]()
@@ -166,6 +173,7 @@ final class Library: ObservableObject {
         }
     }
     func focusSearch() {
+        expansionSource = nil
         expanded = false
         compactSearch = !sidebar
         searchFocus += 1
@@ -466,6 +474,7 @@ final class Library: ObservableObject {
     func reorder(_ offsets: IndexSet, to destination: Int) { order.move(offsets, to: destination) }
 
     func stopPlayback() {
+        expansionSource = nil
         transportPanel = nil
         expanded = false
         player.stop()

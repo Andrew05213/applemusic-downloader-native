@@ -130,6 +130,7 @@ private struct Dashboard: View {
             .onGeometryChange(for: Bool.self, of: { proxy in proxy.size.width < 965 },
                               action: { narrow in
                                   let retainFocus = library.compactSearch
+                                  if narrow && library.sidebarSearchFocused { library.compactSearch = true }
                                   library.narrow = narrow
                                   if retainFocus && library.sidebar { library.transferSearchFocus = true; library.focusSearch() }
                               })
@@ -146,6 +147,7 @@ private struct Dashboard: View {
                     PlaylistSync(online: online, library: library, store: online.playlists)
                         .id(ObjectIdentifier(online))
                         .task { await online.monitor() }
+                    .task { await online.watchCapabilities() }
                 }
             }
             .onChange(of: service.online == nil) { _, offline in
@@ -191,7 +193,9 @@ private struct Dashboard: View {
         case .queue: QueueEditor(library: library, player: player)
         case .service: SettingsPane(service: service, player: player, library: library, settings: service.settings)
         case .home, .discover, .account, .search, .playlists, .downloads:
-            if let online = service.online {
+            if library.page == .downloads && (service.online == nil || (PreferencesStore.smoke && service.smokeHistory != nil)) {
+                RecoveryHistory(service: service, library: library)
+            } else if let online = service.online {
                 OnlinePage(online: online, library: library, player: player)
                     .id(ObjectIdentifier(online))
             } else {
@@ -265,6 +269,7 @@ private struct Sidebar: View {
     @Environment(\.colorScheme) var scheme
     @FocusState private var focused: Bool
     @Namespace private var selection
+    @State private var searchSelection: TextSelection?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -279,8 +284,15 @@ private struct Sidebar: View {
             HStack(spacing: 6) {
                 Button { focused = true } label: { Image(systemName: "magnifyingglass") }
                     .buttonStyle(.plain).accessibilityLabel("搜索音乐").help("搜索音乐 ⌘K")
-                TextField("搜索音乐", text: $library.searchTerm).textFieldStyle(.plain).focused($focused)
-                    .onChange(of: library.searchFocus) { _, _ in focused = true }
+                TextField("搜索音乐", text: $library.searchTerm, selection: $searchSelection).textFieldStyle(.plain).focused($focused)
+                    .onChange(of: focused) { _, value in library.sidebarSearchFocused = value }
+                    .onDisappear { library.sidebarSearchFocused = false }
+                    .onChange(of: library.searchFocus) { _, _ in
+                        guard library.sidebar else { return }
+                        focused = true
+                        let text = library.searchTerm
+                        searchSelection = TextSelection(range: text.startIndex..<text.endIndex)
+                    }
                     .onAppear { if library.transferSearchFocus { focused = true; library.transferSearchFocus = false } }
                     .onSubmit {
                         library.page = library.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .discover : .search
@@ -291,10 +303,8 @@ private struct Sidebar: View {
                     }
                 if !library.searchTerm.isEmpty {
                     Button {
-                        if library.page == .search { library.page = .discover }
                         library.searchTerm = ""
-                        service.online?.term = ""
-                        service.online?.clearSearch()
+                        focused = true
                     } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                 }
             }.foregroundStyle(.secondary).padding(.horizontal, 11).frame(height: 38)

@@ -248,6 +248,19 @@ extension Service {
                                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
                                    "running": running, "ready": online != nil, "failed": failure != nil]
         info["schemaVersion"] = 2
+        let state = snapshot?.session.state ?? "runtime_unavailable"
+        info["session"] = ["state": ReportField.allow(state,
+            "checking needs_login authenticating needs_2fa needs_interaction authenticated unverified runtime_unavailable")]
+        var runtime: [String: Any] = ["phase": "unavailable"]
+        if let event = runtimeHistory.last {
+            runtime = try ReportField.json(event) as? [String: Any] ?? runtime
+            for (key, ms) in event.timings where (0...300000).contains(ms) {
+                runtime[key + "Ms"] = ms
+            }
+        }
+        info["runtime"] = runtime
+        info["diagnostics"] = ["events": try ReportField.json(loginTimeline.steps)]
+        info["downloadTasks"] = ["available": false]
         info["exportedAt"] = ISO8601DateFormatter().string(from: Date())
         info["loginTimeline"] = try ReportField.json(loginTimeline.steps)
         info["runtimeEvents"] = try ReportField.json(runtimeHistory)
@@ -258,7 +271,9 @@ extension Service {
         info["events"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(journal.events))
         if let online {
             if let result = try? await online.api.diagnosticJobs(), self.online === online {
-                info["downloadDiagnostics"] = result.summary
+                let rows = result.summary
+                info["downloadDiagnostics"] = rows
+                info["downloadTasks"] = ["available": true, "jobs": rows] as [String: Any]
             } else {
                 info["downloadDiagnosticsUnavailable"] = true
             }

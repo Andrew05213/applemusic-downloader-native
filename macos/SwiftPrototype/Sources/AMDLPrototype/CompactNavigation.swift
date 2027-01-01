@@ -75,13 +75,18 @@ struct CompactSearch: View {
     @ObservedObject var library: Library
     @ObservedObject var service: Service
     @FocusState private var focused: Bool
+    @State private var selection: TextSelection?
 
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索 Apple Music", text: $library.searchTerm)
+            TextField("搜索 Apple Music", text: $library.searchTerm, selection: $selection)
                 .textFieldStyle(.plain).focused($focused)
-                .onChange(of: library.searchFocus, initial: true) { _, _ in focused = true }
+                .onChange(of: library.searchFocus, initial: true) { _, _ in
+                    focused = true
+                    let text = library.searchTerm
+                    selection = TextSelection(range: text.startIndex..<text.endIndex)
+                }
                 .onSubmit {
                     library.page = library.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .discover : .search
                     service.online?.region = library.storefront

@@ -33,7 +33,6 @@ struct SettingsPane: View {
     @ObservedObject var library: Library
     @ObservedObject var settings: PreferencesStore
     @State private var confirmReset = false
-    @State private var exportResult = ""
 
     private var editing: Bool { settings.page?.editsPlan == true }
 
@@ -48,6 +47,12 @@ struct SettingsPane: View {
                 }
                 Text(settings.page?.rawValue ?? "设置与状态").font(.system(size: 27, weight: .bold))
                 Spacer()
+                Button { Task { await settings.reload() } } label: {
+                    Label("刷新设置", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(settings.connectedAPI == nil || settings.dirty)
+                .help(settings.dirty ? "请先保存当前修改" : "从本地服务刷新设置")
                 if editing {
                     Button("恢复默认") { confirmReset = true }
                     Button("保存设置") { Task { await settings.save() } }
@@ -183,6 +188,10 @@ struct SettingsPane: View {
                     [("", "自动"), ("zh-CN", "简体中文"), ("zh-TW", "繁体中文"), ("en-US", "英语"), ("ja", "日语")])
             Toggle("歌单保留原专辑标签和曲序", isOn: $settings.draft.preferences.useSongInfoForPlaylist)
                 .help("开启时沿用原专辑名、艺人和曲序。关闭时按歌单名称和顺序整理。")
+            if !settings.draft.preferences.useSongInfoForPlaylist {
+                Label("将改用歌单名称和曲序，文件名排序不变。", systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -226,20 +235,7 @@ struct SettingsPane: View {
         }
         Section {
             LabeledContent("诊断日志") {
-                if !exportResult.isEmpty { Text(exportResult).foregroundStyle(.secondary) }
-                Button("导出…") {
-                    let panel = NSSavePanel()
-                    panel.allowedContentTypes = [.json]
-                    panel.nameFieldStringValue = "AMDL-Diagnostics.json"
-                    guard panel.runModal() == .OK, let target = panel.url else { return }
-                    Task {
-                        do {
-                            let data = try await service.diagnostics()
-                            try data.write(to: target, options: .atomic)
-                            exportResult = "已导出"
-                        } catch { exportResult = "导出失败" }
-                    }
-                }
+                    ExportDiagnostics(service: service, title: "导出…")
             }
             ActivityList(journal: service.journal)
             DisclosureGroup("运行详情", isExpanded: $settings.showRuntime) {
