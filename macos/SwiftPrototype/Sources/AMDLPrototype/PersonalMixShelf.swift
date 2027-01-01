@@ -64,12 +64,12 @@ struct PersonalMixShelf: View {
                         Spacer(minLength: 29)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                 }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(.white).help("查看 " + item.title)
-            Button { preview(item) } label: {
+            }.buttonStyle(.plain).foregroundStyle(.white).help("查看 " + item.title).browseHint(item, region: region)
+            Button { playMix(item) } label: {
                 if pending == item.id { ProgressView().controlSize(.small).frame(width: 32, height: 32) }
                 else { Image(systemName: "play.fill").frame(width: 32, height: 32) }
             }.buttonStyle(.plain).foregroundStyle(.white).background(.white.opacity(0.22), in: Circle())
-                .padding(14).help("试听 " + item.title)
+                .padding(14).help("播放 " + item.title)
         }
         .background {
             Artwork(url: item.image, cache: false).blur(radius: 32).saturation(1.6)
@@ -79,7 +79,7 @@ struct PersonalMixShelf: View {
         }.clipShape(RoundedRectangle(cornerRadius: 15))
     }
 
-    private func preview(_ item: CatalogItem) {
+    private func playMix(_ item: CatalogItem) {
         request?.cancel()
         pending = item.id
         issue = ""
@@ -91,11 +91,13 @@ struct PersonalMixShelf: View {
                 let result = try await online.api.catalogDetail(target, cached: false)
                 guard !Task.isCancelled, library.current == previous else { return }
                 let tracks = try CatalogPage(target, result).tracks
-                let clips = tracks.enumerated().compactMap { $0.element.previewSong(index: $0.offset) }
-                guard let first = clips.first else { issue = "该歌单暂无试听"; return }
-                library.select(first, list: clips)
+                let full = online.session.state == "authenticated"
+                guard tracks.contains(where: { CatalogActionPolicy.canPlay($0, sessionState: online.session.state) }) else {
+                    issue = "暂无可播放的歌曲"; return
+                }
+                library.playCatalog(tracks, region: region, api: online.api, allowFullPlayback: full)
             } catch {
-                if !Task.isCancelled { issue = "暂时无法试听，请稍后重试" }
+                if !Task.isCancelled { issue = "暂时无法播放，请稍后重试" }
             }
         }
     }

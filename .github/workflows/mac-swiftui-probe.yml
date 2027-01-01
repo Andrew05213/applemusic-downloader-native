@@ -68,7 +68,8 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue","interlude","download-history","download-monitor","startup","recovery","local-empty","home-installed","compact-discover"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue","interlude","download-history","download-monitor","startup","recovery","local-empty","home-installed","compact-discover","my-playlist-download","settings-runtime"]
+          assert report["independentDirectory"] and set(report["startupMS"]) == {"handshake", "guestWait", "preferences"}
           assert report["emptyInitialLibrary"] and report["installedApp"] and report["audioLevelChanged"]
           assert report["historyAPI"] and report["anonymousLyricsEmpty"] and report["databaseReused"]
           assert all(report['online']['catalogDetails'][kind] > 0 for kind in ('albums', 'artists', 'playlists'))
@@ -150,6 +151,7 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/discover.png
             macos/SwiftPrototype/.build/probe.*/my-playlists.png
             macos/SwiftPrototype/.build/probe.*/my-playlist-detail.png
+            macos/SwiftPrototype/.build/probe.*/my-playlist-download.png
             macos/SwiftPrototype/.build/probe.*/personal-home.png
             macos/SwiftPrototype/.build/probe.*/search.png
             macos/SwiftPrototype/.build/probe.*/lyrics.png
@@ -173,6 +175,7 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/settings-naming.png
             macos/SwiftPrototype/.build/probe.*/settings-cache.png
             macos/SwiftPrototype/.build/probe.*/settings-account.png
+            macos/SwiftPrototype/.build/probe.*/settings-runtime.png
             macos/SwiftPrototype/.build/probe.*/settings-about.png
             macos/SwiftPrototype/.build/probe.*/settings-dark.png
             macos/SwiftPrototype/.build/probe.*/catalog-results.png

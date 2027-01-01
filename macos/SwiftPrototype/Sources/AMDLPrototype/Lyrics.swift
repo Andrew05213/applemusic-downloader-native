@@ -85,17 +85,65 @@ struct LyricLine: Decodable, Equatable {
         }
     }()
 
-    func highlighted(at ms: Int, reduced: Bool) -> Text {
-        guard let words, !words.isEmpty else { return Text(text) }
-        return words.reduce(Text("")) { result, word in
-            let sung = word.start < 0 || word.end <= word.start || ms >= word.end
-            let active = ms >= word.start && !sung
-            let opacity: Double
-            if sung { opacity = 1 }
-            else if active && !reduced { opacity = 0.7 + 0.3 * Double(ms - word.start) / Double(word.end - word.start) }
-            else { opacity = active ? 1 : 0.43 }
-            return result + Text(word.text).foregroundColor(.white.opacity(opacity))
+    func highlighted(at ms: Int, reduced: Bool) -> some View {
+        let text = (words ?? []).reduce(Text("")) { result, word in
+            result + Text(verbatim: word.text).customAttribute(WordTiming(start: word.start, end: word.end))
         }
+        return Group {
+            if words?.isEmpty != false { Text(self.text) }
+            else { text.textRenderer(LyricSweep(ms: ms, reduced: reduced)) }
+        }
+    }
+}
+
+struct WordTiming: TextAttribute {
+    let start, end: Int
+    func fraction(at ms: Int, reduced: Bool) -> CGFloat {
+        if start < 0 || end <= start || ms >= end { return 1 }
+        if ms < start { return 0 }
+        if reduced { return 1 }
+        return CGFloat(ms - start) / CGFloat(end - start)
+    }
+}
+
+private struct LyricSweep: TextRenderer {
+    let ms: Int
+    let reduced: Bool
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            for run in line {
+                let amount = run[WordTiming.self]?.fraction(at: ms, reduced: reduced) ?? 1
+                if amount >= 1 { context.draw(run); continue }
+                var dim = context
+                dim.opacity *= 0.42
+                dim.draw(run)
+                if amount > 0 {
+                    var lit = context
+                    var rect = run.typographicBounds.rect
+                    rect.size.width *= amount
+                    lit.clip(to: Path(rect.insetBy(dx: 0, dy: -5)))
+                    lit.draw(run)
+                }
+            }
+        }
+    }
+}
+
+// A spring follows each new target, retaining its velocity on rapid phrases.
+private struct LyricDepth: AnimatableModifier {
+    var center: Double
+    let index: Int
+    let target: Int
+    var animatableData: Double {
+        get { center }
+        set { center = newValue }
+    }
+    func body(content: Content) -> some View {
+        let depth = min(4, abs(Double(index) - center))
+        let lag = max(-1, min(1, Double(target) - center))
+        return content.offset(y: CGFloat(lag * depth * 4))
+            .blur(radius: CGFloat(max(0, depth - 1) * 0.86))
     }
 }
 
@@ -125,7 +173,7 @@ struct LyricPane: View {
                         VStack(alignment: .leading, spacing: 25) {
                             let selected = active
                             ForEach(lines.indices, id: \.self) { index in
-                                line(index, current: selected == index).id(index)
+                                styledLine(index, selected: selected).id(index)
                             }
                         }
                         .font(.system(size: min(31, max(23, geo.size.width * 0.071)), weight: .bold))
@@ -175,9 +223,21 @@ struct LyricPane: View {
         }.onDisappear { followTask?.cancel() }
     }
 
+    @ViewBuilder private func styledLine(_ index: Int, selected: Int?) -> some View {
+        if let selected, !browsing, !reduced, timed {
+            let depth = min(4, abs(selected - index))
+            line(index, current: selected == index)
+                .modifier(LyricDepth(center: Double(selected), index: index, target: selected))
+                .animation(.spring(duration: 0.36 + Double(depth) * 0.045, bounce: 0.04)
+                    .delay(Double(depth) * 0.018), value: selected)
+        } else {
+            line(index, current: selected == index)
+        }
+    }
+
     private func center(_ i: Int?, in proxy: ScrollViewProxy) {
         guard let i else { return }
-        withAnimation(reduced ? nil : .easeInOut(duration: 0.32)) { proxy.scrollTo(i, anchor: .center) }
+        withAnimation(reduced ? nil : .spring(duration: 0.43, bounce: 0.03)) { proxy.scrollTo(i, anchor: .center) }
     }
 
     @ViewBuilder private func line(_ index: Int, current: Bool) -> some View {

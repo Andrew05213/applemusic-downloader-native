@@ -187,17 +187,28 @@ private struct PlaybackOptions: View {
     }
 }
 
+private struct ChangingCover: View {
+    let song: Song
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        ZStack { Cover(song: song).id(song.id).transition(.opacity) }
+            .animation(reduced ? nil : .easeInOut(duration: 0.38), value: song.id)
+    }
+}
+
 struct Transport: View {
     @ObservedObject var library: Library
     @ObservedObject var player: Player
+    let motion: Namespace.ID
     @Environment(\.colorScheme) private var appearance
 
     var body: some View {
         HStack(spacing: 9) {
             Button { library.expanded = true } label: {
                 HStack(spacing: 9) {
-                    Cover(song: library.current).frame(width: 40, height: 40)
+                    ChangingCover(song: library.current).frame(width: 40, height: 40)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .matchedGeometryEffect(id: "album", in: motion)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(library.current.title).font(.system(size: 15, weight: .semibold))
                         Text(player.failure ?? library.current.transportCredit(mode: player.mode)).font(.system(size: 13))
@@ -223,6 +234,7 @@ struct NowPlaying: View {
     @ObservedObject var library: Library
     @ObservedObject var player: Player
     let api: DesktopAPI?
+    let motion: Namespace.ID
 
     var body: some View {
         GeometryReader { proxy in
@@ -230,18 +242,19 @@ struct NowPlaying: View {
             ZStack(alignment: .topLeading) {
                 LinearGradient(colors: [Color(rgb: 0x5c334e), Color(rgb: 0x74394c), Color(rgb: 0x271836)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                Cover(song: library.current).frame(width: proxy.size.width, height: proxy.size.width)
+                ChangingCover(song: library.current).frame(width: proxy.size.width, height: proxy.size.width)
                     .blur(radius: 99).opacity(0.53)
                     .frame(width: proxy.size.width, height: proxy.size.height).clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.27)], startPoint: .leading, endPoint: .trailing)
                 HStack(spacing: proxy.size.width * 0.095) {
                     VStack(alignment: .leading, spacing: 13) {
-                        Cover(song: library.current).frame(width: width, height: width)
+                        ChangingCover(song: library.current).frame(width: width, height: width)
                             .overlay {
                                 MotionCover(region: library.current.catalogRegion ?? library.storefront,
                                             songID: library.current.catalogID)
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 17))
+                            .matchedGeometryEffect(id: "album", in: motion)
                             .shadow(color: .black.opacity(0.32), radius: 24, y: 13)
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {

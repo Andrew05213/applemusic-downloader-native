@@ -161,6 +161,7 @@ final class Library: ObservableObject {
     func navigate(_ previous: Bool) {
         goingBack = previous
         if previous, let dest = back.popLast() {
+            scrollMemory.trigger = location.detail
             forward.append(location)
             location = dest
         } else if !previous, let dest = forward.popLast() {

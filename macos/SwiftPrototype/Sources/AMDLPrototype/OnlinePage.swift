@@ -327,7 +327,7 @@ private struct QueueView: View {
             }
         }
         .onAppear {
-            if DownloadChoice.qualities.contains(where: { $0.id == settings.saved.quality }) {
+            if DownloadChoice.nativeQualities.contains(where: { $0.id == settings.saved.quality }) {
                 quality = settings.saved.quality
             }
             if DownloadChoice.policies.contains(where: { $0.id == settings.saved.existing }) {
@@ -396,7 +396,7 @@ private struct QueueView: View {
     }
 
     private func queueRow(_ entry: QueueEntry) -> some View {
-        let progress = entry.progress(at: now)
+        let progress = online.progressHistory.progress(entry, at: now)
         let progressText: String
         if progress.known {
             progressText = entry.label + " · " + progress.percent + "%"
@@ -421,8 +421,10 @@ private struct QueueView: View {
                         }
                         Text("\(entry.qualityLabel) · \(entry.policyLabel)")
                             .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                        if progress.total > 0 {
+                        if progress.known && progress.total > 0 {
                             ProgressView(value: barValue, total: Double(progress.total)).tint(barColor)
+                        } else if entry.active {
+                            ProgressView().progressViewStyle(.linear).tint(barColor)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if entry.active {
@@ -468,7 +470,7 @@ private struct QueueView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     option("音质") {
                         Picker("音质", selection: $quality) {
-                            ForEach(DownloadChoice.qualities) { choice in
+                            ForEach(DownloadChoice.nativeQualities) { choice in
                                 Text(choice.title + (online.creationIssue(for: choice.id) == nil ? "" : " · 暂不可用"))
                                     .tag(choice.id)
                                     .disabled(online.creationIssue(for: choice.id) != nil)

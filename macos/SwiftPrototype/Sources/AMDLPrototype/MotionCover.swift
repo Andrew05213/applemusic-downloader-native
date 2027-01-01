@@ -11,12 +11,13 @@ struct MotionCover: View {
     var hoverOnly = false
     var kind: CatalogKind = .songs
     @State private var paused = false
+    @Environment(\.coverFocus) private var focused
     @State private var hovered = false
     @State private var movie: URL?
 
     private var key: String? {
         guard settings.motion, !reduceMotion, active != .inactive,
-              !hoverOnly || hovered, let songID, settings.connectedAPI != nil else { return nil }
+              !hoverOnly || hovered || focused, let songID, settings.connectedAPI != nil else { return nil }
         return region + "/" + kind.rawValue + "/" + songID
     }
 
@@ -25,7 +26,7 @@ struct MotionCover: View {
             Color.clear
             if let movie {
                 SilentCover(url: movie, paused: paused).id(movie)
-                if !hoverOnly && kind != .songs {
+                if !hoverOnly {
                     VStack {
                         Spacer()
                         HStack {
@@ -44,10 +45,11 @@ struct MotionCover: View {
         .onHover { hovered = $0 }
         .task(id: key) {
             discard()
+            paused = false
             guard key != nil, let songID, let api = settings.connectedAPI else { return }
             do {
                 if hoverOnly { try await Task.sleep(nanoseconds: 450_000_000) }
-                let bytes = try await api.motionCover(region: region, id: songID, kind: kind)
+                let bytes = try await BrowseCache.shared.motion(api: api, region: region, id: songID, kind: kind)
                 try Task.checkCancellation()
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
                 try bytes.write(to: url, options: .atomic)

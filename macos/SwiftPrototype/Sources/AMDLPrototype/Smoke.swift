@@ -169,6 +169,11 @@ enum Smoke {
             store.page = page
             store.secondary = secondary
             try await Capture.save(name, in: folder)
+            if page == .account {
+                store.showRuntime = true
+                try await Capture.save("settings-runtime", in: folder)
+                store.showRuntime = false
+            }
         }
         store.page = nil
         library.dark = true
@@ -176,10 +181,14 @@ enum Smoke {
         library.dark = false
         let testOutput = folder.appendingPathComponent("Test Output", isDirectory: true)
         try FileManager.default.createDirectory(at: testOutput, withIntermediateDirectories: true)
-        store.draft.directory = testOutput.path
+        let originalCover = store.saved.preferences.embedCover
+        store.draft.preferences.embedCover = !originalCover
+        await store.chooseDirectory(testOutput.path)
+        guard store.saved.directory != nil, store.draft.preferences.embedCover != originalCover, store.saved.preferences.embedCover == originalCover,
+              service.startupMS.count == 3 else { throw ProbeError("目录独立保存或启动计时检查失败") }
+        store.draft.preferences.embedCover = false
         store.draft.preferences.songFileFormat = "{tracknum:02d} - {title}"
         store.draft.preferences.folderFormat = "{year} - {album}"
-        store.draft.preferences.embedCover = false
         store.draft.preferences.lyricsFormat = "ttml"
         store.draft.preferences.metadataRegion = "jp"
         store.draft.concurrency = 5
@@ -521,6 +530,8 @@ enum Smoke {
                         report["audioLevelChanged"] = true
                         report["transport"] = try await transportCheck(library, player, folder)
                         try await settingsCheck(service, library, folder)
+                        report["startupMS"] = service.startupMS
+                        report["independentDirectory"] = true
                         report["online"] = try await onlineCheck(service, library, player, folder)
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
                                                  "downloads", "job-detail", "discover", "search", "lyrics",
@@ -532,7 +543,7 @@ enum Smoke {
                                                  "catalog-home", "catalog-all", "catalog-song",
                                                  "player-queue", "player-speed", "player-expanded-queue",
                                                  "interlude", "download-history", "download-monitor", "startup", "recovery",
-                                                 "local-empty", "home-installed", "compact-discover"]
+                                                 "local-empty", "home-installed", "compact-discover", "my-playlist-download", "settings-runtime"]
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]

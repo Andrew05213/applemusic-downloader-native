@@ -36,6 +36,14 @@ enum DownloadFormat {
         case "quality_unavailable": return "此曲暂不提供所选音质。"
         case "metadata_failed": return "目录元数据解析失败，请检查地区和网络后重试。"
         case "manifest_failed", "manifest_empty_transient": return "媒体地址暂不可用，请稍后重试。"
+        case "media_resume_rejected": return "媒体版本或范围已变化，已停止续传，请重新下载此曲。"
+        case "muxing_failed": return "音频封装失败，未保存最终文件。请导出诊断。"
+        case "manifest_response_invalid", "manifest_lookup_rejected": return "媒体地址响应无效，请检查服务状态。"
+        case "manifest_read_failed", "manifest_lookup_failed": return "无法读取媒体清单，请检查网络后重试。"
+        case "manifest_queue_timeout_transient": return "媒体地址请求排队超时，请稍后重试。"
+        case "playlist_pagination_failed": return "未能读取完整歌单，请刷新后重试。"
+        case "catalog_track_missing", "track_source_missing": return "未匹配到对应曲目，请检查歌单与地区。"
+        case "track_type_unsupported": return "当前曲目类型不支持下载。"
         case "media_http2_transient", "media_resume_unavailable_transient", "media_resume_exhausted":
             return "媒体传输中断，请稍后重试此曲。"
         default:
@@ -135,7 +143,7 @@ struct DownloadDetailView: View {
     }
 
     private var progressCard: some View {
-        let progress = job.progress(at: now)
+        let progress = online.progressHistory.progress(job, at: now)
         return VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {

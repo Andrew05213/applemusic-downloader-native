@@ -42,9 +42,12 @@ private final class Stub: URLProtocol {
         case ("GET", "/api/v1/capabilities"):
             status = 200
             json = #"{"queue":{"state":"ready"},"jobExecutorConfigured":true,"qualities":{"alac":{"available":true},"aac-lc":{"available":false,"action":"Configure MEDIA_USER_TOKEN."}}}"#
+        case ("POST", "/api/v1/browser-download/resolve"):
+            status = 200
+            json = #"{"schemaVersion":1,"url":"https://music.apple.com/us/album/a/1","sourceStorefront":"us","targetStorefront":"us"}"#
         case ("POST", "/api/v1/jobs"):
             status = 202
-            json = #"{"jobs":[{"id":"b-2","quality":"alac","status":"queued","total":1,"succeeded":0,"failed":0,"skipped":0,"unavailable":0}]}"#
+            json = #"{"jobs":[{"id":"b-2","url":"https://music.apple.com/us/album/a/1","quality":"alac","status":"queued","total":1,"succeeded":0,"failed":0,"skipped":0,"unavailable":0}]}"#
         case ("POST", "/api/v1/jobs/a-1/cancel"):
             status = 200
             json = #"{"id":"a-1","quality":"aac","status":"cancelled","total":3,"succeeded":1,"failed":0,"skipped":1,"unavailable":0}"#

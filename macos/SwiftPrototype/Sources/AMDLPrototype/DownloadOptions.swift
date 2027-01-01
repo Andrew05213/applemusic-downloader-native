@@ -12,6 +12,20 @@ struct DownloadOptions: Codable, Equatable {
 
     static let songTokens = ["tracknum:02d", "disk", "title", "artist", "album", "album_artist", "year", "song_id"]
     static let folderTokens = ["artist", "album", "year", "id", "codec"]
+    static func templateIssue(_ value: String, folder: Bool) -> String? {
+        guard !validTemplate(value, folder: folder) else { return nil }
+        if value.utf8.count > 256 { return "模板不能超过 256 字节" }
+        if value.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).isEmpty { return "请输入有效名称" }
+        if !folder && value.lowercased().hasSuffix(".m4a") { return "请去掉文件扩展名" }
+        if value.contains("/") || value.contains("\\") { return "请输入单个名称，不能包含路径" }
+        let fields = value.replacingOccurrences(of: #"\{[^{}]+\}"#, with: "", options: .regularExpression)
+        if fields.contains("{") || fields.contains("}") { return "请检查大括号是否成对" }
+        if fields.rangeOfCharacter(from: CharacterSet(charactersIn: "<>:\"|?*").union(.controlCharacters)) != nil {
+            return "名称含有禁用字符"
+        }
+        return "模板含有未知字段，请从菜单插入"
+    }
+
     static func validTemplate(_ value: String, folder: Bool) -> Bool {
         if folder && value.isEmpty { return true }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,6 +77,7 @@ final class PreferencesStore: ObservableObject {
     private let storageKey = "downloadPlan.v1"
     @Published var page: SettingsPage? { didSet { secondary = false } }
     @Published var secondary = false
+    @Published var showRuntime = false
     @Published var draft: DownloadPlan
     @Published private(set) var saved: DownloadPlan
     @Published private(set) var busy = false
@@ -104,6 +119,27 @@ final class PreferencesStore: ObservableObject {
     }
 
     func detach() { connectedAPI = nil }
+
+    func chooseDirectory(_ path: String) async {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            var plan = saved
+            if let api = connectedAPI {
+                let directory = try await api.directory(path)
+                guard api === connectedAPI else { throw ProbeError("服务已停止，请重试") }
+                plan.directory = directory.directory
+            } else {
+                guard FileManager.default.isWritableFile(atPath: path) else { throw ProbeError("下载目录不可写") }
+                plan.directory = path
+            }
+            defaults?.set(try JSONEncoder().encode(plan), forKey: storageKey)
+            saved = plan
+            draft.directory = plan.directory
+        } catch { problem = (error as? ProbeError)?.message ?? "下载位置未保存，请检查权限" }
+    }
 
     func save(reset: Bool = false) async {
         guard !busy else { return }

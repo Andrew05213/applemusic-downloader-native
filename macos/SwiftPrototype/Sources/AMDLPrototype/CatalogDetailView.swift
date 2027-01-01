@@ -43,6 +43,7 @@ struct CatalogDetailView: View {
     @State private var expanded = false
     @State private var info = false
     @State private var selectingTracks = false
+    @FocusState private var focusedTrack: Int?
     @State private var hoveredTrack: Int?
     @State private var selectedTracks = Set<Int>()
 
@@ -426,24 +427,27 @@ struct CatalogDetailView: View {
             }.buttonStyle(.plain).disabled(!rowEnabled)
                 .help(selectingTracks ? (downloadable ? "选择或取消" : "此曲目不可下载") : playHelp(song))
             if !selectingTracks {
-                if destination.kind != .songs && song.kind == .songs {
-                    Button { library.openCatalog(.songs, id: song.id) } label: {
-                        Image(systemName: "info.circle").font(.system(size: 15))
-                            .frame(width: 24, height: 30).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情").accessibilityLabel("查看 " + song.title + " 详情")
-                }
-                Button { singleDownload(song, index: index) } label: {
-                    Image(systemName: "arrow.down.circle").font(.system(size: 17))
-                        .frame(width: 28, height: 30).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(online.canStartCatalogDownload(song) ? Color.rose : Color.secondary)
-                    .disabled(!online.canStartCatalogDownload(song)).help(downloadHelp(song))
-                    .accessibilityLabel("下载 \(song.title)")
-                trackMenu(song, index: index, list: list)
+                HStack(spacing: 8) {
+                    if destination.kind != .songs && song.kind == .songs {
+                        Button { library.openCatalog(.songs, id: song.id) } label: {
+                            Image(systemName: "info.circle").font(.system(size: 15))
+                                .frame(width: 24, height: 30).contentShape(Rectangle())
+                        }.buttonStyle(.plain).foregroundStyle(.secondary).help("查看单曲详情").accessibilityLabel("查看 " + song.title + " 详情")
+                    }
+                    Button { singleDownload(song, index: index) } label: {
+                        Image(systemName: "arrow.down.circle").font(.system(size: 17))
+                            .frame(width: 28, height: 30).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(online.canStartCatalogDownload(song) ? Color.rose : Color.secondary)
+                        .disabled(!online.canStartCatalogDownload(song)).help(downloadHelp(song))
+                        .accessibilityLabel("下载 \(song.title)")
+                    trackMenu(song, index: index, list: list)
+                }.opacity(hoveredTrack == index || focusedTrack == index || active || online.smokeActionMenu != nil ? 1 : 0)
             }
         }
         .padding(.horizontal, 9).frame(height: cover ? 54 : 44)
         .background(Color.primary.opacity(hoveredTrack == index ? 0.085 : index.isMultiple(of: 2) ? 0.04 : 0),
                     in: RoundedRectangle(cornerRadius: 8))
+        .focused($focusedTrack, equals: index)
         .onHover { inside in
             if inside { hoveredTrack = index } else if hoveredTrack == index { hoveredTrack = nil }
         }

@@ -15,7 +15,7 @@ struct AccountView: View {
         case "authenticated": "已登录"
         case "needs_2fa": "双重认证"
         case "needs_interaction": "确认登录请求"
-        case "authenticating": "正在登录"
+        case "authenticating": LoginFeedback.step(online.session.stage) ?? "正在登录"
         case "checking": "正在检查会话"
         case "unverified": "会话需要验证"
         default: "登录 Apple Music"
@@ -34,9 +34,17 @@ struct AccountView: View {
                     .textFieldStyle(.roundedBorder).padding(.top, 6)
                 if online.signing { ProgressView().controlSize(.small) }
                 if !online.authError.isEmpty { Text(online.authError).foregroundStyle(.red) }
-                if state == "needs_login" && online.session.code == "native_login_failed" {
-                    Text("登录未完成，请检查账号信息后重试。").foregroundStyle(.red)
+                if let reason = LoginFeedback.problem(online.session) {
+                    Text(reason.title).foregroundStyle(.red)
                 }
+                if state == "needs_2fa" || state == "unverified" || !online.authError.isEmpty ||
+                    LoginFeedback.problem(online.session) != nil {
+                    DisclosureGroup("验证遇到问题？") {
+                        Text("在受信任设备上批准本次登录并使用新验证码。网络中断时，先恢复连接并重新验证。仍有问题可在设置中导出诊断。")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                ActivityList(journal: online.journal, loginOnly: true)
                 if pending {
                     Button("取消登录") { clear(); online.submit(.cancel) }
                         .disabled(online.signing)

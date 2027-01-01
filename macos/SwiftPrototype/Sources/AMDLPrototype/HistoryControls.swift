@@ -73,27 +73,40 @@ struct TransferPulse: View {
     @ObservedObject var online: Online
     @ObservedObject var library: Library
     var body: some View {
-        if let job = online.currentTransfer {
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
-            let progress = job.progress(at: now)
-            Button {
-                online.openJob(job)
-                library.page = .downloads
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.rose).font(.title3)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(online.heading(job)).lineLimit(1).font(.system(size: 13, weight: .medium))
-                        ProgressView(value: progress.fraction).tint(Color.rose).controlSize(.small)
-                    }.frame(maxWidth: 125)
-                    if progress.known { Text(progress.percent + "%") }
-                    Text(job.realtimeSpeed(at: now) ?? job.phaseLabel(at: now))
-                        .foregroundStyle(.secondary)
-                }.font(.system(size: 13)).monospacedDigit().lineLimit(1).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("打开下载任务 · " + online.heading(job))
-        } else if online.monitorUnavailable {
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).help("下载状态暂不可用")
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            let now = Int64(tick.date.timeIntervalSince1970 * 1000)
+            if online.monitorUnavailable || (online.monitorAt > 0 && now - online.monitorAt > 4500) {
+                Label("等待更新", systemImage: "clock").foregroundStyle(.secondary)
+                    .help("下载状态暂不可用，正在重试")
+            } else if let job = online.currentTransfer {
+                indicator(job, now: now)
+            }
         }
+    }
+
+    private func indicator(_ job: QueueEntry, now: Int64) -> some View {
+        let progress = online.progressHistory.progress(job, at: now)
+        let speed = ProgressHistory.combinedSpeed(online.activeJobs, at: now)
+        let detail = job.transferAmount(at: now) ?? "已处理 \(progress.done) / \(progress.total) 首"
+        return Button {
+            online.openJob(job)
+            library.page = .downloads
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.rose).font(.title3)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(online.heading(job)).lineLimit(1)
+                    if progress.known {
+                        ProgressView(value: progress.fraction).tint(Color.rose).controlSize(.small)
+                    } else {
+                        ProgressView().progressViewStyle(.linear).controlSize(.small)
+                    }
+                }.frame(maxWidth: 115)
+                if progress.known { Text(progress.percent + "%") }
+                Text(speed.map { DownloadFormat.bytes($0) + "/s" } ?? job.phaseLabel(at: now))
+                    .foregroundStyle(.secondary)
+            }.font(.system(size: 13)).monospacedDigit().lineLimit(1).contentShape(Rectangle())
+        }.buttonStyle(.plain).help("\(detail) · \(online.activeJobs.count) 项活动任务")
     }
 }
 

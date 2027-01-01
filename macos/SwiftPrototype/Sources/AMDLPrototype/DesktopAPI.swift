@@ -289,7 +289,7 @@ struct CreateJobRequest: Encodable, Equatable {
 
     init(urlText: String, quality: String, existingPolicy: String) {
         urls = urlText.components(separatedBy: .newlines)
-            .map(SharedMusicLink.clean)
+            .map { SharedMusicLink.validated($0) ?? $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         titles = nil
         self.quality = quality
@@ -306,10 +306,21 @@ struct CreateJobRequest: Encodable, Equatable {
     var validationMessage: String? {
         if urls.isEmpty { return "请输入至少一个 Apple Music 链接" }
         if urls.count > 100 { return "最多输入 100 个 Apple Music 链接" }
+        if let i = urls.firstIndex(where: { SharedMusicLink.validated($0) == nil }) {
+            return "第 \(i + 1) 个链接无效或含有不支持的参数"
+        }
         if let titles, titles.count != urls.count { return "任务标题与链接数量不一致" }
         if !DownloadChoice.allQualities.contains(where: { $0.id == quality }) { return "请选择有效音质" }
         if !DownloadChoice.policies.contains(where: { $0.id == existingPolicy }) { return "请选择有效的已有文件策略" }
         return nil
+    }
+
+    func verified(_ jobs: [QueueEntry]?) throws -> [QueueEntry] {
+        guard let jobs, jobs.count == urls.count, Set(jobs.map(\.id)).count == urls.count,
+              zip(jobs, urls).allSatisfy({ pair in !pair.0.id.isEmpty && pair.0.url == pair.1 }) else {
+            throw ProbeError("回执不完整，请先刷新任务列表，避免重复提交")
+        }
+        return jobs
     }
 
     // main sends the old spelling alongside the canonical v1 field so a rolled
@@ -431,7 +442,7 @@ final class DesktopAPI {
 
     private func send<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                     body: Data? = nil, method: String? = nil, cacheKey: String? = nil,
-                                    invalidRequest: String? = nil, timeout: TimeInterval = 25, emptyResponse: T? = nil, refresh: Bool = false) async throws -> T {
+                                    invalidRequest: String? = nil, timeout: TimeInterval = 25, emptyResponse: T? = nil, refresh: Bool = false, retryCatalog: Bool = true) async throws -> T {
         var parts = URLComponents()
         parts.scheme = "http"
         parts.host = "127.0.0.1"
@@ -459,12 +470,25 @@ final class DesktopAPI {
         guard (200...299).contains(http.statusCode) else {
             if let failure = try? JSONDecoder().decode(Failure.self, from: data) {
                 switch failure.error.code {
+                case "native_runtime_unavailable" where retryCatalog && request.httpMethod == "GET" && path.hasPrefix("/api/v1/catalog/"):
+                    for _ in 0..<12 {
+                        try await Task.sleep(for: .milliseconds(500))
+                        guard let snapshot: Snapshot = try? await send("/api/native/state", timeout: 2, retryCatalog: false),
+                              snapshot.runtime.phase == "ready" else { continue }
+                        try Task.checkCancellation()
+                        return try await send(path, query: query, cacheKey: cacheKey, timeout: timeout,
+                                              refresh: true, retryCatalog: false)
+                    }
+                    throw ProbeError("音乐服务正在恢复，请稍后刷新")
                 case "native_runtime_isolated": throw ProbeError("当前运行包仅支持离线模式")
                 case "not_found": throw ProbeError("找不到任务或对应文件，请刷新列表")
                 case "job_not_retryable": throw ProbeError("任务状态已改变，请刷新后再试")
                 case "file_changed": throw ProbeError("文件已被修改，可选择仅删除任务记录")
-                case "output_busy", "file_in_use": throw ProbeError("文件正在使用，请关闭占用文件的应用后重试")
-                case "file_delete_failed": throw ProbeError("文件删除未完成，请检查访问权限")
+                case "output_busy": throw ProbeError("下载或文件删除仍在进行，请稍后再试")
+            case "file_in_use": throw ProbeError("文件正在使用，请关闭占用文件的应用后重试")
+                case "file_access_denied": throw ProbeError("没有删除权限，文件已保留。可选择仅删除任务记录")
+            case "job_deleting": throw ProbeError("任务正在删除，请稍后刷新")
+            case "file_delete_failed": throw ProbeError("文件删除未完成，请检查访问权限")
                 case "job_active": throw ProbeError("请先完成或取消下载任务")
                 case "catalog_auth_required", "catalog_auth_invalid":
                     throw ProbeError("资料库暂时无法访问，请在账号与服务中重新验证")

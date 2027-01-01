@@ -74,6 +74,7 @@ private struct Dashboard: View {
     @ObservedObject var player: Player
     @Environment(\.colorScheme) var system
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Namespace private var playerMotion
     @State private var compact = false
     @State private var wasVisible = true
     private var pageTransition: AnyTransition {
@@ -98,7 +99,7 @@ private struct Dashboard: View {
             VStack(spacing: 0) {
                 Chrome(library: library, service: service)
                 pageBody
-                if library.hasSelection { Transport(library: library, player: player) }
+                if library.hasSelection { Transport(library: library, player: player, motion: playerMotion) }
             }
         }
     }
@@ -108,7 +109,7 @@ private struct Dashboard: View {
     @ViewBuilder private var layout: some View {
         if library.expanded {
             let api: DesktopAPI? = service.snapshot?.session.state == "authenticated" ? service.online?.api : nil
-            NowPlaying(library: library, player: player, api: api)
+            NowPlaying(library: library, player: player, api: api, motion: playerMotion)
         } else {
             browser
         }
@@ -125,10 +126,11 @@ private struct Dashboard: View {
         layout
             .frame(minWidth: 850, minHeight: 630)
             .environment(\.browseService, service.online?.api)
+            .environment(\.browseMemory, library.scrollMemory)
             .onGeometryChange(for: Bool.self, of: { proxy in proxy.size.width < 965 },
                               action: { narrow in resizeSidebar(narrow) })
             .animation(reduced ? nil : Animation.easeInOut(duration: 0.2), value: library.sidebar)
-            .animation(reduced ? nil : Animation.easeInOut(duration: 0.22), value: library.expanded)
+            .animation(reduced ? nil : Animation.spring(duration: 0.45, bounce: 0.08), value: library.expanded)
             .background(darkAppearance ? Color(rgb: 0x1d1c1f) : Color(rgb: 0xfcfcfd))
     }
 
@@ -207,6 +209,11 @@ private struct Chrome: View {
                 }.disabled(library.forward.isEmpty).keyboardShortcut("]", modifiers: .command).accessibilityLabel("前进").help("前进 ⌘]")
             }.padding(.horizontal, 3).nativeGlass()
             Spacer()
+            if let online = service.online, let detail = library.location.detail {
+                Button { Task { await online.reader.load(detail, api: online.api, refresh: true) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }.help("刷新详情").keyboardShortcut("r", modifiers: .command)
+            }
             if let online = service.online { PlaylistPreviewBadge(store: online.playlists) }
             if let online = service.online { TransferPulse(online: online, library: library) }
             Button { service.online?.closeJob(); library.page = .downloads } label: {

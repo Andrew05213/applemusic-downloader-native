@@ -121,7 +121,7 @@ struct PlaylistLibraryView: View {
                         ContentUnavailableView(id == nil ? "暂无歌单" : "暂无曲目", systemImage: "music.note.list")
                     }
                 }.padding(.bottom, 16)
-            }.id(id)
+            }.rememberScroll("library/" + page.region + "/" + (id ?? "list"), in: library.scrollMemory).id(id)
         }
     }
 
@@ -167,12 +167,13 @@ struct PlaylistLibraryView: View {
                 Text(item.title).font(.system(size: 29, weight: .bold)).lineLimit(2)
                 if !item.artist.isEmpty { Text(item.artist).font(.system(size: 17, weight: .medium)).lineLimit(1) }
                 HStack(spacing: 12) {
-                    if let first = page.rows.firstIndex(where: { $0.clip != nil }) {
-                        Button { preview(page.rows, at: first) } label: { Label("试听", systemImage: "play.fill") }
-                            .buttonStyle(.borderedProminent).tint(Color.rose)
-                    }
-                    if let url = item.link {
-                        Link(destination: url) { Label("Apple Music", systemImage: "arrow.up.right") }.buttonStyle(.bordered)
+                    Button { play(page, at: nil) } label: { Label("播放", systemImage: "play.fill") }
+                        .buttonStyle(.borderedProminent).tint(Color.rose)
+                        .disabled(!page.rows.contains(where: playable))
+                    Button { download(item) } label: { Image(systemName: "arrow.down.circle") }
+                        .disabled(!online.canStartCatalogDownload(item)).help("下载整个歌单")
+                    if let url = item.link, !store.preview {
+                        Link(destination: url) { Image(systemName: "arrow.up.right.square") }.help("Apple Music")
                     }
                     if !store.preview {
                         Button { load(id: item.id, more: false) } label: { Image(systemName: "arrow.clockwise") }
@@ -189,10 +190,25 @@ struct PlaylistLibraryView: View {
         }.clipShape(RoundedRectangle(cornerRadius: 16)).environment(\.colorScheme, .dark)
     }
 
-    private func preview(_ rows: [CatalogItem], at index: Int) {
-        guard let song = rows[index].previewSong(index: index) else { return }
-        if library.hasSelection && song.id == library.current.id { library.toggle(); return }
-        library.select(song, list: rows.enumerated().compactMap { $0.element.previewSong(index: $0.offset) })
+    private func playable(_ item: CatalogItem) -> Bool {
+        item.catalogSong(index: 0, region: store.detail.region) != nil &&
+            CatalogActionPolicy.canPlay(item, sessionState: online.session.state)
+    }
+
+    private func play(_ page: PlaylistPage, at index: Int?) {
+        if let index, library.hasSelection, library.current.catalogID == page.rows[index].id,
+           library.current.catalogRegion == page.region, library.order.position == index {
+            library.toggle()
+            return
+        }
+        library.playCatalog(page.rows, startingAt: index, region: page.region,
+                            api: online.api, allowFullPlayback: online.session.state == "authenticated")
+    }
+
+    private func download(_ item: CatalogItem) {
+        if online.canStartCatalogDownload(item), let draft = CatalogDownloadDraft.whole(item) {
+            online.presentDownload(draft)
+        }
     }
 
     private func track(_ song: CatalogItem, index: Int, page: PlaylistPage) -> some View {
@@ -211,15 +227,25 @@ struct PlaylistLibraryView: View {
             }.buttonStyle(.plain).disabled(song.kind == nil)
             if let ms = song.duration { Text(clockText(Double(ms) / 1000)).monospacedDigit().foregroundStyle(.secondary) }
             if song.kind == nil { Text("暂不可用").foregroundStyle(.secondary) }
-            else if let clip = song.clip {
-                Button { preview(page.rows, at: index) } label: {
-                    Image(systemName: library.current.id == clip && player.playing ? "pause.fill" : "play.fill")
+            else {
+                Button { play(page, at: index) } label: {
+                    Image(systemName: library.current.catalogID == song.id && player.playing ? "pause.fill" : "play.fill")
                         .frame(width: 28, height: 30)
-                }.buttonStyle(.plain).foregroundStyle(Color.rose).help("试听")
-            }
-            if let url = song.link {
-                Link(destination: url) { Image(systemName: "arrow.up.right.square") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                }.buttonStyle(.plain).foregroundStyle(Color.rose).disabled(!playable(song)).help("播放")
+                Button { download(song) } label: { Image(systemName: "arrow.down.circle") }
+                    .buttonStyle(.plain).help("下载单曲").disabled(!online.canStartCatalogDownload(song))
+                Menu {
+                    if let entry = song.catalogSong(index: index, region: page.region), playable(song) {
+                        Button("下一首播放") {
+                            library.playNext(entry, api: online.api, allowFullPlayback: online.session.state == "authenticated")
+                        }
+                        Button("添加到播放队列") {
+                            library.appendToQueue(entry, api: online.api, allowFullPlayback: online.session.state == "authenticated")
+                        }
+                    }
+                    if let url = song.link { Link("在 Apple Music 打开", destination: url) }
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
         }.padding(.horizontal, 10).frame(height: 57)
             .background(Color.primary.opacity(index.isMultiple(of: 2) ? 0.045 : 0), in: RoundedRectangle(cornerRadius: 8))

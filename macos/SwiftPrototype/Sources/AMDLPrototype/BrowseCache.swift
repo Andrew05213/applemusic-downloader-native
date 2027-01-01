@@ -45,7 +45,7 @@ actor BrowseCache {
         let name = url.lastPathComponent as NSString
         if let hit = hot.object(forKey: name), -hit.date.timeIntervalSinceNow < age { return hit.data }
         guard let info = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]),
-              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 8 << 20,
+              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= (key.hasPrefix("motion/") ? 24 : 8) << 20,
               let date = info.contentModificationDate, -date.timeIntervalSinceNow < age else { return nil }
         guard let data = try? Data(contentsOf: url) else { return nil }
         hot.setObject(Entry(data, date), forKey: name, cost: data.count)
@@ -53,7 +53,7 @@ actor BrowseCache {
     }
 
     func insert(_ data: Data, for key: String) {
-        guard !data.isEmpty, data.count <= min(limit << 20, 8 << 20) else { return }
+        guard !data.isEmpty, data.count <= min(limit << 20, (key.hasPrefix("motion/") ? 24 : 8) << 20) else { return }
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let url = file(key)
@@ -114,6 +114,19 @@ actor BrowseCache {
         if let pending = covers[key] { return try await pending.value }
         let version = generation
         let pending = Task { try await Self.fetch(url) }
+        covers[key] = pending
+        defer { if generation == version { covers[key] = nil } }
+        let data = try await pending.value
+        if generation == version { insert(data, for: key) }
+        return data
+    }
+
+    func motion(api: DesktopAPI, region: String, id: String, kind: CatalogKind) async throws -> Data {
+        let key = "motion/" + region + "/" + kind.rawValue + "/" + id
+        if let data = read(key, age: 86400) { return data }
+        if let pending = covers[key] { return try await pending.value }
+        let version = generation
+        let pending = Task { try await api.motionCover(region: region, id: id, kind: kind) }
         covers[key] = pending
         defer { if generation == version { covers[key] = nil } }
         let data = try await pending.value

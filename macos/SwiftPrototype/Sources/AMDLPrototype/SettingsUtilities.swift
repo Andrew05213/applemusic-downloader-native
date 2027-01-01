@@ -176,6 +176,9 @@ extension Service {
                                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
                                    "running": running, "ready": online != nil, "failed": failure != nil]
         info["serviceRetries"] = retryCount
+        info["startupMS"] = startupMS
+        info["historyWriteFailed"] = journal.writeFailed
+        info["events"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(journal.events))
         if let online {
             info["activeJobCount"] = online.activeJobs.count
             info["monitorUnavailable"] = online.monitorUnavailable

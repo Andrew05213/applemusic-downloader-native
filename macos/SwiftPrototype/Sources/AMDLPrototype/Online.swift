@@ -5,8 +5,10 @@ import Foundation
 @MainActor
 final class Online: ObservableObject {
     let api: DesktopAPI
+    let journal: ActivityHistory
     @Published private(set) var session: Snapshot.Session {
         didSet {
+            journal.observe(session)
             if oldValue.state != session.state || oldValue.region != session.region {
                 home.reset()
                 playlists.reset()
@@ -33,7 +35,12 @@ final class Online: ObservableObject {
     var more: Int? { scope.flatMap { results.cursors[$0] } }
     @Published private(set) var page = HistoryPage()
     @Published private(set) var hasMore = false
-    @Published private(set) var activeJobs = [QueueEntry]()
+    private(set) var progressHistory = ProgressHistory()
+    private(set) var monitorAt: Int64 = 0
+    private var clockMS: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    @Published private(set) var activeJobs = [QueueEntry]() {
+        didSet { progressHistory.observe(activeJobs, at: clockMS) }
+    }
     @Published private(set) var monitorUnavailable = false
     @Published private(set) var changingJobs = false
     @Published var jobNotice = ""
@@ -42,7 +49,12 @@ final class Online: ObservableObject {
     private var lookedUp = Set<String>()
     private var historyVersion = 0
     private var titleTask: Task<Void, Never>?
-    @Published private(set) var jobs = [QueueEntry]()
+    @Published private(set) var jobs = [QueueEntry]() {
+        didSet {
+            progressHistory.observe(jobs, at: clockMS)
+            if smokePreviewJobs == nil { journal.observe(jobs) }
+        }
+    }
     @Published private(set) var jobsRead = false
     @Published private(set) var jobError = ""
     @Published private(set) var refreshing = false
@@ -64,9 +76,11 @@ final class Online: ObservableObject {
     private var lastRegion = ""
     private var closed = false
 
-    init(api: DesktopAPI, session: Snapshot.Session) {
+    init(api: DesktopAPI, session: Snapshot.Session, history: ActivityHistory? = nil) {
+        journal = history ?? ActivityHistory()
         self.api = api
         self.session = session
+        journal.observe(session)
     }
 
     var selectedJob: QueueEntry? {
@@ -100,7 +114,8 @@ final class Online: ObservableObject {
 
     func observe(_ state: Snapshot.Session) {
         guard !closed, !signing else { return }
-        if session.state != state.state || session.code != state.code || session.region != state.region {
+        if session.state != state.state || session.code != state.code || session.region != state.region ||
+            session.stage != state.stage || session.diagnostics?.lastFailure?.at != state.diagnostics?.lastFailure?.at {
             session = state
             authError = ""
         }
@@ -195,6 +210,7 @@ final class Online: ObservableObject {
                 do {
                     let result = try await api.activeJobs()
                     if !closed && smokePreviewJobs == nil && version == historyVersion {
+                        monitorAt = clockMS
                         activeJobs = (result.jobs ?? []).filter(\.active)
                         monitorUnavailable = false
                     }
@@ -267,6 +283,8 @@ final class Online: ObservableObject {
             do { try await api.retry(target.id, attempt: target.attempt); done += 1 }
             catch { continue }
         }
+        journal.record(.retry, .accepted, count: done)
+        journal.record(.retry, .failed, count: targets.count - done)
         jobNotice = "已重新排队 \(done) 项" + (done < targets.count ? "，\(targets.count - done) 项已变化或未能加入" : "")
         changingJobs = false
         await refresh()
@@ -285,9 +303,13 @@ final class Online: ObservableObject {
                 jobNotice = action == .files ? "已删除任务及文件" : "已删除记录，文件已保留"
             } else {
                 try await api.retry(job.id)
+                journal.record(.retry, .accepted)
                 jobNotice = "已重新排队"
             }
-        } catch { jobNotice = (error as? ProbeError)?.message ?? "操作未完成，请刷新任务状态" }
+        } catch {
+            if !action.deleting { journal.record(.retry, .failed) }
+            jobNotice = (error as? ProbeError)?.message ?? "操作未完成，请刷新任务状态"
+        }
         changingJobs = false
         await refresh()
     }
@@ -343,6 +365,7 @@ final class Online: ObservableObject {
     func installSmokePreview(job: QueueEntry, items: [JobItem]) {
         guard CommandLine.arguments.contains("--smoke") else { return }
         historyVersion += 1
+        monitorAt = clockMS
         activeJobs = [job]
         smokePreviewJobs = [job]
         smokePreviewItems = items
@@ -396,7 +419,7 @@ final class Online: ObservableObject {
     }
 
     func canStartCatalogDownload(_ item: CatalogItem) -> Bool {
-        item.downloadable == true && item.link != nil && ["songs", "albums", "playlists"].contains(item.type) &&
+        item.downloadable == true && item.link != nil && ["songs", "albums", "playlists", "library-playlists"].contains(item.type) &&
             (smokeCatalogActionsReady || CatalogActionPolicy.anyDownloadAvailable(
                 sessionState: session.state, capabilities: capabilities, capabilitiesError: capabilitiesError))
     }
@@ -457,6 +480,7 @@ final class Online: ObservableObject {
     }
 
     func creationIssue(for quality: String) -> String? {
+        if session.state != "authenticated" { return "请先登录后再下载" }
         if capabilitiesLoading && capabilities == nil { return "正在检查下载能力…" }
         if !capabilitiesError.isEmpty { return capabilitiesError }
         guard let capabilities else { return "下载能力尚未就绪，请刷新" }
@@ -488,11 +512,34 @@ final class Online: ObservableObject {
         if let issue = request.validationMessage { throw ProbeError(issue) }
         creating = true
         defer { creating = false }
-        let result = try await api.createJobs(request)
-        guard !closed else { throw ProbeError("连接已断开，请重新连接后刷新队列核对任务") }
-        guard let created = result.jobs, !created.isEmpty else {
-            throw ProbeError("未收到完整的任务确认，请刷新任务列表")
+        return try await submitResolved(request)
+    }
+
+    private func submitResolved(_ input: CreateJobRequest) async throws -> Int {
+        if let issue = input.validationMessage { throw ProbeError(issue) }
+        var urls = [String]()
+        for raw in input.urls {
+            guard !closed, session.state == "authenticated", let url = SharedMusicLink.validated(raw) else {
+                throw ProbeError("请检查登录状态及分享链接")
+            }
+            if SharedMusicLink.isLibrary(url) { urls.append(url) }
+            else {
+                do { urls.append(try await api.resolveDownload(url).url) }
+                catch let error as URLError {
+                    throw ProbeError(error.code == .timedOut ? "解析链接超时，请稍后再试" : "无法连接本地服务，链接尚未提交")
+                }
+            }
         }
+        try Task.checkCancellation()
+        if let issue = creationIssue(for: input.quality) { throw ProbeError(issue) }
+        guard !closed else { throw ProbeError("本机服务已停止") }
+        let request = CreateJobRequest(urls: urls, titles: input.titles, quality: input.quality, existingPolicy: input.existingPolicy)
+        let result: QueueResult
+        do { result = try await api.createJobs(request) }
+        catch is URLError { throw ProbeError("提交中断，请先刷新任务列表，避免重复提交") }
+        catch is DecodingError { throw ProbeError("回执格式无效，请先刷新任务列表") }
+        guard !closed else { throw ProbeError("连接已断开，请重新连接后刷新队列核对任务") }
+        let created = try request.verified(result.jobs)
         applyCreated(created)
         return created.count
     }
@@ -510,22 +557,8 @@ final class Online: ObservableObject {
         }
         creating = true
         defer { creating = false }
-        var urls = [String](), titles = [String]()
-        for target in draft.targets {
-            let resolved = try await api.resolveDownload(target.url)
-            urls.append(resolved.url)
-            titles.append(target.title)
-        }
-        let request = CreateJobRequest(urls: urls, titles: titles, quality: quality, existingPolicy: existingPolicy)
-        if let issue = request.validationMessage { throw ProbeError(issue) }
-        let result = try await api.createJobs(request)
-        guard !closed else { throw ProbeError("连接已断开，请重新连接后刷新队列核对任务") }
-        guard let created = result.jobs, created.count == urls.count,
-              zip(created, urls).allSatisfy({ pair in !pair.0.id.isEmpty && pair.0.url == pair.1 }) else {
-            throw ProbeError("未收到完整的任务确认，请刷新任务列表")
-        }
-        applyCreated(created)
-        return created.count
+        return try await submitResolved(CreateJobRequest(urls: draft.targets.map(\.url),
+            titles: draft.targets.map(\.title), quality: quality, existingPolicy: existingPolicy))
     }
 
     func cancel(_ job: QueueEntry) async {

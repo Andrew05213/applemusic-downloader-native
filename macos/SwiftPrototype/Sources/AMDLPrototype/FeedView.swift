@@ -33,7 +33,7 @@ struct FeedView: View {
                                     PersonalMixShelf(shelf: shelf, region: feed.storefront, online: online, library: library)
                                 } else {
                                     CatalogShelf(items: shelf.items, title: shelf.title, layout: shelf.layout,
-                                                 region: feed.storefront, library: library)
+                                                 region: feed.storefront, library: library, actions: online)
                                 }
                             }
                             if let offset = shelf.next, shelf.recommendation != nil {
@@ -66,11 +66,13 @@ struct CatalogShelf: View {
     let items: [CatalogItem]
     let title, layout, region: String
     @ObservedObject var library: Library
+    var actions: Online? = nil
     var showAll: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var position: Int? = 0
 
-    private var tracks: Bool { layout == "tracks" }
+    private var tracks: Bool { layout == "tracks" || items.first?.kind == .songs }
+    private var memoryKey: String { "rail/" + region + "/" + title + "/" + (items.first?.id ?? "") }
     private var featured: Bool { layout == "featured" }
     private var strideCount: Int { tracks ? 3 : 1 }
     private var count: Int { (items.count + strideCount - 1) / strideCount }
@@ -108,6 +110,10 @@ struct CatalogShelf: View {
             }
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $position, anchor: .leading)
+            .onAppear { position = min(max(0, count - 1), Int(library.scrollMemory.offset(memoryKey))) }
+            .onChange(of: position) { _, value in
+                if let value { library.scrollMemory.save(CGFloat(value), for: memoryKey) }
+            }
             .frame(height: tracks ? CGFloat(min(3, items.count)) * 64 : featured ? 198 : 218, alignment: .top)
         }
     }
@@ -122,18 +128,12 @@ struct CatalogShelf: View {
         if let kind = item.kind { library.openCatalog(kind, id: item.id, region: region) }
     }
 
-    private func track(_ item: CatalogItem, _ index: Int) -> some View {
-        Button { open(item) } label: {
-            HStack(spacing: 11) {
-                Artwork(url: item.image).frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
-                Text("\(index + 1)").font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(.system(size: 16, weight: .medium))
-                    Text(item.artist).foregroundStyle(.secondary)
-                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(height: 64).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(item.title).browseHint(item, region: region)
+    @ViewBuilder private func track(_ item: CatalogItem, _ index: Int) -> some View {
+        if let actions {
+            ShelfTrack(item: item, index: index, items: items, region: region, online: actions, library: library)
+        } else {
+            Button(item.title) { open(item) }.buttonStyle(.plain)
+        }
     }
 
     private func card(_ item: CatalogItem) -> some View {
@@ -141,6 +141,11 @@ struct CatalogShelf: View {
             if featured {
                 Artwork(url: item.image)
                     .frame(width: width, height: 198)
+                        .overlay {
+                            if let kind = item.kind, [.albums, .playlists].contains(kind) {
+                                MotionCover(region: region, songID: item.id, hoverOnly: true, kind: kind)
+                            }
+                        }
                     .overlay(LinearGradient(colors: [.clear, .black.opacity(0.12), .black.opacity(0.82)],
                                             startPoint: .top, endPoint: .bottom))
                     .overlay(alignment: .bottomLeading) {
@@ -169,5 +174,56 @@ struct CatalogShelf: View {
                 }.lineLimit(1).contentShape(Rectangle())
             }
         }.buttonStyle(.plain).help(item.title).browseHint(item, region: region)
+    }
+}
+
+private struct ShelfTrack: View {
+    let item: CatalogItem
+    let index: Int
+    let items: [CatalogItem]
+    let region: String
+    @ObservedObject var online: Online
+    @ObservedObject var library: Library
+    @State private var hover = false
+    @FocusState private var focused: Bool
+
+    private var current: Bool {
+        library.hasSelection && library.current.catalogID == item.id && library.current.catalogRegion == region
+    }
+    private var playable: Bool {
+        item.catalogSong(index: index, region: region) != nil &&
+            CatalogActionPolicy.canPlay(item, sessionState: online.session.state)
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Button { library.openCatalog(.songs, id: item.id, region: region) } label: {
+                HStack(spacing: 10) {
+                    Artwork(url: item.image).frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                    Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title).font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(current ? Color.rose : Color.primary)
+                        Text(item.artist).foregroundStyle(.secondary)
+                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }.contentShape(Rectangle())
+            }.help(item.title).browseHint(item, region: region)
+            HStack(spacing: 12) {
+                Button {
+                    if current { library.toggle() }
+                    else {
+                        library.playCatalog(items, startingAt: index, region: region, api: online.api,
+                                            allowFullPlayback: online.session.state == "authenticated")
+                    }
+                } label: { Image(systemName: current ? "playpause.fill" : "play.fill") }
+                .disabled(!playable).help("播放或暂停").accessibilityLabel("播放或暂停 " + item.title)
+                Button {
+                    if let draft = CatalogDownloadDraft.whole(item) { online.presentDownload(draft) }
+                } label: { Image(systemName: "arrow.down.circle") }
+                .disabled(!online.canStartCatalogDownload(item)).help("下载").accessibilityLabel("下载 " + item.title)
+            }.foregroundStyle(Color.rose).opacity(hover || focused || current ? 1 : 0)
+        }.buttonStyle(.plain).frame(height: 64).contentShape(Rectangle())
+        .onHover { hover = $0 }.focused($focused)
     }
 }

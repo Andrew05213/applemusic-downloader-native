@@ -23,7 +23,12 @@ struct Snapshot: Decodable {
         let acceleratorFallback: String?
         let code: String?
     }
-    struct Session: Decodable { let state: String; let region, code: String? }
+    struct Session: Decodable {
+        let state: String
+        let region, code: String?
+        var stage: String? = nil
+        var diagnostics: SessionDiagnostics? = nil
+    }
     let runtime: Runtime
     let downloadDirectory: String?
     let session: Session
@@ -59,6 +64,8 @@ private func sparePort() throws -> UInt16 {
 @MainActor
 final class Service: ObservableObject {
     let settings = PreferencesStore()
+    let journal = ActivityHistory()
+    @Published private(set) var startupMS: [String: Int] = [:]
     @Published private(set) var status = "未启动"
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var readyMS: Int?
@@ -114,6 +121,8 @@ final class Service: ObservableObject {
         }
         let fm = FileManager.default
         try profile.acquire()
+        journal.open(profile.root)
+        startupMS = [:]
         let root = profile.root
         let bin = resources.appendingPathComponent("bin")
         let proc = Process()
@@ -153,6 +162,7 @@ final class Service: ObservableObject {
                     }
                     guard reply.version == "1.0.5" else { throw ProbeError("需要 1.0.5 后端") }
                     setDeadline(180, message: "Guest 就绪超时")
+                    startupMS["handshake"] = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                     status = "正在启动 ARM64 Guest"
                     try await poll(port: port, key: key, started: started)
                     return
@@ -160,6 +170,7 @@ final class Service: ObservableObject {
                 throw ProbeError("握手前服务已退出")
             } catch {
                 guard !Task.isCancelled, child === proc, !stopping else { return }
+                journal.record(.service, .runtime)
                 failure = (error as? ProbeError)?.message ?? "服务连接失败"
                 shutdown()
             }
@@ -215,9 +226,13 @@ final class Service: ObservableObject {
                 }
                 if online == nil {
                     let api = DesktopAPI(session: client, port: port, key: key)
+                    let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                    startupMS["guestWait"] = max(0, elapsed - (startupMS["handshake"] ?? 0))
                     try await settings.attach(api)
                     try Task.checkCancellation()
-                    online = Online(api: api, session: info.session)
+                    startupMS["preferences"] = max(0, Int((ProcessInfo.processInfo.systemUptime - started) * 1000) - elapsed)
+                    journal.record(.service, .ready)
+                    online = Online(api: api, session: info.session, history: journal)
                 } else {
                     online?.observe(info.session)
                 }

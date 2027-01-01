@@ -19,11 +19,12 @@ enum PersonalPreview {
         let rows: [[String: Any]] = tracks.map { song in
             ["type": "songs", "id": song.id, "title": song.title, "artist": song.artist,
              "duration": song.duration ?? 0, "artwork": song.image?.absoluteString ?? "",
-             "previewUrl": song.clip?.absoluteString ?? "", "url": song.link?.absoluteString ?? ""]
+             "downloadable": true, "previewUrl": song.clip?.absoluteString ?? "", "url": song.link?.absoluteString ?? ""]
         }
         let names = ["午夜电台", "沿海公路", "周五放送", "公园漫步", "雨天来信", "日落之前", "不插电现场", "回到夏天"]
         let cards: [[String: Any]] = names.enumerated().map { index, name in
             ["id": "p.sample\(index)", "type": "library-playlists", "artist": "我的歌单",
+             "url": "https://music.apple.com/us/library/playlist/p.sample\(index)", "downloadable": true,
              "title": name, "trackCount": index == 0 ? rows.count : 12 + index * 7,
              "artwork": covers[index % covers.count]]
         }
@@ -62,7 +63,15 @@ enum PersonalPreview {
         }
         library.dark = true
         try await Task.sleep(nanoseconds: 1_500_000_000)
+        guard let item = online.playlists.detail.resource, let draft = CatalogDownloadDraft.whole(item),
+              SharedMusicLink.isLibrary(draft.targets.first?.url ?? "") else { throw ProbeError("歌单确认窗口数据无效") }
+        online.installSmokeCatalogActions()
+        defer { online.clearSmokeCatalogActions() }
         try await Capture.save("my-playlist-detail", in: folder)
+        online.presentDownload(draft)
+        try await Capture.saveSheet("my-playlist-download", in: folder)
+        online.clearSmokeCatalogActions()
+        try await Task.sleep(for: .milliseconds(400))
         library.navigate(true)
         guard library.location.playlistID == nil, library.page == .playlists else { throw ProbeError("返回歌单失败") }
         online.home.installPreview(personal, for: key)

@@ -11,7 +11,20 @@ struct AppMark: View {
 private struct BrowseServiceKey: EnvironmentKey {
     static let defaultValue: DesktopAPI? = nil
 }
+private struct BrowseMemoryKey: EnvironmentKey {
+    static let defaultValue: ScrollMemory? = nil
+}
+private struct CoverFocusKey: EnvironmentKey { static let defaultValue = false }
+
 extension EnvironmentValues {
+    var browseMemory: ScrollMemory? {
+        get { self[BrowseMemoryKey.self] }
+        set { self[BrowseMemoryKey.self] = newValue }
+    }
+    var coverFocus: Bool {
+        get { self[CoverFocusKey.self] }
+        set { self[CoverFocusKey.self] = newValue }
+    }
     var browseService: DesktopAPI? {
         get { self[BrowseServiceKey.self] }
         set { self[BrowseServiceKey.self] = newValue }
@@ -20,6 +33,7 @@ extension EnvironmentValues {
 
 // Memory belongs to this window. No search terms or scroll history are persisted.
 final class ScrollMemory {
+    var trigger: CatalogDestination?
     private var positions: [String: CGFloat] = [:]
     private var keys: [String] = []
     func save(_ y: CGFloat, for key: String) {
@@ -58,10 +72,20 @@ private struct BrowseHint: ViewModifier {
     let destination: CatalogDestination?
     @Environment(\.browseService) private var api
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.browseMemory) private var memory
     @FocusState private var focused: Bool
     @State private var hovering = false
     func body(content: Content) -> some View {
         content.focused($focused)
+            .environment(\.coverFocus, focused)
+            .task(id: destination) {
+                guard let destination, memory?.trigger == destination else { return }
+                await Task.yield()
+                if !Task.isCancelled, memory?.trigger == destination {
+                    memory?.trigger = nil
+                    focused = true
+                }
+            }
             .scaleEffect(hovering && !reduced ? 1.012 : 1)
             .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovering)
             .onHover { hovering = $0 }

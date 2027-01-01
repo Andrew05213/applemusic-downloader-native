@@ -34,7 +34,6 @@ struct SettingsPane: View {
     @ObservedObject var settings: PreferencesStore
     @State private var confirmReset = false
     @State private var exportResult = ""
-    @State private var showDetails = false
 
     private var editing: Bool { settings.page?.editsPlan == true }
 
@@ -154,7 +153,7 @@ struct SettingsPane: View {
                     panel.allowsMultipleSelection = false
                     panel.prompt = "选择"
                     if panel.runModal() == .OK, let url = panel.url {
-                        settings.draft.directory = url.resolvingSymlinksInPath().path
+                        Task { await settings.chooseDirectory(url.resolvingSymlinksInPath().path) }
                     }
                 }
             }
@@ -182,6 +181,7 @@ struct SettingsPane: View {
             choices("元数据语言", $settings.draft.preferences.language,
                     [("", "自动"), ("zh-CN", "简体中文"), ("zh-TW", "繁体中文"), ("en-US", "英语"), ("ja", "日语")])
             Toggle("歌单保留原专辑标签和曲序", isOn: $settings.draft.preferences.useSongInfoForPlaylist)
+                .help("开启时沿用原专辑名、艺人和曲序。关闭时按歌单名称和顺序整理。")
         }
     }
 
@@ -237,7 +237,11 @@ struct SettingsPane: View {
                     } catch { exportResult = "导出失败" }
                 }
             }
-            DisclosureGroup("运行详情", isExpanded: $showDetails) {
+            ActivityList(journal: service.journal)
+            DisclosureGroup("运行详情", isExpanded: $settings.showRuntime) {
+                if let ms = service.startupMS["handshake"] { LabeledContent("服务握手", value: "\(ms) ms") }
+                if let ms = service.startupMS["guestWait"] { LabeledContent("等待 Guest", value: "\(ms) ms") }
+                if let ms = service.startupMS["preferences"] { LabeledContent("同步设置", value: "\(ms) ms") }
                 LabeledContent("虚拟机架构", value: service.snapshot?.runtime.guestMachine ?? "—")
                 LabeledContent("加速器", value: service.snapshot?.runtime.accelerator?.uppercased() ?? "—")
                 LabeledContent("启动用时", value: service.readyMS.map { String(format: "%.2f 秒", Double($0) / 1000) } ?? "—")
@@ -298,8 +302,8 @@ private struct TemplateEditor: View {
             TextField(folder ? "留空沿用原目录" : "文件名模板", text: $value, selection: $selection)
                 .labelsHidden().textFieldStyle(.roundedBorder).focused($focused)
                 .accessibilityLabel(Text(title))
-            if !DownloadOptions.validTemplate(value, folder: folder) {
-                Text("请使用有效字段，勿输入路径或超过 256 字节").foregroundStyle(.red)
+            if let issue = DownloadOptions.templateIssue(value, folder: folder) {
+                Text(issue).foregroundStyle(.red)
             }
         }
     }

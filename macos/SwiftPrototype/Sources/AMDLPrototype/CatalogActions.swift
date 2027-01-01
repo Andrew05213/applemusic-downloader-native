@@ -28,7 +28,7 @@ struct CatalogDownloadDraft: Identifiable, Equatable {
         let heading: String
         switch item.type {
         case "albums": heading = "下载整张专辑"
-        case "playlists": heading = "下载整个歌单"
+        case "playlists", "library-playlists": heading = "下载整个歌单"
         default: heading = "下载单曲"
         }
         return CatalogDownloadDraft(heading: heading, detail: item.title, targets: [target])
@@ -63,7 +63,7 @@ enum CatalogActionPolicy {
     static func downloadIssue(for item: CatalogItem, sessionState: String, capabilities: Capabilities?,
                               capabilitiesError: String, quality: String) -> String? {
         guard item.downloadable == true, item.link != nil,
-              ["songs", "albums", "playlists"].contains(item.type) else { return "此内容不可下载" }
+              ["songs", "albums", "playlists", "library-playlists"].contains(item.type) else { return "此内容不可下载" }
         return downloadIssue(sessionState: sessionState, capabilities: capabilities,
                              capabilitiesError: capabilitiesError, quality: quality)
     }
