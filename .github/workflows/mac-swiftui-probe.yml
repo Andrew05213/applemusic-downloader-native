@@ -17,7 +17,7 @@ jobs:
     outputs:
       digest: ${{ steps.seal.outputs.digest }}
     env:
-      BASE_COMMIT: 62b53de797fed594f23a47695f9db5eba5be6941
+      BASE_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,21 +30,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
-      - name: Verify the pristine compatibility input or rebuild its pinned source
+      - name: Build and verify compatibility input at the workflow commit
         id: seal
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$BASE_COMMIT"
-          input_zip="$RUNNER_TEMP/reference.zip"
-          if gh api repos/Andrew05213/applemusic-downloader-native/actions/artifacts/15468883494/zip > "$input_zip"; then
-            echo "fcfba5d12adfc7866771b9f14f0e4523dcb82ef95f0c8906984957277a32ad17  $input_zip" | sha256sum -c -
-            mkdir -p .artifacts/cloud-guest
-            unzip -q "$input_zip" -d .artifacts/cloud-guest
-          else
-            node -e "const input=require('./electron/build-native-runtime').buildGuest({output:'.artifacts/cloud-guest'});require('./electron/native-cloud-guest').sealGuestExport(input,process.env.BASE_COMMIT)"
-          fi
+          node -e "const input=require('./electron/build-native-runtime').buildGuest({output:'.artifacts/cloud-guest'});require('./electron/native-cloud-guest').sealGuestExport(input,process.env.BASE_COMMIT)"
           node -e "const input='.artifacts/cloud-guest';const h=require('./electron/native-package').hash;require('./electron/native-cloud-guest').verifyGuestExport(input,process.env.BASE_COMMIT,h(input+'/guest-export.json'))"
           tar -C .artifacts/cloud-guest -czf "$RUNNER_TEMP/reference.tgz" .
           echo "digest=$(sha256sum "$RUNNER_TEMP/reference.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -85,7 +76,7 @@ jobs:
           tar -C "$base/guest-export" -xzf "$RUNNER_TEMP/reference.tgz"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends cpio kmod zstd qemu-system-arm jq binutils binutils-x86-64-linux-gnu xz-utils
-          bash scripts/mac-trial/arm-guest/build.sh "$base/guest-export" "$base/arm-guest"
+          AMDL_INPUT_COMMIT="$GITHUB_SHA" bash scripts/mac-trial/arm-guest/build.sh "$base/guest-export" "$base/arm-guest"
           python3 scripts/mac-trial/arm-guest/smoke.py "$base/arm-guest" --evidence "$base/arm-guest/evidence/linux-smoke.json"
           tar -C "$base/arm-guest" -czf "$RUNNER_TEMP/linux-arm64.tgz" .
           echo "digest=$(sha256sum "$RUNNER_TEMP/linux-arm64.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

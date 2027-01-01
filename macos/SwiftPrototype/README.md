@@ -54,7 +54,7 @@ bash run.sh --dmg
 
 run.sh 默认打开应用。--dmg 生成压缩映像，挂载后拷贝至临时安装目录，卸载映像并验证签名、架构和依赖。--smoke 增加 XCTest 和安装后窗口验收，合成音频在应用包外单独生成。安装时将应用拖到 Applications。当前采用临时签名，没有 Developer ID 或 Apple 公证，不作为公开发行包。
 
-Actions 在同一次运行中准备兼容输入，构建并验收 Linux ARM64 guest，校验摘要后在 Mac 上组装 QEMU 与音频工具。无需旧版 DMG。安装包传输仅接受提交末尾 AMDL-DMG-To 指定的收件公钥，未指定时不上传安装包。delivery.cjs 的 recipient 指令在本机创建私钥并输出公钥，seal 封装映像，open 使用本地私钥和 install.json 中的 SHA-256 校验并还原。CI 不持有私钥，未加密的 DMG 不上传。
+Actions 在同一次运行中从相同的提交构建并核验兼容输入，构建并验收 Linux ARM64 guest，校验摘要后在 Mac 上组装 QEMU 与音频工具。无需旧版 DMG。安装包传输仅接受提交末尾 AMDL-DMG-To 指定的收件公钥，未指定时不上传安装包。delivery.cjs 的 recipient 指令在本机创建私钥并输出公钥，seal 封装映像，open 使用本地私钥和 install.json 中的 SHA-256 校验并还原。CI 不持有私钥，未加密的 DMG 不上传。
 
 - 新装后“本地音乐”为空，点击“选择音频文件”添加。底部播放器在选择歌曲后出现。
 - 用 ⌘O 添加本地音频。AVPlayer 直接打开本地文件，文件不复制、不上传。文件仍在原位置时会随本地资料库恢复。

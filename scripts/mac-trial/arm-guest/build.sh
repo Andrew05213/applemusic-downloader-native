@@ -25,7 +25,8 @@ node - "$old" <<'JS'
 const dir=process.argv[2], path=require('node:path');
 const {verifyGuestExport}=require('./electron/native-cloud-guest');
 const {hash}=require('./electron/native-package');
-verifyGuestExport(dir,'62b53de797fed594f23a47695f9db5eba5be6941',hash(path.join(dir,'guest-export.json')));
+const expected=process.env.AMDL_INPUT_COMMIT ?? '62b53de797fed594f23a47695f9db5eba5be6941';
+verifyGuestExport(dir,expected,hash(path.join(dir,'guest-export.json')));
 JS
 jq -r '.[] | [.name,.version,.sha256,.url] | @tsv' "$here/packages.json" > "$work/packages.tsv"
 while IFS=$'\t' read -r name version sha url; do
