@@ -12,6 +12,10 @@ final class Online: ObservableObject {
             if oldValue.state != session.state || oldValue.region != session.region {
                 home.reset()
                 playlists.reset()
+                titleTask?.cancel()
+                titles.removeAll()
+                lookedUp.removeAll()
+                downloadDraft = nil
             }
             if oldValue.state != session.state { Task { [weak self] in await self?.loadCapabilities() } }
         }
@@ -137,9 +141,10 @@ final class Online: ObservableObject {
         }
     }
 
-    func submit(_ action: AccountAction) {
+    func submit(_ action: AccountAction, forJob jobID: String? = nil) {
         guard !closed, !signing, !CommandLine.arguments.contains("--smoke") else { return }
         signing = true
+        if jobID != nil { jobNotice = "正在重新验证会话…" }
         authError = ""
         Task {
             defer { signing = false }
@@ -148,11 +153,82 @@ final class Online: ObservableObject {
                 guard !closed else { return }
                 prompt = nil
                 if let result { session = result }
-            } catch { authError = (error as? ProbeError)?.message ?? "无法完成账号操作，请稍后重试" }
+                if jobID != nil {
+                    switch result?.state {
+                    case "authenticated": jobNotice = "验证通过，未完成的曲目将继续下载"
+                    case "needs_login": jobNotice = "请前往「账号与服务」重新登录"
+                    default: jobNotice = "仍在等待会话恢复，验证通过后将自动继续"
+                    }
+                    await refresh()
+                }
+            } catch {
+                authError = (error as? ProbeError)?.message ?? "无法完成账号操作，请稍后重试"
+                if jobID != nil { jobNotice = authError }
+            }
+        }
+    }
+
+    @Published private(set) var pendingGroup: CatalogKind?
+    @Published private(set) var failedGroup: CatalogKind?
+
+    func appendGroup(_ kind: CatalogKind) {
+        guard !closed, !searching, results.combined, scope == nil,
+              let cursor = results.cursors[kind], lastRegion == region else { return }
+        pendingGroup = kind
+        failedGroup = nil
+        searchError = ""
+        searching = true
+        let query = searched, storefront = region
+        catalogTask = Task {
+            defer { if !Task.isCancelled { searching = false; pendingGroup = nil } }
+            do {
+                let result = try await api.search(query, region: storefront, offset: cursor,
+                                                  publicCache: session.state == "needs_login", kind: kind)
+                guard !Task.isCancelled, region == storefront, searched == query else { return }
+                results.receive(result, kind: kind, offset: cursor)
+            } catch {
+                if !Task.isCancelled { failedGroup = kind }
+            }
+        }
+    }
+
+    @Published private(set) var catalogRefresh = 0
+    func refreshCatalog(_ library: Library) async {
+        let location = library.location, current = library.page, code = library.storefront
+        try? await BrowseCache.shared.refreshCatalog()
+        guard !closed, location == library.location, code == library.storefront else { return }
+        catalogRefresh += 1
+        let key = current == .home ? home.key : discovery.key
+        home.reset()
+        discovery.reset()
+        reader.reset()
+        let previous = searched, category = scope
+        clearSearch()
+        if !playlists.preview {
+            playlists.reset()
+            if session.state == "authenticated" {
+                Task { await playlists.load(self, region: code, refresh: true) }
+            }
+        }
+        if let detail = location.detail {
+            if current == .search && !previous.isEmpty {
+                term = previous
+                search(kind: category, refresh: true)
+            }
+            await reader.load(detail, api: api, refresh: true)
+        } else if let id = location.playlistID {
+            await playlists.load(self, region: code, id: id, refresh: true)
+        } else if current == .search && !previous.isEmpty {
+            term = previous
+            search(kind: category, refresh: true)
+        } else if (current == .home || current == .discover), let key {
+            await (current == .home ? home : discovery).load(key, api: api, refresh: true)
         }
     }
 
     func clearSearch() {
+        pendingGroup = nil
+        failedGroup = nil
         catalogTask?.cancel()
         results = SearchIndex()
         scope = nil
@@ -164,6 +240,8 @@ final class Online: ObservableObject {
     func selectScope(_ selected: CatalogKind?) {
         if results.combined || selected.map({ results.groups[$0] != nil }) == true {
             catalogTask?.cancel()
+            pendingGroup = nil
+            failedGroup = nil
             searching = false
             searchError = ""
             scope = selected
@@ -243,9 +321,17 @@ final class Online: ObservableObject {
             for job in missing {
                 guard !Task.isCancelled, !closed, jobs.contains(where: { $0.id == job.id }) else { return }
                 lookedUp.insert(job.id)
-                guard let destination = SharedMusicLink.destination(job.url ?? "") else { continue }
-                if let result = try? await api.catalogDetail(destination), let title = result.resource?.title,
-                   !title.isEmpty, !closed { titles[job.id] = title }
+                let raw = job.url ?? ""
+                let result: CatalogResult?
+                if let target = SharedMusicLink.libraryTarget(raw) {
+                    guard session.state == "authenticated" else { continue }
+                    result = try? await api.libraryPlaylists(region: target.region, playlist: target.id)
+                } else if let destination = SharedMusicLink.destination(raw) {
+                    result = try? await api.catalogDetail(destination)
+                } else { continue }
+                if let title = result?.resource?.title, !title.isEmpty, !Task.isCancelled, !closed {
+                    titles[job.id] = title
+                }
             }
         }
     }
@@ -348,6 +434,11 @@ final class Online: ObservableObject {
         } catch {
             if !Task.isCancelled { jobError = "任务列表刷新失败，请检查本地服务" }
         }
+    }
+
+    func recordItems(_ page: JobItemsPage, for job: QueueEntry) {
+        guard selectedJobID == job.id else { return }
+        progressHistory.record(page, for: job)
     }
 
     func jobItems(_ id: String, offset: Int, limit: Int = 50) async throws -> JobItemsPage {

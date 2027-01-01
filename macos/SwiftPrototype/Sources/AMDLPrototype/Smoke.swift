@@ -209,6 +209,10 @@ enum Smoke {
         }
         let summary = try await service.diagnostics()
         guard let exported = try JSONSerialization.jsonObject(with: summary) as? [String: Any],
+              exported["schemaVersion"] as? Int == 2, exported["exportedAt"] is String,
+              exported["loginTimeline"] is [Any],
+              let events = exported["runtimeEvents"] as? [[String: Any]],
+              events.contains(where: { $0["phase"] as? String == "ready" }),
               let jobs = exported["downloadDiagnostics"] as? [Any], jobs.isEmpty else {
             throw ProbeError("诊断统计检查失败")
         }
@@ -261,6 +265,11 @@ enum Smoke {
         online.installSmokePreview(job: fixture.job, items: fixture.items)
         try await Task.sleep(nanoseconds: 350_000_000)
         try await Capture.save("job-detail", in: folder)
+        let failed = try detailFixture(failures: true)
+        online.installSmokePreview(job: failed.job, items: failed.items)
+        try await Task.sleep(for: .milliseconds(500))
+        try await Capture.save("failure-reasons", in: folder)
+        online.installSmokePreview(job: fixture.job, items: fixture.items)
         try online.showHistoryFixture()
         try await Capture.save("download-history", in: folder)
         library.page = .music
@@ -419,7 +428,7 @@ enum Smoke {
                                     detail: "\(page.resource.title) · \(targets.count) 首", targets: targets)
     }
 
-    private static func detailFixture() throws -> (job: QueueEntry, items: [JobItem]) {
+    private static func detailFixture(failures: Bool = false) throws -> (job: QueueEntry, items: [JobItem]) {
         let at = Int64(Date().timeIntervalSince1970 * 1000) + 1_000
         let jobJSON = """
         {
@@ -431,12 +440,12 @@ enum Smoke {
           "status":"running",
           "attempt":1,
           "total":6,
-          "succeeded":2,
-          "failed":0,
+          "succeeded":\(failures ? 0 : 2),
+          "failed":\(failures ? 2 : 0),
           "skipped":0,
           "unavailable":0,
           "itemCount":6,
-          "itemsRevision":"7",
+          "itemsRevision":"\(failures ? 8 : 7)",
           "waitingForSession":false,
           "transfer":{
             "bytes":67108864,
@@ -461,8 +470,16 @@ enum Smoke {
           {"id":"item-06","sourceId":"solstice-06","name":"余晖","status":"queued"}
         ]
         """
-        return (try JSONDecoder().decode(QueueEntry.self, from: Data(jobJSON.utf8)),
-                try JSONDecoder().decode([JobItem].self, from: Data(itemsJSON.utf8)))
+        var rows = try JSONDecoder().decode([JobItem].self, from: Data(itemsJSON.utf8))
+        if failures {
+            for (index, code) in [(0, "media_resume_exhausted"), (1, "metadata_dns_transient")] {
+                let previous = rows[index]
+                rows[index] = JobItem(id: previous.id, sourceId: previous.sourceId, status: "failed",
+                                      name: previous.name, errorCode: code, errorMessage: nil,
+                                      firstErrorCode: index == 0 ? "media_timeout_transient" : code)
+            }
+        }
+        return (try JSONDecoder().decode(QueueEntry.self, from: Data(jobJSON.utf8)), rows)
     }
 
     static func run(service: Service, player: Player, resources: URL, library: Library) async {
@@ -535,11 +552,12 @@ enum Smoke {
                         report["audioLevelChanged"] = true
                         report["transport"] = try await transportCheck(library, player, folder)
                         try await settingsCheck(service, library, folder)
+                        report["diagnosticsSchema"] = 2
                         report["startupMS"] = service.startupMS
                         report["independentDirectory"] = true
                         report["online"] = try await onlineCheck(service, library, player, folder)
                         report["screenshots"] = ["library-light", "library-dark", "service", "account",
-                                                 "downloads", "job-detail", "discover", "search", "lyrics",
+                                                 "downloads", "job-detail", "failure-reasons", "discover", "search", "lyrics",
                                                  "playlists", "favorites", "history", "queue",
                                                  "settings-general", "settings-download", "settings-regions", "settings-lyrics", "settings-artwork", "settings-naming", "settings-cache", "settings-account", "settings-about", "settings-dark",
                                                  "catalog-results", "catalog-album", "catalog-album-actions", "catalog-album-download",

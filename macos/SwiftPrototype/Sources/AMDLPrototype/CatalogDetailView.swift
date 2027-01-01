@@ -70,10 +70,10 @@ struct CatalogDetailView: View {
                             Button("载入更多") { load(more: true) }
                                 .controlSize(.large).frame(maxWidth: .infinity)
                         }
-                        if page.next == nil, let id = page.resource.artistId,
+                        if let id = page.resource.artistId,
                            CatalogKind.artists.accepts(id), destination.kind == .albums || destination.kind == .songs {
                             RelatedAlbums(artistID: id, item: page.resource, region: destination.region,
-                                          api: online.api, library: library)
+                                          api: online.api, library: library).id(online.catalogRefresh)
                         }
                     }.padding(.bottom, 18)
                 }
@@ -186,7 +186,7 @@ struct CatalogDetailView: View {
         var parts = [String]()
         if let album = item.albumTitle, !album.isEmpty && destination.kind == .songs { parts.append(album) }
         if let date = item.releaseDate, date.count >= 10 { parts.append(String(date.prefix(10))) }
-        if destination.kind == .albums && page.next == nil && duration >= 60000 {
+        if [.albums, .playlists].contains(destination.kind), page.next == nil, duration >= 60000 {
             parts.append("\(duration / 60000) 分钟")
         }
         return Text(parts.joined(separator: " · ")).font(.system(size: 15))

@@ -95,6 +95,12 @@ enum SharedMusicLink {
                   options: .regularExpression) != nil
     }
 
+    static func libraryTarget(_ raw: String) -> (region: String, id: String)? {
+        let value = clean(raw)
+        guard isLibrary(value), let url = URL(string: value), url.pathComponents.count == 5 else { return nil }
+        return (url.pathComponents[1], url.lastPathComponent)
+    }
+
     static func destination(_ raw: String) -> CatalogDestination? {
         guard let url = CatalogItem.checked(clean(raw), as: .music) else { return nil }
         let parts = Array(url.pathComponents.dropFirst())
@@ -130,11 +136,27 @@ enum JobCommand: String, Identifiable {
 
 struct ProgressHistory {
     private struct Reading {
+        let startedAt: String?
         let attempt, total: Int
         let value: Double
         let weighted: Bool
     }
     private var readings: [String: Reading] = [:]
+    private var detailID: String?
+    private var revision: String?
+    private var finished = Set<String>()
+
+    mutating func record(_ page: JobItemsPage, for job: QueueEntry) {
+        guard page.revision == job.itemsRevision else { return }
+        if detailID != job.id || revision != page.revision {
+            finished.removeAll()
+            detailID = job.id
+            revision = page.revision
+        }
+        let previous = finished.count
+        finished.formUnion(page.items.filter(\.terminal).map(\.sourceId))
+        if finished.count != previous { readings[job.id] = nil }
+    }
 
     mutating func observe(_ jobs: [QueueEntry], at now: Int64) {
         for job in jobs {
@@ -144,14 +166,15 @@ struct ProgressHistory {
             if readings.count >= 256, readings[job.id] == nil, let first = readings.keys.first {
                 readings.removeValue(forKey: first)
             }
-            readings[job.id] = Reading(attempt: job.attempt ?? 0, total: p.total, value: p.value, weighted: p.weighted)
+            readings[job.id] = Reading(startedAt: job.startedAt, attempt: job.attempt ?? 0, total: p.total, value: p.value, weighted: p.weighted)
         }
     }
 
     func progress(_ job: QueueEntry, at now: Int64) -> QueueProgress {
-        let p = job.progress(at: now)
+        let excluded = detailID == job.id && revision == job.itemsRevision ? finished : []
+        let p = job.progress(at: now, excluding: excluded)
         guard job.active, let old = readings[job.id], old.attempt == (job.attempt ?? 0),
-              old.total == p.total else { return p }
+              old.startedAt == job.startedAt, old.total == p.total else { return p }
         let fresh = job.transfer?.isFresh(at: now) == true
         return QueueProgress(total: p.total, done: p.done, value: fresh ? max(old.value, p.value) : p.value,
                              known: p.known && (fresh || !old.weighted), weighted: p.weighted || old.weighted)

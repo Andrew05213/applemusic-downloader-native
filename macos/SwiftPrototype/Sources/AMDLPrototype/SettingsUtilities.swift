@@ -5,13 +5,14 @@ struct CacheControls: View {
     @State private var limit = 500
     @State private var amount = "500"
     @State private var used = 0
+    @State private var entries = 0
     @State private var notice = ""
     @State private var clearing = false
     @State private var busy = false
 
     var body: some View {
         Section {
-            LabeledContent("曲库与封面", value: ByteCountFormatter.string(fromByteCount: Int64(used), countStyle: .file))
+            LabeledContent("曲库与封面", value: ByteCountFormatter.string(fromByteCount: Int64(used), countStyle: .file) + " · \(entries) 项")
             LabeledContent("缓存上限") {
                 TextField("容量", text: $amount).labelsHidden().textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing).frame(width: 95)
@@ -27,7 +28,10 @@ struct CacheControls: View {
         .task {
             limit = await BrowseCache.shared.limit
             amount = String(limit)
-            do { used = try await BrowseCache.shared.prune() } catch { notice = "缓存不可用" }
+            do {
+                used = try await BrowseCache.shared.prune()
+                entries = await BrowseCache.shared.count
+            } catch { notice = "缓存不可用" }
         }
         .confirmationDialog("清理曲库和封面缓存？", isPresented: $clearing) {
             Button("清理缓存", role: .destructive) { update(clear: true) }
@@ -52,6 +56,7 @@ struct CacheControls: View {
                     amount = String(mb)
                     notice = mb == 0 ? "已关闭" : "已调整"
                 }
+                entries = await BrowseCache.shared.count
             } catch { notice = "缓存不可用" }
         }
     }
@@ -175,15 +180,23 @@ extension Service {
         var info: [String: Any] = ["version": AppVersion.current,
                                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
                                    "running": running, "ready": online != nil, "failed": failure != nil]
+        info["schemaVersion"] = 2
+        info["exportedAt"] = ISO8601DateFormatter().string(from: Date())
+        info["loginTimeline"] = try ReportField.json(loginTimeline.steps)
+        info["runtimeEvents"] = try ReportField.json(runtimeHistory)
+        info["liteProcessing"] = ["available": false]
         info["serviceRetries"] = retryCount
         info["startupMS"] = startupMS
         info["historyWriteFailed"] = journal.writeFailed
         info["events"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(journal.events))
         if let online {
-            if let result = try? await online.api.diagnosticJobs() {
+            if let result = try? await online.api.diagnosticJobs(), self.online === online {
                 info["downloadDiagnostics"] = result.summary
             } else {
                 info["downloadDiagnosticsUnavailable"] = true
+            }
+            if self.online === online, let report = try? await online.api.processingReport(), self.online === online {
+                info["liteProcessing"] = try report.summary()
             }
             info["activeJobCount"] = online.activeJobs.count
             info["monitorUnavailable"] = online.monitorUnavailable

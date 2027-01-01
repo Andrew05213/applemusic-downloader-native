@@ -143,7 +143,8 @@ jobs:
           import json, pathlib, subprocess, time
           path, = pathlib.Path('macos/SwiftPrototype/.build').glob('probe.*/smoke.json')
           report = json.loads(path.read_text())
-          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue","interlude","download-history","download-monitor","startup","recovery","local-empty","home-installed","compact-discover","my-playlist-download","settings-runtime"]
+          assert report['screenshots'] == ["library-light","library-dark","service","account","downloads","job-detail","failure-reasons","discover","search","lyrics","playlists","favorites","history","queue","settings-general","settings-download","settings-regions","settings-lyrics","settings-artwork","settings-naming","settings-cache","settings-account","settings-about","settings-dark","catalog-results","catalog-album","catalog-album-actions","catalog-album-download","catalog-artist","catalog-artist-actions","catalog-artist-download","catalog-playlist","catalog-playlist-actions","catalog-playlist-download","catalog-home","catalog-all","catalog-song","player-queue","player-speed","player-expanded-queue","interlude","download-history","download-monitor","startup","recovery","local-empty","home-installed","compact-discover","my-playlist-download","settings-runtime"]
+          assert report["diagnosticsSchema"] == 2
           assert report["independentDirectory"] and set(report["startupMS"]) == {"handshake", "guestWait", "preferences"}
           assert report["emptyInitialLibrary"] and report["installedApp"] and report["audioLevelChanged"]
           assert report["historyAPI"] and report["anonymousLyricsEmpty"] and report["databaseReused"]
@@ -226,6 +227,7 @@ jobs:
             macos/SwiftPrototype/.build/probe.*/account.png
             macos/SwiftPrototype/.build/probe.*/downloads.png
             macos/SwiftPrototype/.build/probe.*/job-detail.png
+            macos/SwiftPrototype/.build/probe.*/failure-reasons.png
             macos/SwiftPrototype/.build/probe.*/discover.png
             macos/SwiftPrototype/.build/probe.*/my-playlists.png
             macos/SwiftPrototype/.build/probe.*/my-playlist-detail.png

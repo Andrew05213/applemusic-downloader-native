@@ -21,6 +21,8 @@ struct Snapshot: Decodable {
         let guestMachine: String?
         let accelerator: String?
         let acceleratorFallback: String?
+        var stage, guestBootEvent: String?
+        var processExitCode: Int?
         var bundleVerifyMs, statePrepareMs, guestBootMs: Int?
         var timings: [String: Int] {
             ["bundleVerify": bundleVerifyMs, "statePrepare": statePrepareMs, "guestBoot": guestBootMs].compactMapValues { $0 }
@@ -69,6 +71,11 @@ private func sparePort() throws -> UInt16 {
 final class Service: ObservableObject {
     let settings = PreferencesStore()
     let journal = ActivityHistory()
+    private(set) var loginTimeline = SessionTimeline()
+    private(set) var runtimeHistory: [RuntimeReport] = []
+    private func recordRuntime(_ event: RuntimeReport) {
+        runtimeHistory = Array(runtimeHistory.suffix(31)) + [event]
+    }
     @Published private(set) var startupMS: [String: Int] = [:]
     @Published private(set) var status = "未启动"
     @Published private(set) var snapshot: Snapshot?
@@ -110,6 +117,7 @@ final class Service: ObservableObject {
         do {
             try launch(resources: resources)
         } catch {
+            recordRuntime(RuntimeReport(nil, failedAt: "desktop_service"))
             failure = (error as? ProbeError)?.message ?? "无法启动 amdl-service"
             if running { shutdown() } else { status = "启动失败" }
         }
@@ -212,8 +220,13 @@ final class Service: ObservableObject {
                 throw ProbeError("状态接口响应无效")
             }
             let info = try JSONDecoder().decode(Snapshot.self, from: data)
-            snapshot = info
             let runtime = info.runtime
+            if snapshot?.runtime.phase != runtime.phase || snapshot?.runtime.stage != runtime.stage ||
+               snapshot?.runtime.acceleratorFallback != runtime.acceleratorFallback {
+                recordRuntime(RuntimeReport(runtime))
+            }
+            loginTimeline.observe(info.session.diagnostics)
+            snapshot = info
             if runtime.phase == "failed" { throw ProbeError(runtime.code ?? "Guest 启动失败") }
             if runtime.phase != "ready", online != nil {
                 online?.close()
@@ -304,6 +317,10 @@ final class Service: ObservableObject {
         cancelRequests()
         exitCode = proc.terminationStatus
         if !stopping || exitCode != 0 { failure = failure ?? "服务意外退出" }
+        if failure != nil && snapshot?.runtime.phase != "failed" {
+            recordRuntime(RuntimeReport(snapshot?.runtime, failedAt: snapshot?.runtime.stage ?? "desktop_service",
+                                        exitCode: proc.terminationStatus))
+        }
         child = nil
         input = nil
         snapshot = nil

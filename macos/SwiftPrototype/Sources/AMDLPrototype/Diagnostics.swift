@@ -5,8 +5,11 @@ struct SessionDiagnostics: Decodable {
     struct Failure: Decodable {
         let stage, code: String?
         let at: Int64?
+        var attempt, seq, httpStatus: Int?
+        var outcome: String?
     }
     let lastFailure: Failure?
+    var events: [Failure]?
 }
 
 enum LoginFeedback {
@@ -52,7 +55,19 @@ struct DiagnosticJobs: Decodable {
     struct Job: Decodable {
         struct Item: Decodable {
             let status, errorCode, firstErrorCode: String?
+            let position: Int?
+            let timing: TrackMetrics?
+            private enum CodingKeys: String, CodingKey { case status, errorCode, firstErrorCode, position, timing }
+            init(from decoder: Decoder) throws {
+                let data = try decoder.container(keyedBy: CodingKeys.self)
+                status = try data.decodeIfPresent(String.self, forKey: .status)
+                errorCode = try data.decodeIfPresent(String.self, forKey: .errorCode)
+                firstErrorCode = try data.decodeIfPresent(String.self, forKey: .firstErrorCode)
+                position = try data.decodeIfPresent(Int.self, forKey: .position)
+                timing = try? data.decode(TrackMetrics.self, forKey: .timing)
+            }
         }
+        let status: String?
         let total, succeeded, failed, skipped, unavailable: Int
         let errorCode: String?
         let items: [Item]?
@@ -62,20 +77,40 @@ struct DiagnosticJobs: Decodable {
     let jobs: [Job]
 
     var summary: [[String: Any]] {
-        jobs.prefix(32).map { job in
+        var budget = 3072
+        return jobs.prefix(32).map { job in
             var counts = [String: Int](), first = [String: Int]()
-            for item in (job.items ?? []).lazy.filter({ $0.status != nil }).prefix(64) {
-                counts[DiagnosticReason.download(item.errorCode).rawValue, default: 0] += 1
-                if let code = item.firstErrorCode {
-                    first[DiagnosticReason.download(code).rawValue, default: 0] += 1
+            var details = [[String: Any]](), metrics = [[String: Int]]()
+            var omitted = 0, skipped = job.omittedTimings ?? 0
+            for (index, item) in (job.items ?? []).enumerated() {
+                let position = max(1, item.position ?? index + 1)
+                if let timing = item.timing {
+                    if timing.valid && metrics.count < 1024 && budget > 0 {
+                        metrics.append(timing.fields(position: position))
+                        budget -= 1
+                    } else { skipped += 1 }
                 }
+                guard let status = item.status, ["failed", "interrupted", "unavailable", "skipped"].contains(status) else { continue }
+                let reason = DiagnosticReason.download(item.errorCode).rawValue
+                counts[reason, default: 0] += 1
+                guard details.count < 64 else { omitted += 1; continue }
+                var detail: [String: Any] = ["position": position, "status": status, "reason": reason]
+                if let code = item.firstErrorCode {
+                    let category = DiagnosticReason.download(code).rawValue
+                    first[category, default: 0] += 1
+                    detail["firstReason"] = category
+                }
+                details.append(detail)
             }
-            for (code, count) in job.omittedReasons ?? [:] {
+            for (code, count) in job.omittedReasons ?? [:] where count > 0 && count <= 100_000_000 {
                 counts[DiagnosticReason.download(code).rawValue, default: 0] += count
+                omitted += count
             }
             var row: [String: Any] = ["total": job.total, "succeeded": job.succeeded, "failed": job.failed,
                                       "skipped": job.skipped, "unavailable": job.unavailable, "reasons": counts,
-                                      "sampleFirstReasons": first, "omittedTimings": job.omittedTimings ?? 0]
+                                      "sampleFirstReasons": first, "omittedTimings": skipped,
+                                      "items": details, "omittedItems": omitted, "trackTimings": metrics]
+            row["status"] = ReportField.allow(job.status, "queued running cancelling cancelled failed partial interrupted succeeded")
             if let code = job.errorCode { row["reason"] = DiagnosticReason.download(code).rawValue }
             return row
         }
@@ -107,6 +142,7 @@ enum DiagnosticReason: String, Codable {
 
     static func download(_ code: String?) -> Self {
         switch code {
+        case "media_resume_exhausted", "media_resume_rejected": return .network
         case "disk_full": return .storage
         case "permission_denied", "file_access_denied", "output_failed": return .permission
         case "metadata_failed", "catalog_track_missing", "track_source_missing": return .metadata

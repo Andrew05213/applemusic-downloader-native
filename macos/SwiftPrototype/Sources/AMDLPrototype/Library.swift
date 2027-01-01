@@ -146,6 +146,44 @@ final class Library: ObservableObject {
     @Published var expanded = false
     @Published var sidebar = true
     @Published var searchTerm = ""
+    @Published private(set) var accountStorefront: String?
+    @Published private(set) var selectedStorefront: String?
+    @Published var queueNotice = ""
+    var storefrontOptions: [String] {
+        var values = ["us", "cn", "hk", "tw", "jp", "kr", "gb"]
+        for code in [accountStorefront, selectedStorefront].compactMap({ $0 }) where !values.contains(code) {
+            values.append(code)
+        }
+        return values
+    }
+
+    static func validRegion(_ raw: String?) -> String? {
+        guard let code = raw?.lowercased(), code.utf8.count == 2,
+              code.utf8.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        return code
+    }
+
+    func followAccount(_ code: String?, online: Online) {
+        accountStorefront = Self.validRegion(code)
+        applyStorefront(online)
+    }
+
+    func chooseStorefront(_ code: String?, online: Online?) {
+        selectedStorefront = Self.validRegion(code)
+        applyStorefront(online)
+        scheduleSave()
+    }
+
+    private func applyStorefront(_ online: Online?) {
+        storefront = selectedStorefront ?? accountStorefront ?? "us"
+        guard let online, online.region != storefront else { return }
+        online.region = storefront
+        if !online.searched.isEmpty {
+            online.term = online.searched
+            online.search(kind: online.scope)
+        }
+    }
+
     @Published var storefront = "us" {
         didSet {
             guard oldValue != storefront else { return }
@@ -231,7 +269,9 @@ final class Library: ObservableObject {
                 player.setSpeed(state.speed)
                 player.volume = min(1, max(0, state.volume))
                 repeatOne = state.repeatOne
-                if ["us","cn","hk","tw","jp","kr","gb"].contains(state.region) { storefront = state.region }
+                // Empty means automatic. Old profiles only stored the selected region.
+                selectedStorefront = Self.validRegion(state.selectedStorefront ?? (state.region == "us" ? "" : state.region))
+                storefront = selectedStorefront ?? "us"
             }
             stateURL = url
         } catch {
@@ -259,7 +299,7 @@ final class Library: ObservableObject {
                                queue: queue.compactMap(LocalState.key),
                                position: queue.prefix(order.position).compactMap(LocalState.key).count,
                                speed: player.speed, volume: player.volume, repeatOne: repeatOne,
-                               region: storefront, stopped: !hasSelection)
+                               region: storefront, stopped: !hasSelection, selectedStorefront: selectedStorefront ?? (accountStorefront == nil && storefront != "us" ? storefront : ""))
         do { try state.write(to: stateURL) }
         catch { importNotice = "未能保存本地音乐记录，请检查磁盘空间。" }
     }
@@ -302,13 +342,35 @@ final class Library: ObservableObject {
         loadSelection(plan.songs[plan.start], list: plan.songs, play: true, at: plan.start)
     }
 
+    func endOnlineSession() {
+        if hasSelection && current.catalogRegion != nil {
+            stopPlayback()
+        } else {
+            for entry in order.entries where entry.song.catalogRegion != nil { order.remove(entry.id) }
+            catalogAPI = nil
+            allowAuthorizedPlayback = false
+        }
+        history.removeAll { $0.catalogRegion != nil }
+        queueNotice = ""
+    }
+
+    private func accepts(_ song: Song) -> Bool {
+        if let region = song.catalogRegion, let queued = queue.compactMap(\.catalogRegion).first, queued != region {
+            queueNotice = "队列正在播放 " + queued.uppercased() + " 区的歌曲。请切换到该地区，或直接播放新地区的歌曲。"
+            return false
+        }
+        return true
+    }
+
     func playNext(_ song: Song, api: DesktopAPI, allowFullPlayback: Bool) {
+        guard accepts(song) else { return }
         catalogAPI = api
         allowAuthorizedPlayback = allowFullPlayback
         enqueue(song, next: true)
     }
 
     func appendToQueue(_ song: Song, api: DesktopAPI, allowFullPlayback: Bool) {
+        guard accepts(song) else { return }
         catalogAPI = api
         allowAuthorizedPlayback = allowFullPlayback
         enqueue(song, next: false)

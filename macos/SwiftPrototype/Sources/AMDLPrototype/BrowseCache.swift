@@ -10,7 +10,11 @@ actor BrowseCache {
     private let root: URL
     private let fm = FileManager.default
     private(set) var limit: Int
+    static let maximumEntries = 2048
+    private(set) var count = 0
+    private(set) var catalogGeneration = 0
     private var usedBytes: Int?
+    private var accessed = [String: Date]()
     private var covers = [String: Task<Data, Error>]()
     private var generation = 0
     private final class Entry {
@@ -21,6 +25,7 @@ actor BrowseCache {
     private let hot = NSCache<NSString, Entry>()
     private func resetMemory() {
         generation += 1
+        catalogGeneration += 1
         hot.removeAllObjects()
         covers.removeAll()
         usedBytes = nil
@@ -36,18 +41,41 @@ actor BrowseCache {
 
     private func file(_ key: String) -> URL {
         let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return root.appendingPathComponent(name + ".entry")
+        let artwork = key.hasPrefix("cover/") || key.hasPrefix("motion/")
+        return root.appendingPathComponent((artwork ? "art-" : "catalog-") + name + ".entry")
+    }
+
+    // Reading changes recency, never the response timestamp used for expiry.
+    private func touch(_ file: URL) {
+        let now = Date()
+        accessed[file.lastPathComponent] = now
+        var url = file
+        var values = URLResourceValues()
+        values.contentAccessDate = now
+        try? url.setResourceValues(values)
+    }
+
+    func refreshCatalog() throws {
+        catalogGeneration += 1
+        hot.removeAllObjects()
+        _ = try prune(catalogOnly: true)
+    }
+
+    func saveResponse(_ data: Data, key: String, generation: Int) {
+        guard generation == catalogGeneration else { return }
+        insert(data, for: key)
     }
 
     func read(_ key: String, age: TimeInterval) -> Data? {
         guard limit > 0 else { return nil }
         let url = file(key)
         let name = url.lastPathComponent as NSString
-        if let hit = hot.object(forKey: name), -hit.date.timeIntervalSinceNow < age { return hit.data }
+        if let hit = hot.object(forKey: name), -hit.date.timeIntervalSinceNow < age { touch(url); return hit.data }
         guard let info = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]),
               info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= (key.hasPrefix("motion/") ? 24 : 8) << 20,
               let date = info.contentModificationDate, -date.timeIntervalSinceNow < age else { return nil }
         guard let data = try? Data(contentsOf: url) else { return nil }
+        touch(url)
         hot.setObject(Entry(data, date), forKey: name, cost: data.count)
         return data
     }
@@ -60,8 +88,10 @@ actor BrowseCache {
             let old = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             try data.write(to: url, options: .atomic)
             hot.setObject(Entry(data, Date()), forKey: url.lastPathComponent as NSString, cost: data.count)
+            accessed[url.lastPathComponent] = Date()
+            if old == 0 { count += 1 }
             if let usedBytes { self.usedBytes = usedBytes + data.count - old }
-            if usedBytes == nil || (usedBytes ?? 0) > (limit << 20) { _ = try prune() }
+            if count > Self.maximumEntries || usedBytes == nil || (usedBytes ?? 0) > (limit << 20) { _ = try prune() }
         } catch { /* A full or unavailable cache must not block browsing. */ }
     }
 
@@ -73,10 +103,10 @@ actor BrowseCache {
         do { return try prune() } catch { limit = previous; throw error }
     }
 
-    func prune(clear: Bool = false) throws -> Int {
+    func prune(clear: Bool = false, catalogOnly: Bool = false) throws -> Int {
         if clear { resetMemory() }
-        guard fm.fileExists(atPath: root.path) else { usedBytes = 0; return 0 }
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+        guard fm.fileExists(atPath: root.path) else { usedBytes = 0; count = 0; accessed.removeAll(); return 0 }
+        let keys: Set<URLResourceKey> = [.contentAccessDateKey, .contentModificationDateKey, .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
         let urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys))
         var entries = [(url: URL, date: Date, bytes: Int)]()
         var used = 0
@@ -84,13 +114,20 @@ actor BrowseCache {
             guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
                   info.isSymbolicLink != true, let bytes = info.fileSize else { continue }
             used += bytes
-            entries.append((url, info.contentModificationDate ?? .distantPast, bytes))
+            let last = accessed[url.lastPathComponent] ?? max(info.contentAccessDate ?? .distantPast,
+                                                               info.contentModificationDate ?? .distantPast)
+            entries.append((url, last, bytes))
         }
+        count = entries.count
+        accessed = Dictionary(uniqueKeysWithValues: entries.map { ($0.url.lastPathComponent, $0.date) })
         for entry in entries.sorted(by: { $0.date < $1.date }) {
-            if !clear && used <= limit << 20 { break }
+            let stale = catalogOnly && !entry.url.lastPathComponent.hasPrefix("art-")
+            guard clear || stale || count > Self.maximumEntries || used > limit << 20 else { continue }
             try fm.removeItem(at: entry.url)
             hot.removeObject(forKey: entry.url.lastPathComponent as NSString)
             used -= entry.bytes
+            count -= 1
+            accessed[entry.url.lastPathComponent] = nil
         }
         usedBytes = used
         return used

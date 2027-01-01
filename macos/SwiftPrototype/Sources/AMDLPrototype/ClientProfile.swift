@@ -64,6 +64,7 @@ struct LocalState: Codable {
     var repeatOne: Bool
     var region: String
     var stopped: Bool
+    var selectedStorefront: String? = nil
 
     static func key(_ song: Song) -> String? {
         guard song.id.isFileURL, song.authorizedTrack == nil else { return nil }

@@ -133,6 +133,8 @@ struct QueueEntry: Decodable, Identifiable {
     let url, title, existingPolicy: String?
     let total, succeeded, skipped, failed, unavailable: Int
     let attempt: Int?
+    var startedAt: String? = nil
+    var items: [JobItem]? = nil
     let errorCode, errorMessage: String?
     let transfer: JobTransfer?
     let itemCount: Int?
@@ -164,11 +166,12 @@ struct QueueEntry: Decodable, Identifiable {
         return "下载任务 · " + String(id.prefix(8))
     }
 
-    private func transferItems(at now: Int64) -> [TransferItem] {
+    private func transferItems(at now: Int64, excluding finished: Set<String> = []) -> [TransferItem] {
         guard active, let value = transfer, value.isFresh(at: now) else { return [] }
         var seen = Set<String>()
+        let terminal = finished.union((items ?? []).filter(\.terminal).map(\.sourceId))
         return (value.items ?? []).filter { item in
-            item.isValid && item.progress < 0.99 && seen.insert(item.sourceId).inserted
+            !terminal.contains(item.sourceId) && item.isValid && item.progress < 0.99 && seen.insert(item.sourceId).inserted
         }
     }
 
@@ -176,12 +179,12 @@ struct QueueEntry: Decodable, Identifiable {
         transferItems(at: now).first(where: { $0.sourceId == sourceId })
     }
 
-    func progress(at now: Int64) -> QueueProgress {
+    func progress(at now: Int64, excluding finished: Set<String> = []) -> QueueProgress {
         let fresh = transfer?.isFresh(at: now) == true
         let budget = fresh ? transfer?.totals : nil
         let total = max(self.total, budget?.items ?? 0)
         let done = min(total, self.done)
-        let activeItems = transferItems(at: now)
+        let activeItems = transferItems(at: now, excluding: finished)
         let weighted = budget != nil || !activeItems.isEmpty
         var value = Double(done) + activeItems.reduce(0) { $0 + $1.progress }
         if active, let budget, budget.items == total, budget.totalBytes > 0, budget.unknownItems == 0 {
@@ -233,6 +236,9 @@ struct QueueResult: Decodable {
 struct JobItem: Decodable, Identifiable, Equatable {
     let id, sourceId, status: String
     let name, errorCode, errorMessage, firstErrorCode: String?
+    var terminal: Bool {
+        ["succeeded", "failed", "skipped", "unavailable", "cancelled", "interrupted"].contains(status)
+    }
 
     var title: String {
         if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
@@ -460,6 +466,7 @@ final class DesktopAPI {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
+        let revision = cacheKey == nil ? 0 : await BrowseCache.shared.catalogGeneration
         if !refresh, let cacheKey, let cached = await BrowseCache.shared.read(cacheKey, age: 300),
            let value = try? JSONDecoder().decode(T.self, from: cached) { return value }
         let (data, response) = try await session.data(for: request)
@@ -511,7 +518,7 @@ final class DesktopAPI {
         }
         if http.statusCode == 204, let empty = emptyResponse { return empty }
         let result = try JSONDecoder().decode(T.self, from: data)
-        if let cacheKey { await BrowseCache.shared.insert(data, for: cacheKey) }
+        if let cacheKey { await BrowseCache.shared.saveResponse(data, key: cacheKey, generation: revision) }
         return result
     }
 
@@ -627,8 +634,12 @@ final class DesktopAPI {
         return result
     }
 
+    func processingReport() async throws -> ProcessingReport {
+        try await send("/api/native/processing", timeout: 3)
+    }
+
     func diagnosticJobs() async throws -> DiagnosticJobs {
-        try await send("/api/native/processing", query: [URLQueryItem(name: "scope", value: "jobs")])
+        try await send("/api/native/processing", query: [URLQueryItem(name: "scope", value: "jobs")], timeout: 5)
     }
 
     func preferences(_ options: DownloadOptions? = nil, reset: Bool = false) async throws -> PreferencesReply {

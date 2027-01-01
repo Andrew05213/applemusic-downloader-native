@@ -18,6 +18,13 @@ enum DownloadFormat {
          "decrypting": "正在解密", "tagging": "正在写入标签", "publish": "正在保存"][raw] ?? "正在处理"
     }
 
+    static func failure(_ item: JobItem) -> String {
+        let last = failure(code: item.errorCode ?? item.firstErrorCode, message: item.errorMessage)
+        guard item.status == "failed", let first = item.firstErrorCode, !first.isEmpty,
+              let final = item.errorCode, first != final else { return last }
+        return last + " 首次失败：" + failure(code: first, message: nil)
+    }
+
     static func failure(code: String?, message: String?) -> String {
         switch code ?? "" {
         case "retry_item_not_observed": return "未收到曲目处理记录，请导出诊断。"
@@ -44,9 +51,25 @@ enum DownloadFormat {
         case "playlist_pagination_failed": return "未能读取完整歌单，请刷新后重试。"
         case "catalog_track_missing", "track_source_missing": return "未匹配到对应曲目，请检查歌单与地区。"
         case "track_type_unsupported": return "当前曲目类型不支持下载。"
-        case "media_http2_transient", "media_resume_unavailable_transient", "media_resume_exhausted":
-            return "媒体传输中断，请稍后重试此曲。"
+        case "media_http2_transient": return "服务器中断了 HTTP/2 传输，请检查网络后重试。"
+        case "media_resume_unavailable_transient": return "服务器未提供续传信息，请重新下载此曲。"
+        case "media_resume_exhausted": return "传输反复中断，已达到续传次数上限。"
+        case "playlist_not_found": return "歌单不存在或在当前地区不可用。"
+        case "playlist_no_downloadable_tracks": return "歌单没有可下载的曲目，请查看明细。"
+        case "download_result_missing": return "下载结果未确认，请检查文件后重试失败项。"
         default:
+            if let code, code.hasSuffix("_transient") {
+                let stage = code.hasPrefix("metadata_") ? "目录解析" :
+                    (code.hasPrefix("manifest_") ? "媒体地址解析" : (code.hasPrefix("media_") ? "媒体传输" : "下载"))
+                if code.hasSuffix("_dns_transient") { return stage + "无法解析服务器地址，请检查 DNS 或代理。" }
+                if code.hasSuffix("_timeout_transient") { return stage + "超时，请检查网络或本地服务。" }
+                if code.hasSuffix("_connection_transient") { return stage + "连接中断，请检查网络后重试。" }
+                if message?.contains("HTTP 429") == true { return "请求过于频繁，请稍后重试（HTTP 429）。" }
+                if message?.range(of: #"HTTP 5([0-9]{2}|xx)"#, options: .regularExpression) != nil {
+                    return "服务器暂时不可用，请稍后重试（HTTP 5xx）。"
+                }
+                return stage + "暂时遇到网络问题，请稍后重试。"
+            }
             if let message = message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
                 return "失败原因：" + String(message.prefix(400))
             }
@@ -111,7 +134,7 @@ struct DownloadDetailView: View {
             }.buttonStyle(.plain).help("返回下载任务")
             Divider().frame(height: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(job.heading).font(.system(size: 22, weight: .bold)).lineLimit(1)
+                Text(online.heading(job)).font(.system(size: 22, weight: .bold)).lineLimit(1)
                     .help(job.url ?? job.heading)
                 Text("\(job.qualityLabel) · \(job.policyLabel) · 任务 \(String(job.id.prefix(8)))")
                     .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
@@ -293,7 +316,7 @@ struct DownloadDetailView: View {
                     .foregroundStyle(itemColor(item.status, paused: paused)).frame(width: 74, alignment: .trailing)
             }.frame(height: 28)
             if let failure {
-                Text(failure).font(.system(size: 11.5)).foregroundStyle(.orange).lineLimit(2)
+                Text(failure).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2).help(failure)
                     .padding(.leading, 58).padding(.bottom, 5).padding(.trailing, 8)
             }
         }
@@ -318,7 +341,7 @@ struct DownloadDetailView: View {
     private func itemFailure(_ item: JobItem) -> String? {
         guard ["failed", "unavailable", "interrupted"].contains(item.status) ||
                 (item.status == "skipped" && (item.errorCode == "duplicate_track" || item.firstErrorCode == "duplicate_track")) else { return nil }
-        return DownloadFormat.failure(code: item.errorCode ?? item.firstErrorCode, message: item.errorMessage)
+        return DownloadFormat.failure(item)
     }
 
     private var statusColor: Color {
@@ -370,6 +393,7 @@ struct DownloadDetailView: View {
             guard page.items.count <= pageSize, page.total >= 0, !page.revision.isEmpty else {
                 throw ProbeError("曲目明细分页无效")
             }
+            online.recordItems(page, for: job)
             items = page.items
             pageTotal = page.total
             if page.total > 0, start >= page.total {

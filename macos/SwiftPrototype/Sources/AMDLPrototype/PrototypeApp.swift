@@ -144,7 +144,7 @@ private struct Dashboard: View {
                 }
             }
             .onChange(of: service.online == nil) { _, offline in
-                if offline { library.forgetPlaylists() }
+                if offline { library.forgetPlaylists(); library.endOnlineSession() }
             }
             .overlay {
                 TransportOverlay(library: library, player: player)
@@ -168,6 +168,10 @@ private struct Dashboard: View {
             .onChange(of: player.ended) { _, ended in
                 if ended && !CommandLine.arguments.contains("--smoke") { library.move(1, automatic: true) }
             }
+            .alert("播放地区不同", isPresented: Binding(get: { !library.queueNotice.isEmpty },
+                                                  set: { if !$0 { library.queueNotice = "" } })) {
+                Button("好") { library.queueNotice = "" }
+            } message: { Text(library.queueNotice) }
             .alert("本地音乐", isPresented: Binding(get: { !library.importNotice.isEmpty },
                                                    set: { if !$0 { library.importNotice = "" } })) {
                 Button("好") { library.importNotice = "" }
@@ -209,8 +213,8 @@ private struct Chrome: View {
                 }.disabled(library.forward.isEmpty).keyboardShortcut("]", modifiers: .command).accessibilityLabel("前进").help("前进 ⌘]")
             }.padding(.horizontal, 3).nativeGlass()
             Spacer()
-            if let online = service.online, let detail = library.location.detail {
-                Button { Task { await online.reader.load(detail, api: online.api, refresh: true) } } label: {
+            if let online = service.online, library.location.detail != nil {
+                Button { Task { await online.refreshCatalog(library) } } label: {
                     Image(systemName: "arrow.clockwise")
                 }.help("刷新详情").keyboardShortcut("r", modifiers: .command)
             }
@@ -221,25 +225,21 @@ private struct Chrome: View {
                     .frame(width: 30, height: 30).contentShape(Rectangle())
             }.help("下载任务")
             Menu {
-                ForEach(["us", "cn", "hk", "tw", "jp", "kr", "gb"], id: \.self) { code in
-                    Button {
-                        library.storefront = code
-                        if let online = service.online {
-                            online.region = code
-                            if !online.searched.isEmpty {
-                                online.term = online.searched
-                                online.search(kind: online.scope)
-                            }
-                        }
-                    } label: {
-                        if code == library.storefront { Label(regions[code] ?? code, systemImage: "checkmark") }
+                Button { library.chooseStorefront(nil, online: service.online) } label: {
+                    if library.selectedStorefront == nil { Label("跟随账号", systemImage: "checkmark") }
+                    else { Text("跟随账号") }
+                }
+                Divider()
+                ForEach(library.storefrontOptions, id: \.self) { code in
+                    Button { library.chooseStorefront(code, online: service.online) } label: {
+                        if code == library.selectedStorefront { Label(regions[code] ?? code, systemImage: "checkmark") }
                         else { Text(regions[code] ?? code) }
                     }
                 }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "globe")
-                    Text(regions[library.storefront] ?? "美国")
+                    Text(regions[library.storefront] ?? library.storefront.uppercased())
                     Image(systemName: "chevron.down").font(.caption)
                 }
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()

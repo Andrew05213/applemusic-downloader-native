@@ -23,13 +23,7 @@ struct OnlinePage: View {
                     }
                     if [.home, .discover, .search].contains(library.page) {
                         Button {
-                            if library.page == .search {
-                                online.term = online.searched
-                                online.search(kind: online.scope, refresh: true)
-                            } else {
-                                let feed = library.page == .home ? online.home : online.discovery
-                                if let key = feed.key { Task { await feed.load(key, api: online.api, refresh: true) } }
-                            }
+                            Task { await online.refreshCatalog(library) }
                         } label: {
                             Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
                         }.buttonStyle(.plain).help("刷新当前目录").keyboardShortcut("r", modifiers: .command)
@@ -186,13 +180,20 @@ private struct SearchView: View {
                     Spacer()
                     Button("显示全部") { online.selectScope(kind) }.buttonStyle(.plain).foregroundStyle(Color.rose)
                 }
-                ForEach(Array(online.songs.prefix(5).enumerated()), id: \.element.id) { i, item in result(item, i) }
-                Color.clear.frame(height: 20)
+                ForEach(Array(online.songs.enumerated()), id: \.element.id) { i, item in result(item, i) }
             } else {
                 CatalogShelf(items: index.groups[kind] ?? [], title: kind.title, layout: "shelf",
                              region: library.storefront, library: library,
-                             showAll: { online.selectScope(kind) }).padding(.bottom, 20)
+                             showAll: { online.selectScope(kind) })
             }
+            if index.cursors[kind] != nil {
+                Button(online.failedGroup == kind ? "重新载入" : "载入更多" + kind.title) { online.appendGroup(kind) }
+                    .disabled(online.searching)
+                    .overlay(alignment: .trailing) {
+                        if online.pendingGroup == kind { ProgressView().controlSize(.small).offset(x: 24) }
+                    }.frame(maxWidth: .infinity).padding(.top, 10)
+            }
+            Color.clear.frame(height: 20)
         }
     }
 

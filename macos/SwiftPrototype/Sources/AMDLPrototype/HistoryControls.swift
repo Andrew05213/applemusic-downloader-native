@@ -38,7 +38,7 @@ struct JobCommands: View {
             Button("在 Finder 中显示", systemImage: "folder") { Task { await online.reveal(job) } }
             if job.active {
                 if job.waitingForSession == true {
-                    Button("继续", systemImage: "play") { online.submit(.recheck) }.disabled(online.signing)
+                    Button("继续", systemImage: "play") { online.submit(.recheck, forJob: job.id) }.disabled(online.signing)
                 }
             } else {
                 if job.status == "interrupted" { option(.resume, "play") }

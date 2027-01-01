@@ -17,8 +17,14 @@ struct PlaylistSync: View {
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
+            .onChange(of: online.session.state) { previous, state in
+                if state == "needs_login" && previous != state { library.endOnlineSession() }
+            }
             .task(id: online.session.state + "/" + (online.session.region ?? "") + "/" + library.storefront) {
                 guard !store.preview else { return }
+                let prior = library.storefront
+                library.followAccount(online.session.state == "authenticated" ? online.session.region : nil, online: online)
+                if prior != library.storefront { return }
                 library.forgetPlaylists()
                 guard online.session.state == "authenticated" else { store.reset(); return }
                 await store.load(online, region: library.storefront)
@@ -33,7 +39,7 @@ struct PlaylistRefresh: View {
 
     var body: some View {
         if online.session.state == "authenticated" && !store.preview {
-            Button { Task { await store.load(online, region: library.storefront, refresh: true) } } label: {
+            Button { Task { await online.refreshCatalog(library) } } label: {
                 Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
             }.buttonStyle(.plain).help("刷新歌单").disabled(store.list.loading)
                 .keyboardShortcut("r", modifiers: .command)
@@ -157,13 +163,23 @@ struct PlaylistLibraryView: View {
             }
     }
 
+    private func playlistCaption(_ item: CatalogItem, _ page: PlaylistPage) -> String {
+        let count = item.trackCount ?? page.rows.count
+        var caption = count > 0 ? "歌单 · \(count) 首" : "我的歌单"
+        if page.next == nil, page.rows.count >= count {
+            let minutes = page.rows.reduce(0) { $0 + ($1.duration ?? 0) } / 60000
+            if minutes > 0 { caption += " · \(minutes) 分钟" }
+        }
+        return caption
+    }
+
     private func hero(_ item: CatalogItem, page: PlaylistPage) -> some View {
         HStack(spacing: 24) {
             cover(item, region: page.region, hover: false)
                 .frame(width: 164, height: 164).clipShape(RoundedRectangle(cornerRadius: 12))
                 .shadow(color: .black.opacity(0.25), radius: 9, y: 5)
             VStack(alignment: .leading, spacing: 9) {
-                Text(item.trackCount.map { "歌单 · \($0) 首" } ?? "我的歌单").foregroundStyle(.white.opacity(0.85))
+                Text(playlistCaption(item, page)).foregroundStyle(.white.opacity(0.85))
                 Text(item.title).font(.system(size: 29, weight: .bold)).lineLimit(2)
                 if !item.artist.isEmpty { Text(item.artist).font(.system(size: 17, weight: .medium)).lineLimit(1) }
                 HStack(spacing: 12) {
@@ -176,7 +192,8 @@ struct PlaylistLibraryView: View {
                         Link(destination: url) { Image(systemName: "arrow.up.right.square") }.help("Apple Music")
                     }
                     if !store.preview {
-                        Button { load(id: item.id, more: false) } label: { Image(systemName: "arrow.clockwise") }
+                        Button { Task { await online.refreshCatalog(library) } } label: { Image(systemName: "arrow.clockwise") }
+                            .keyboardShortcut("r", modifiers: .command)
                             .buttonStyle(.plain).help("刷新歌单").disabled(page.loading)
                     }
                 }.controlSize(.large).padding(.top, 6)
