@@ -4,6 +4,23 @@
 
 Native 1.0.1 的实际安装器身份、逐文件清单和 Source/Built-Using 核查见[冻结材料记录](releases/1.0.1/README.md)。该记录只针对发布提交，不将后续 main 或 CI 视为旧安装器证据。Android/Apple 材料按维护者要求暂缓继续核查，仍保持未完成状态。
 
+## 本次双架构构建材料
+
+Beta Preview 和复用该工作流的双架构分发演练会在安装包解包审计之后运行 `native-runtime/windows-materials.js`。先查看 `native-dual-windows-materials` 中的 `SUMMARY.md` 和 `summary.json`，再按 `amd64/`、`arm64/` 进入对应目录。两份安装包的文件名和 SHA-256 应与同一次运行的 `dual-windows.json` 一致。
+
+| 文件 | 核查范围 |
+| --- | --- |
+| `index.json` | 绑定提交、版本、架构、安装包、ASAR 和 runtime 清单摘要，列出其余材料的大小和 SHA-256 |
+| `components.json`、`qemu.json` | 实际解包文件及哈希、组件来源、构建锁定信息、QEMU 可执行文件、DLL 和固件逐项清单 |
+| `licenses.json`、`licenses/` | 从安装包按限定路径复制的声明、许可证和 Chromium credits，保留来源路径和摘要 |
+| `go/inventory.json`、`go/` | 读取两份 Windows Go 程序的构建信息，离线核对工具链和模块校验和，收集标准库及模块许可证候选 |
+| `npm-build.json` | 构建锁文件中的版本、完整性摘要及许可声明。可能含未安装的可选依赖，不能据此判定实际分发范围 |
+| `gaps.json` | 缺失文本、未核实的源码与二进制对应关系、第三方声明和分发材料等 |
+
+各架构的预览证据以 `materialsSHA256` 绑定材料索引。`dual-verify` 按本次运行的产物 ID 取回材料并重算文件摘要。混入其他提交、架构、额外文件或文件损坏都会阻断汇总。若下游验收中断，可在 1 天内查看 `native-windows-materials-amd64` 和 `native-windows-materials-arm64` 中已生成的单架构材料。汇总包保留 7 天。
+
+未挂载或提取 Guest 磁盘。Guest Agent 身份来自构建证据，initramfs 和 `system.qcow2` 内部文件未逐项复核。QEMU、Debian、FFmpeg 等组件的源码、补丁及编译配置仍须对应到实际分发的二进制。报告保持 `authorizationReviewComplete=false`，不会修改发布策略或覆盖历史冻结记录。
+
 ## 已发布资料
 
 [Native 1.0.0 Release](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.0) 附带：

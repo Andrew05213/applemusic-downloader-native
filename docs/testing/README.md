@@ -14,6 +14,14 @@ git diff --check
 
 `npm test` 使用 `electron/native-ci.js` 的原生/共享集合，包含文档回归。`npm run test:all` 扫描当前 `test/**/*.test.js`，`npm run test:electron` 扫描 Electron 单元测试。它们不包含 `legacy/v1/` 的旧专属测试。
 
+双架构材料与锁定输入可独立离线回归。以下命令使用临时目录和模拟下载，不运行安装包或访问账号。
+
+```powershell
+node electron/native-build-environment.js --test test/electron/native-packaging.test.js test/electron/native-locked-inputs.test.js test/electron/native-cloud-arm64-preview.test.js
+```
+
+Beta Preview 只缓存锁文件指定的 ARM64 rootfs、x64 和 ARM64 QEMU 安装器。ARM64 构建还使用 x64 的 qemu-img 压缩系统盘。每次读取均校验摘要，损坏的普通缓存文件会重新下载。GitHub 附件 API 遇到 403 或临时网络错误时可切换到上游公开附件地址，两条路径共用同一个 SHA-256。QEMU 保持原始来源与 SHA-512。超时、限流和服务端临时失败按退避间隔重试，总计最多 5 次。摘要不符立即失败，不能用替换锁定值的方式重试。下载或材料汇总异常时核对同次运行的[双架构材料](../compliance/native-status.md)。
+
 Go 模块位于 `apple-music-downloader/`。Linux CI 执行全量 race/vet 和 guest 交叉编译。Windows CI 编译 backend/service，运行协议 smoke 和 Go race；已知旧 Wrapper 会话 directory-Sync 用例在 Windows 跳过，由 Linux 全量覆盖。当前矩阵和跳过表达式以 `.github/workflows/verify.yml`、`electron/native-ci-windows.ps1` 为准。
 
 Windows Go race 需使用 ASCII 临时路径。CI 适配仅设置测试进程的临时路径和默认所有者，并恢复状态，不放宽产品 ACL、目录身份或重解析点校验。

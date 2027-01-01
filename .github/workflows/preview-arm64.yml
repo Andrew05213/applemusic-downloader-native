@@ -49,6 +49,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Cache locked rootfs-arm64 input
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .tmp-v2-native/cache/wrapper-arm64-503057142.zip
+          key: native-rootfs-arm64-v1-${{ hashFiles('native-runtime/inputs.lock.json') }}
       - name: Build the locked ARM64 guest from this commit
         id: build
         run: node electron/native-cloud-arm64-preview.js linux
@@ -135,6 +140,17 @@ jobs:
           artifact-ids: ${{ needs[matrix.guest].outputs.artifact_id }}
           path: .artifacts/cloud-guest-${{ matrix.arch }}
           merge-multiple: true
+      - name: Cache locked qemu-x64 input
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .tmp-v2-native/cache/qemu-w64-setup-20260811.exe
+          key: native-qemu-x64-v1-${{ hashFiles('native-runtime/inputs.lock.json') }}
+      - name: Cache locked qemu-arm64 input
+        if: matrix.arch == 'arm64'
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .tmp-v2-native/cache/qemu-arm-setup-20261218.exe
+          key: native-qemu-arm64-v1-${{ hashFiles('native-runtime/inputs.lock.json') }}
       - name: Build a private stable fixture and test the installed client offline
         shell: powershell
         run: ./electron/native-ci-windows.ps1 -WoAStable
@@ -152,6 +168,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 90
     outputs:
+      materials_id: ${{ steps.materials.outputs.artifact-id }}
       preview_id: ${{ steps.preview.outputs.artifact-id }}
       proof_sha256: ${{ steps.build.outputs.proof_sha256 }}
     env:
@@ -174,9 +191,23 @@ jobs:
           artifact-ids: ${{ needs.guest-x64.outputs.artifact_id }}
           path: .artifacts/cloud-guest-amd64
           merge-multiple: true
+      - name: Cache locked qemu-x64 input
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .tmp-v2-native/cache/qemu-w64-setup-20260811.exe
+          key: native-qemu-x64-v1-${{ hashFiles('native-runtime/inputs.lock.json') }}
       - name: Assemble and audit the full x64 installer
         id: build
         run: node electron/native-cloud-arm64-preview.js windows-x64
+      - name: Transfer amd64 component and license evidence
+        id: materials
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-windows-materials-amd64
+          path: .artifacts/materials-amd64/
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
       - name: Transfer the x64 installer and audit evidence
         id: preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -194,6 +225,7 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 90
     outputs:
+      materials_id: ${{ steps.materials.outputs.artifact-id }}
       preview_id: ${{ steps.preview.outputs.artifact-id }}
       proof_sha256: ${{ steps.build.outputs.proof_sha256 }}
       upgrade_id: ${{ steps.upload-upgrade.outputs.artifact-id }}
@@ -218,9 +250,28 @@ jobs:
           artifact-ids: ${{ needs.guest.outputs.artifact_id }}
           path: .artifacts/cloud-guest-arm64
           merge-multiple: true
+      - name: Cache locked qemu-x64 input
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .tmp-v2-native/cache/qemu-w64-setup-20260811.exe
+          key: native-qemu-x64-v1-${{ hashFiles('native-runtime/inputs.lock.json') }}
+      - name: Cache locked qemu-arm64 input
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .tmp-v2-native/cache/qemu-arm-setup-20261218.exe
+          key: native-qemu-arm64-v1-${{ hashFiles('native-runtime/inputs.lock.json') }}
       - name: Assemble and audit the ARM64 installer, then launch its packaged app offline
         id: build
         run: node electron/native-cloud-arm64-preview.js windows
+      - name: Transfer arm64 component and license evidence
+        id: materials
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-windows-materials-arm64
+          path: .artifacts/materials-arm64/
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
       - name: Deliver only the expiring ARM64 beta preview installer and evidence
         id: preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -647,6 +698,28 @@ jobs:
           WOA_ARM64_PROOF: ${{ needs.installer.outputs.proof_sha256 }}
           WOA_AMD64_PROOF: ${{ needs.installer-x64.outputs.proof_sha256 }}
         run: node electron/native-dual-release.js stage
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.installer-x64.outputs.materials_id }}
+          path: .artifacts/dual-materials/amd64
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.installer.outputs.materials_id }}
+          path: .artifacts/dual-materials/arm64
+          merge-multiple: true
+      - name: Validate and combine installer materials
+        env:
+          WOA_ARM64_PROOF: ${{ needs.installer.outputs.proof_sha256 }}
+          WOA_AMD64_PROOF: ${{ needs.installer-x64.outputs.proof_sha256 }}
+        run: node native-runtime/windows-materials.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-dual-windows-materials
+          path: .artifacts/dual-materials/
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true
       - id: pair
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

@@ -6,8 +6,13 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-function run(args) {
+function run(args, offline = false) {
   const env={...process.env,GOMODCACHE:process.env.GOMODCACHE||path.join(root,'.tmp-v2-native','development','go-mod-cache')};
+  if (offline) {
+    // Use the exact cache populated by go build, including setup-go's default.
+    if (!process.env.GOMODCACHE) delete env.GOMODCACHE;
+    Object.assign(env, {GOPROXY:'off', GOTOOLCHAIN:'local', GONOPROXY:'none'});
+  }
   const result = spawnSync('go', args, {cwd:path.join(root,'apple-music-downloader'), env, encoding:'utf8', shell:false, windowsHide:true, timeout:120000, maxBuffer:16*1024*1024});
   if (result.status !== 0 || result.error) throw Error('go_license_command_failed');
   return result.stdout;
@@ -43,12 +48,13 @@ function candidates(directory) {
   }
   visit(''); return found.sort();
 }
-function collect(output, binaries) {
+function collect(output, binaries, {offline = false} = {}) {
+  const go = args => run(args, offline);
   const destination = path.resolve(output), relative = path.relative(path.join(root,'.artifacts'),destination);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || fs.existsSync(destination) || !binaries.length) throw Error('go_license_output_invalid');
   const modules = new Map(), inputs = [],mainModules=[];
   for (const input of binaries) {
-    const binary = path.resolve(input), build = run(['version','-m',binary]);
+    const binary = path.resolve(input), build = go(['version','-m',binary]);
     const parsed=buildIdentity(build);
     inputs.push({name:path.basename(binary),sha256:hash(binary),goVersion:parsed.goVersion});
     mainModules.push(...parsed.mainModules);
@@ -59,13 +65,15 @@ function collect(output, binaries) {
     }
   }
   // Never copy a different installed Go version's license as evidence for old binaries.
-  const currentVersion=run(['env','GOVERSION']).trim();verifyToolchain(inputs,currentVersion);
+  const currentVersion=go(['env','GOVERSION']).trim();verifyToolchain(inputs,currentVersion);
   fs.mkdirSync(destination,{recursive:true});
   const records=[];
   for (const [identity, record] of [...modules].sort((a,b)=>a[0].localeCompare(b[0]))) {
-    const data=JSON.parse(run(['mod','download','-json',identity]));
+    const data=JSON.parse(go(['mod','download','-json',identity]));
     if (data.Error || data.Sum !== record.sum || !data.Dir) throw Error('go_license_module_identity_mismatch');
-    const files=candidates(data.Dir);
+    const files=candidates(data.Dir).filter(name => !offline ||
+      (/^(license|licence|copying|notice)(\.(txt|md|rst|html|bsd|mit|apache|mpl|gpl|lgpl))*$/i.test(path.basename(name)) &&
+       fs.statSync(path.join(data.Dir,name)).size <= 2*1024*1024 && !fs.readFileSync(path.join(data.Dir,name)).includes(0)));
     const sub=crypto.createHash('sha256').update(identity).digest('hex').slice(0,16);
     fs.mkdirSync(path.join(destination,sub));
     record.licenseCandidates=[];
@@ -75,7 +83,7 @@ function collect(output, binaries) {
     record.sourceDeliveryVerified=false;
     records.push(record);
   }
-  const goRoot=run(['env','GOROOT']).trim(), goLicense=path.join(goRoot,'LICENSE');
+  const goRoot=go(['env','GOROOT']).trim(), goLicense=path.join(goRoot,'LICENSE');
   fs.copyFileSync(goLicense,path.join(destination,'Go-LICENSE'),fs.constants.COPYFILE_EXCL);
   const result={schemaVersion:1,inputs,mainModules,standardLibraryLicense:{path:'Go-LICENSE',sha256:hash(goLicense),goVersion:currentVersion},modules:records,
     incomplete:true,note:'License candidates only; per-file and attribution review still required.'};

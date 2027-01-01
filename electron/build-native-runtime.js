@@ -75,21 +75,61 @@ function run(command, args, options = {}) {
   return (result.stdout || '').trim();
 }
 
-function cachedInput(cache, input, algorithm) {
+// Only this asset has a second transport. The upstream tag can move, so
+// both routes must match the same immutable asset digest in inputs.lock.json.
+const rootfsAsset = 'https://api.github.com/repos/SyngUp/wrapper/releases/assets/503057142';
+const rootfsMirror = 'https://github.com/SyngUp/wrapper/releases/download/wrapper.arm64.latest/Wrapper.arm64.latest.zip';
+
+function fetchInput(url, output) {
+  const headers = url.startsWith('https://api.github.com/') ? ['--header', 'Accept: application/octet-stream'] : [];
+  return spawnSync(process.platform === 'win32' ? 'curl.exe' : 'curl', [
+    '--disable', '--silent', '--fail', '--location', '--proto', '=https', '--proto-redir', '=https',
+    '--connect-timeout', '45', '--max-time', '900', '--speed-limit', '1024', '--speed-time', '90',
+    '--write-out', '%{http_code}', ...headers, '--output', output, url,
+  ], {shell: false, windowsHide: true, encoding: 'utf8', timeout: 920000,
+    env: require('./native-build-environment').buildEnvironment()});
+}
+
+function cachedInput(cache, input, algorithm, options = {}) {
+  const fetch = options.fetch || fetchInput;
+  const sleep = options.sleep || (ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$/.test(input.cacheName) ||
+      !['sha256', 'sha512'].includes(algorithm) || !/^[a-f0-9]+$/.test(input[algorithm]) ||
+      input[algorithm].length !== (algorithm === 'sha512' ? 128 : 64)) throw Error('native_input_lock_invalid');
   const file = path.join(cache, input.cacheName);
-  if (!fs.existsSync(file)) {
+  const existing = fs.lstatSync(file, {throwIfNoEntry: false});
+  if (!fs.lstatSync(cache).isDirectory() || (existing && !existing.isFile())) throw Error('native_input_cache_invalid');
+  if (existing) {
+    if (digest(file, algorithm) === input[algorithm]) return file;
+    fs.unlinkSync(file);
+  }
+  const urls = input.url === rootfsAsset ? [input.url, rootfsMirror] : [input.url];
+  const started = Date.now();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const url = urls[attempt % urls.length];
     const temporary = file + '.' + crypto.randomUUID() + '.partial';
-    const headers = input.url.startsWith('https://api.github.com/') ? ['--header', 'Accept: application/octet-stream'] : [];
     try {
-      run(process.platform === 'win32' ? 'curl.exe' : 'curl', ['--fail', '--location', '--retry', '2', '--connect-timeout', '20', '--max-time', '1800', ...headers, '--output', temporary, input.url]);
-      verifyFile(temporary, algorithm, input[algorithm]);
-      fs.renameSync(temporary, file);
+      const result = fetch(url, temporary);
+      const http = Number(result.stdout);
+      if (!result.error && result.status === 0 && http === 200) {
+        verifyFile(temporary, algorithm, input[algorithm]);
+        fs.renameSync(temporary, file);
+        return file;
+      }
+      // Do not print redirect URLs, response bodies or request headers.
+      const transient = [5, 6, 7, 16, 18, 28, 52, 55, 56, 92].includes(result.status) ||
+        result.error?.code === 'ETIMEDOUT' || [408, 429].includes(http) || (http >= 500 && http <= 599) ||
+        (urls.length > 1 && http === 403);
+      if (!transient || attempt === 4 || Date.now() - started >= 900000) {
+        throw Error('native_input_download_failed_' + (Number.isInteger(http) && http > 0 ? 'http_' + http : 'curl_' + result.status));
+      }
+      console.warn('Retrying ' + input.cacheName + ' after attempt ' + (attempt + 1) +
+        ' (curl ' + result.status + ', HTTP ' + (http || 0) + ')');
     } finally {
       fs.rmSync(temporary, {force: true});
     }
+    sleep(3000 * 2 ** attempt);
   }
-  verifyFile(file, algorithm, input[algorithm]);
-  return file;
 }
 
 // Apply the same selection to fresh builds and previously exported runtimes.
@@ -310,7 +350,7 @@ function buildNativeRuntime(options = {}) {
   return output;
 }
 
-module.exports = { buildNativeRuntime, buildGuest, copyQemu, unusedQemuFlash, verifyFile, makeManifest, runtimeOutput, guestSourceInventory, architectureSpec };
+module.exports = { cachedInput, buildNativeRuntime, buildGuest, copyQemu, unusedQemuFlash, verifyFile, makeManifest, runtimeOutput, guestSourceInventory, architectureSpec };
 
 if (require.main === module) {
   try {

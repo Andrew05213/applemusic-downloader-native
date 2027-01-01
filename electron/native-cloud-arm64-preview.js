@@ -202,11 +202,12 @@ function windows(arch) {
 
   if (built.privateDistributionOnly !== !distribution) throw Error('native_dual_distribution_mismatch');
   const packagedSmoke = arm ? smokePackagedApp(audited) : undefined;
+  const materialsSHA256 = require('../native-runtime/windows-materials').generate(audited, commit);
   const evidence = {
-    passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: arch, commit, packagedSmoke,
+    materialsSHA256, passed: true, preview: true, releaseCreated: false, version: VERSION, architecture: arch, commit, packagedSmoke,
     host, offlineSmoke, distribution,
     guestReceiptSHA256: receipt, runtimeBundle: path.relative(ROOT, bundle).split(path.sep).join('/'),
-    runtimeManifestSHA256: hash(path.join(bundle, 'bundle.json')), installer: filename,
+    runtimeManifestSHA256: audited.runtimeManifestSHA256, installer: filename,
     installerSHA256: built.installerSHA256, installerBytes: fs.statSync(installer).size,
     installerPath: path.relative(ROOT, installer).split(path.sep).join('/'),
     installerAudit: {architecture: audited.architecture, filesCompared: audited.filesCompared, resourceFiles: audited.resourceFiles, archiveSHA256: audited.archiveSHA256},
@@ -222,7 +223,7 @@ if (require.main === module) {
     const arch = step.endsWith('-x64') ? 'amd64' : 'arm64';
     if (step.startsWith('linux')) linux(arch); else windows(arch);
   } catch (error) {
-    process.stderr.write((/^native_[a-z0-9_-]+$/.test(error.message) ? error.message : 'native_arm64_preview_failed') + '\n');
+    process.stderr.write((/^(?:native|go_license|qemu_inventory)_[a-z0-9_-]+$/.test(error.message) ? error.message : 'native_arm64_preview_failed') + '\n');
     process.exitCode = 1;
   }
 }

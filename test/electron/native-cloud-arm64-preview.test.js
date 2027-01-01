@@ -119,6 +119,7 @@ test('ARM64 beta preview builds a native installer and records host identity wit
 test('ARM64 beta preview workflow is branch-scoped, least privilege and uploads only expiring installer artifacts', () => {
   const workflow = read('.github/workflows/preview-arm64.yml');
   const pins = {
+    cache: 'cdf6c1fa76f9f475f3d7449005a359c84ca0f306',
     checkout: '3d3c42e5aac5ba805825da76410c181273ba90b1',
     'setup-go': 'b7ad1dad31e06c5925ef5d2fc7ad053ef454303e',
     'setup-node': '949feb2413d6458794dcd2491c4babbbce0c15c1',

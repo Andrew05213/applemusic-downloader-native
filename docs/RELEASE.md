@@ -8,7 +8,9 @@
 
 手动入口为 `release-dual.yml`（Native Dual Windows Release）。先在目标分支使用默认参数演练。它复用 `preview-arm64.yml`，包括 Windows x64、Windows ARM64、历史 x64 迁移、双向重装、TCG 升级、更新检查、异常恢复、稳定性和 WHPX 能力探测。向 WoA 分支推送也执行同一套只读演练。探测不可用时只证明已完成探测，不能据此宣称硬件加速或回退通过。
 
-`dual-verify` 只取本次运行的两个安装包产物 ID，按各自的独立证据摘要核对源码提交、版本、架构、审计和哈希。检查 `native-dual-windows-verified`（1 天）中的 `dual-windows.json`，两种架构的 EXE 及各自同名的 `.sha256`。默认 `distribution=false`，演练包不得直接用作发行输入。演练不创建标签、草稿或公开发布。
+`dual-verify` 按本次运行的产物 ID 读取两个安装包和各自的材料包，按各自的独立证据摘要核对源码提交、版本、架构、审计和哈希。检查 `native-dual-windows-verified`（1 天）中的 `dual-windows.json`，两种架构的 EXE 及各自同名的 `.sha256`。默认 `distribution=false`，演练包不得直接用作发行输入。演练不创建标签、草稿或公开发布。
+
+另行下载 `native-dual-windows-materials`（7 天）。从 `SUMMARY.md` 查看两种架构的安装包摘要和待核查项，按[材料说明](compliance/native-status.md)检查实际文件、许可证候选和缺口。材料与安装包分开保存，不自动成为发行附件。材料完整性检查通过后，仍需人工核实对应源码、声明和分发范围。
 
 | 运行方式 | 分支 | `rehearse_distribution` | `public_release` | `create_draft` |
 | --- | --- | --- | --- | --- |

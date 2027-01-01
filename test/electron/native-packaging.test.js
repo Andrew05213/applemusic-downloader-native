@@ -143,9 +143,8 @@ test('cloud guest transfer binds commit, independent receipt hash, bytes and cur
  assert.throws(()=>verifyGuestExport(directory,commit,digest,f.repository),/native_bundle_source_stale/);
 });
 
-test('ARM64 cloud guest evidence carries the locked QEMU version before sealing',t=>{
- const {sealGuestExport,verifyGuestExport}=require('../../electron/native-cloud-guest');
- const {verifyGuestSources,copyTree,hash}=require('../../electron/native-package');
+function armGuestFixture(t){
+ const {copyTree,hash}=require('../../electron/native-package');
  const f=freshnessFixture(t),inputs=require('../../native-runtime/inputs.lock.json'),profile=inputs.arm64;
  const runtime=path.join(f.repository,'native-runtime');
  for(const file of ['Dockerfile.arm64','init-arm64','build-guest-arm64.sh','extract-arm64-rootfs.py'])f.write(path.join(runtime,file),'fixture '+file);
@@ -165,6 +164,13 @@ test('ARM64 cloud guest evidence carries the locked QEMU version before sealing'
  delete evidence.manifestSHA256;
  const evidenceFile=path.join(directory,'evidence/build.json');
  f.write(evidenceFile,JSON.stringify(evidence));
+ return {f,directory,evidence,evidenceFile};
+}
+
+test('ARM64 cloud guest evidence carries the locked QEMU version before sealing',t=>{
+ const {sealGuestExport,verifyGuestExport}=require('../../electron/native-cloud-guest');
+ const {verifyGuestSources}=require('../../electron/native-package');
+ const {f,directory,evidence,evidenceFile}=armGuestFixture(t);
  assert.doesNotThrow(()=>verifyGuestSources(directory,f.repository));
  const commit='c'.repeat(40),digest=sealGuestExport(directory,commit,f.repository);
  assert.equal(verifyGuestExport(directory,commit,digest,f.repository).commit,commit);
@@ -268,4 +274,107 @@ test('installer audit accepts exactly one nested archive and rejects a missing p
  assert.throws(()=>selectPayload(directory),/payload_missing/);fs.mkdirSync(path.join(directory,'plugin'));const archive=path.join(directory,'plugin/app-64.7z');fs.writeFileSync(archive,'fixture');
  assert.deepEqual(selectPayload(directory),{layout:'nested_7z',payload:null,archive});fs.mkdirSync(path.join(directory,'other'));fs.writeFileSync(path.join(directory,'other/app-64.7z'),'fixture');assert.throws(()=>selectPayload(directory),/payload_missing/);
  const arm=path.join(directory,'arm');fs.mkdirSync(path.join(arm,'plugin'),{recursive:true});const armArchive=path.join(arm,'plugin/app-arm64.7z');fs.writeFileSync(armArchive,'fixture');assert.deepEqual(selectPayload(arm),{layout:'nested_7z',payload:null,archive:armArchive});
+});
+
+test('actual bundle inventories bind each architecture, license set and gap report to the two audit proofs', t => {
+  const {hash, copyTree, walk} = require('../../electron/native-package');
+  const {makeManifest} = require('../../electron/build-native-runtime');
+  const {qemuExecutable, artifactSuffix} = require('../../electron/native-arch');
+  const {inspectBundle} = require('../../native-runtime/inventory-qemu');
+  const {generate, summarize} = require('../../native-runtime/windows-materials');
+  const lock = require('../../native-runtime/inputs.lock.json');
+  const version = require('../../package.json').version;
+  const {f, directory, evidence} = armGuestFixture(t);
+  const {repository, write} = f;
+  const artifacts = path.join(repository, '.artifacts');
+  const dual = path.join(artifacts, 'dual-materials');
+  const commit = 'd'.repeat(40), proofs = {};
+  const read = file => JSON.parse(fs.readFileSync(file));
+  write(path.join(repository, 'package-lock.json'), JSON.stringify({
+    packages: {'node_modules/fixture': {version: '1', dev: true}},
+  }));
+  fs.mkdirSync(dual, {recursive: true});
+  fs.renameSync(path.join(directory, 'guest/system.raw'), path.join(directory, 'guest/system.qcow2'));
+  for (const arch of ['amd64', 'arm64']) {
+    const arm = arch === 'arm64';
+    const payload = path.join(repository, 'payload-' + arch);
+    const resources = path.join(payload, 'resources');
+    const runtime = path.join(resources, 'native-runtime');
+    copyTree(arm ? directory : f.bundle, runtime);
+    const build = arm ? evidence : f.evidence;
+    const profile = arm ? lock.arm64 : lock;
+    const exe = 'qemu/' + qemuExecutable(arch);
+    for (const file of [exe, 'qemu/test.dll', 'qemu/share/edk2-licenses.txt', 'notices/qemu-COPYING',
+      'notices/qemu-COPYING.LIB']) write(path.join(runtime, file), file + arch);
+    const file = path.join(runtime, 'bundle.json');
+    const manifest = makeManifest(runtime, {arch, isolated: false});
+    function seal(value) {
+      write(file, JSON.stringify(value));
+      write(path.join(runtime, 'evidence/build.json'), JSON.stringify({...build, manifestSHA256: hash(file)}));
+    }
+    seal({...manifest, architecture: arm ? 'amd64' : 'arm64'});
+    assert.throws(() => inspectBundle(runtime, repository), /inventory_bundle_invalid/);
+    seal(manifest);
+    const inventory = inspectBundle(runtime, repository);
+    assert.equal(inventory.architecture, arch);
+    assert.equal(inventory.qemuInstallerSHA512, profile.qemu.sha512);
+    assert.equal(inventory.files[exe.slice(5)].sha256, hash(path.join(runtime, exe)));
+    assert.ok(inventory.materials.some(m => m.category === 'firmware-or-support'));
+    assert.ok(inventory.materials.some(m => m.category === 'dll'));
+    const text = arm ? 'LICENSE.txt' : 'LICENSE';
+    for (const name of ['app.asar', 'bin/amdl-service.exe', 'bin/amdl-desktop.exe', 'bin/audio-tools/' + text,
+      'LICENSE', 'NOTICE', 'third-party-licenses/cJSON-LICENSE']) write(path.join(resources, name), name + arch);
+    const runtimeManifestSHA256 = hash(file);
+    write(path.join(resources, 'native-package.json'), JSON.stringify({
+      architecture: arch, runtimeManifestSHA256, files: walk(resources), ui: {},
+    }));
+    const audit = {passed: true, architecture: arch, payload, version, installerSHA256: (arm ? 'a' : 'b').repeat(64),
+      archiveSHA256: hash(path.join(resources, 'app.asar')), runtimeManifestSHA256};
+    const collectGo = (dir, inputs, options) => {
+      assert.equal(options.offline, true);
+      write(path.join(dir, 'inventory.json'), JSON.stringify({standardLibraryLicense: {goVersion: 'go1.25.0'},
+        inputs: inputs.map(p => ({name: path.basename(p), sha256: hash(p)})),
+        modules: [{module: 'example.org/test', version: 'v1', licenseCandidates: []}]}));
+    };
+    assert.throws(() => generate({...audit, runtimeManifestSHA256: '0'.repeat(64)}, commit,
+      {repository, collectGo}), /materials_invalid/);
+    const materialsSHA256 = generate(audit, commit, {repository, collectGo});
+    const dir = path.join(dual, arch);
+    fs.renameSync(path.join(artifacts, 'materials-' + arch), dir);
+    const index = read(path.join(dir, 'index.json'));
+    assert.equal(index.authorizationReviewComplete, false);
+    assert.equal(index.installer, 'AppleMusicDownloader-' + version + '-Setup' + artifactSuffix(arch) + '.exe');
+    assert.equal(index.installerSHA256, audit.installerSHA256);
+    assert.ok(!Object.keys(index.files).some(name => /\.(exe|dll|img|qcow2|asar|zst)$/.test(name)));
+    const {components, files} = read(path.join(dir, 'components.json'));
+    assert.equal(components.find(c => c.name === 'QEMU').source.version, profile.qemu.version);
+    assert.ok(files['resources/native-runtime/guest/system.qcow2']);
+    assert.ok(index.files['licenses/resources/bin/audio-tools/' + text]);
+    const {gaps} = read(path.join(dir, 'gaps.json'));
+    assert.ok(gaps.some(g => g.component === 'fixture'));
+    assert.equal(read(path.join(dir, 'npm-build.json')).packages[0].dev, true);
+    assert.equal(components.find(c => c.name === 'Guest agent').source.architecture, arch);
+    assert.ok(gaps.some(g => g.missingText === 'LICENSE.electron.txt'));
+    assert.ok(gaps.some(g => g.component === 'example.org/test'));
+    assert.ok(gaps.some(g => g.review?.includes('system.qcow2')));
+    const proof = path.join(artifacts, 'woa-switch', arch, 'native-' + arch + '-preview-evidence.json');
+    write(proof, JSON.stringify({commit, version, architecture: arch, installer: index.installer, materialsSHA256, runtimeManifestSHA256, installerSHA256: audit.installerSHA256,
+      installerAudit: {archiveSHA256: audit.archiveSHA256}}));
+    proofs[arch] = hash(proof);
+    write(path.join(runtime, 'qemu/test.dll'), 'changed');
+    assert.throws(() => inspectBundle(runtime, repository), /inventory_bundle_invalid/);
+  }
+  assert.throws(() => summarize(artifacts, commit, {...proofs, amd64: proofs.arm64}), /materials_invalid/);
+  assert.throws(() => summarize(artifacts, 'e'.repeat(40), proofs), /materials_invalid/);
+  const extra = path.join(dual, 'arm64/extra.exe');
+  write(extra, 'not a report');
+  assert.throws(() => summarize(artifacts, commit, proofs), /materials_invalid/);
+  fs.unlinkSync(extra);
+  const notice = path.join(dual, 'amd64/licenses/resources/NOTICE');
+  write(notice, 'tampered');
+  assert.throws(() => summarize(artifacts, commit, proofs), /materials_invalid/);
+  write(notice, 'NOTICEamd64');
+  summarize(artifacts, commit, proofs);
+  assert.deepEqual(read(path.join(dual, 'summary.json')).reports.map(r => r.architecture), ['amd64', 'arm64']);
+  assert.match(fs.readFileSync(path.join(dual, 'SUMMARY.md'), 'utf8'), /system\.qcow2/);
 });
