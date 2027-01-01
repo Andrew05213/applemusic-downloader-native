@@ -3,6 +3,10 @@ name: Native Dual Windows Release
 on:
   workflow_dispatch:
     inputs:
+      rehearse_distribution:
+        description: Rebuild and recheck distribution packages on main without creating a release or draft
+        type: boolean
+        default: false
       create_draft:
         description: Create one new draft prerelease on main after all checks
         type: boolean
@@ -20,30 +24,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  mode:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject mixed modes and distribution outside main
+        if: ${{ (inputs.rehearse_distribution && inputs.create_draft) || ((inputs.rehearse_distribution || inputs.create_draft) && (github.ref != 'refs/heads/main' || !inputs.public_release)) }}
+        run: exit 1
+      - name: Check requested mode
+        run: echo "Mode validated"
   validate:
-    if: ${{ !inputs.create_draft || (github.ref == 'refs/heads/main' && inputs.public_release) }}
+    needs: mode
     uses: ./.github/workflows/preview-arm64.yml
     with:
-      distribution: ${{ inputs.create_draft && inputs.public_release }}
+      distribution: ${{ (inputs.rehearse_distribution || inputs.create_draft) && inputs.public_release }}
+  rehearsal:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.rehearse_distribution && !inputs.create_draft && inputs.public_release }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &dual-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - &dual-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - &dual-download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          path: .artifacts/dual-windows
+          merge-multiple: true
+      - name: Recheck the distribution manifest and all four attachments offline
+        env:
+          DUAL_MANIFEST_SHA256: ${{ needs.validate.outputs.manifest_sha256 }}
+        run: node electron/native-dual-release.js rehearse
   draft:
-    if: ${{ github.ref == 'refs/heads/main' && inputs.create_draft && inputs.public_release && needs.validate.result == 'success' }}
+    if: ${{ github.ref == 'refs/heads/main' && inputs.create_draft && inputs.public_release && !inputs.rehearse_distribution && needs.validate.result == 'success' }}
     needs: validate
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
-          path: .artifacts/dual-windows
-          merge-multiple: true
+      - *dual-checkout
+      - *dual-node
+      - *dual-download
       - name: Recheck both installers and create only a new draft
         env:
           GH_TOKEN: ${{ github.token }}

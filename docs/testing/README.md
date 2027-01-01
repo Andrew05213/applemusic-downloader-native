@@ -127,14 +127,14 @@ Beta Preview 的 `guest-x64` 与 `installer-x64` 从同一提交构建完整 x64
 
 查看 `native-woa-switch-amd64-evidence` 与 `native-woa-switch-arm64-evidence` 中的 `woa-switch-report.json`，两份重装报告和原生 x64 报告均保留 7 天，均应为 `passed`。每份重装报告应有 3 次安装、资料检查和卸载，且 `profilePreserved` 和 `disksPreserved` 均为 `true`。失败时查看 `stage`、`failure`、`cleanupFailure` 和最后一个步骤。仅上传摘要，测试资料随虚拟机丢弃。该矩阵覆盖同版本两种架构的新盘。WHPX 和故障回退留给实机。
 
-### x64 beta.3 直接覆盖升级到新版 x64
+### x64 1.0.5 和 beta.3 直接覆盖升级到新版 x64
 
-Beta Preview 的必过任务 `woa-x64-upgrade` 仅在干净的 GitHub 托管 `windows-2025` x64 运行器上执行。准备阶段下载 [公开 x64 beta.3](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.3) 及其校验文件，复用历史迁移的固定摘要。新版来自同一次运行的 `installer-x64`，必须通过提交、版本、架构、安装器和审计证据校验，且版本高于 beta.3。
+Beta Preview 的必过任务 `woa-x64-upgrade` 仅在干净的 GitHub 托管 `windows-2025` x64 运行器上执行。两个矩阵任务分别下载 [x64 1.0.5 正式版](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.0.5) 和 [公开 x64 beta.3](https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v1.1.0-beta.3) 及其校验文件，复用历史迁移的固定摘要。新版来自同一次运行的 `installer-x64`，必须通过提交、版本、架构、安装器和审计证据校验，且版本高于 beta.3。
 
-1. 离线安装旧版并启动隔离的 Guest。使用临时 Windows 用户的默认资料目录，保存语言、并发数、音质、同名文件策略、浅色、冰蓝、收起侧栏和关闭动态封面。旧版退出后，在其 SQLite 数据库中写入一条合成的已完成任务和自定义下载目录。
+1. 离线安装旧版并启动隔离的 Guest。使用临时 Windows 用户的默认资料目录，保存语言、并发数、音质、同名文件策略和收起侧栏的偏好。beta.3 还保存浅色、冰蓝和关闭动态封面的选择。1.0.5 尚无这三项，升级后要求新增选项默认为深色、红色和开启动态封面，报告须有 `newAppearanceDefaults=true`。旧版退出后，在其 SQLite 数据库中写入一条合成的已完成任务和自定义下载目录。
 2. 确认旧版仍注册在原目录，直接运行新版安装器，中间不单独卸载。新版首次启动前检查资料标记、数据库文件标识、任务与设置，并要求旧 `data.img` 的文件标识、大小、ext4 UUID 和完整摘要不变。
-3. 新版启动后从服务和界面读回原值，检查原生 x64 不显示 ARM64 迁移提示。两个版本的 Guest 都必须达到 `ready` 和 `needs_login`。beta.3 未提供 Guest 架构字段，架构依据已校验的 QEMU 清单，新版使用运行时报告。旧盘的 ext4 挂载计数必须增加，不能另建架构专用盘。
-4. 最后卸载新版，再核对资料、数据库和旧盘。只上传保留 7 天的 `native-woa-x64-upgrade-evidence/woa-x64-upgrade-report.json`。检查 `steps` 依次为 `install` 和 `upgrade`，`legacyDiskMounts` 递增，`profile` 和 `appearance` 从 `seeded` 变为 `restored`。成功时 `passed`、`legacyDiskPreserved`、`legacyDiskReused`、`profilePreserved`、`taskHistoryPreserved`、`downloadSettingsPreserved` 和 `appearancePreserved` 均为 `true`，`uninstall` 为 `removed`。失败时查看 `stage`、`failure` 和最后一步的 `diagnostics`。
+3. 新版启动后从服务和界面读回原值，检查原生 x64 不显示 ARM64 迁移提示。两个版本的 Guest 都必须达到 `ready` 和 `needs_login`。两种旧版均未提供 Guest 架构字段，架构依据已校验的 QEMU 清单，新版使用运行时报告。旧盘的 ext4 挂载计数必须增加，不能另建架构专用盘。
+4. 最后卸载新版，再核对资料、数据库和旧盘。每组只上传 `woa-x64-upgrade-report.json`，保留 7 天。1.0.5 对应 `native-woa-x64-upgrade-105-evidence`，beta.3 沿用 `native-woa-x64-upgrade-evidence`。检查 `steps` 依次为 `install` 和 `upgrade`，`legacyDiskMounts` 递增，`profile` 和 `appearance` 从 `seeded` 变为 `restored`。成功时 `passed`、`legacyDiskPreserved`、`legacyDiskReused`、`profilePreserved`、`taskHistoryPreserved`、`downloadSettingsPreserved` 和 `appearancePreserved` 均为 `true`，`uninstall` 为 `removed`。失败时查看 `stage`、`failure` 和最后一步的 `diagnostics`。
 
 ### 历史 x64 正式版迁移到 ARM64
 
@@ -159,7 +159,12 @@ Beta Preview 的矩阵任务 `woa-history` 在全新的 `windows-11-arm` 上运�
 - `woa-whpx-probe` 使用生产代码的 WHvGetCapability 探测。可用时先启动真实 WHPX Guest，再暂停测试虚拟机以触发受控超时，验证同盘回退到 TCG。不可用时 `probeStatus=unavailable`、`hardwareVerified=false`、`fallback=not_run`，仅代表探测完成。
 - `woa-recovery` 通过实际控制器启动隔离的 TCG Guest。先暂停首次启动制造超时，重试就绪后只停止夹具持有的 QEMU，再次启动时要求原盘未替换、Guest 就绪且保持未登录。
 - `woa-stability` 在同一资料目录连续启停安装版 10 次，检查残留进程、资料标记、数据库和数据盘标识。最后一次保持运行 30 分钟，约每分钟检查运行状态及 Electron、服务、QEMU 的私有内存。末 5 次采样的中位数相对第 3 至 7 次增长超过 256 MiB 时失败。该阈值用于发现显著增长，不能证明没有泄漏，也未覆盖睡眠唤醒、功耗和真实负载。
-- 原生 x64、WoA 仿真 x64 和原生 ARM64 均使用实际安装的程序检查更新。测试在 Electron 主进程内替换外部请求与浏览器打开动作，保留真实设置界面、预加载和 IPC。依次验证双包、仅另一架构、缺少校验文件、混合渠道、草稿及失效链接。查看各报告中的 `updates`，应有 5 个场景和 2 个通过检查的链接。
+
+### 稳定版更新渠道
+
+Beta Preview 的必过矩阵 `woa-stable` 在原生 x64 和 ARM64 运行器上分别核对同一提交的 Guest 回执，在本任务的临时检出目录中移除版本的 `-beta.N` 后缀（例如 `1.1.0-beta.4` 对应 `1.1.0`）。使用独立进程构建、解包审计并实际安装测试包，启动隔离应用并执行更新检查，最后卸载。两份版本文件在退出时恢复，测试包不会上传。查看 `native-woa-stable-amd64-evidence` 和 `native-woa-stable-arm64-evidence` 中的 `woa-stable.json`，要求 `passed=true`、`uninstall=removed`、`launch.updates.channel=stable`，报告保留 7 天。
+
+原生 x64、WoA 仿真 x64 和原生 ARM64 的原有安装测试也会使用实际应用版本检查更新。Electron 主进程只替换 GitHub 响应和打开浏览器的动作，保留设置界面、预加载、IPC 和更新逻辑。稳定版先查 `/latest`，架构附件不完整时再查列表，Beta 直接查列表。每轮验证 10 个场景，涵盖双架构附件、缺少校验文件、混合渠道、Beta 转正式版、同版、降级、草稿、限流和断网。成功时稳定版有 2 次有效跳转，Beta 有 4 次。失败后不能再打开上次的链接。这些结果只证明离线行为，不证明线上发布状态。
 
 ## Windows ARM64 实机离线验收
 

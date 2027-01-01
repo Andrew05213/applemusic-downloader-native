@@ -1,18 +1,22 @@
 'use strict';
 const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..');
-function assertStartupTrace(events){
+function assertStartupTrace(events,version){
  const stages=events.map(event=>event.stage);
  const prefix=['entry','ready','single_instance','cache','windows','load_pages'];
  assert.deepEqual(stages.slice(0,prefix.length),prefix);
  // Page loads race service startup. The shell needs the splash and the
  // control service, but the runtime may become ready before or after reveal.
  const tail=stages.slice(prefix.length);
+ assert.ok(events.every((event,i)=>event.outcome===(i===0?'begin':'reached')));
+ if(version==='1.0.5'){
+  assert.deepEqual(tail,['splash_visible','main_visible']);
+  return;
+ }
  assert.deepEqual([...tail].sort(),['main_visible','runtime_ready','service_ready','splash_visible']);
  assert.ok(tail.indexOf('splash_visible')<tail.indexOf('main_visible'));
  assert.ok(tail.indexOf('service_ready')<tail.indexOf('main_visible'));
  assert.ok(tail.indexOf('service_ready')<tail.indexOf('runtime_ready'));
- assert.ok(events.every((event,i)=>event.outcome===(i===0?'begin':'reached')));
 }
 function offlineSession(state){
  assert.equal(state.native,true);
@@ -56,42 +60,50 @@ async function switchProfile(owner,seed,legacy=false){
  }
  return seed?'seeded':'restored';
 }
-// beta.3 has no guestMachine field. Only the pinned beta.3 payload may
-// derive it from the verified QEMU role. The upgrade target must report it.
-function beta3StartupState(state,bundle){
+// Both pinned x64 releases predate guestMachine. Never infer it for the target.
+function legacyStartupState(state,bundle){
  assert.equal(bundle.architecture,undefined);
  assert.equal(bundle.qemu,'qemu/qemu-system-x86_64.exe');
  assert.equal(state.runtime.guestMachine,undefined);
  return {guestMachine:'x86_64',...offlineSession(state)};
 }
 
-async function upgradeAppearance(owner,seed){
+async function upgradeAppearance(owner,seed,sourceVersion){
  // A narrow window collapses the sidebar regardless of the saved preference.
  await owner.emulateMedia({reducedMotion:'reduce'});
  await owner.waitForFunction(()=>document.getElementById('nav-toggle')?.disabled===false);
- const values=await owner.evaluate(seed=>{
+ const from105=sourceVersion==='1.0.5';
+ const values=await owner.evaluate(({seed,from105})=>{
   const light=document.querySelector('input[name="appearance"][value="light"]');
   const ice=document.querySelector('input[name="accent"][value="ice"]');
   // Exercise the released renderer's change handlers. The target is read-only.
   const sidebar=document.getElementById('nav-toggle');
   const motion=document.getElementById('auto-motion-cover');
-  if(seed){light.click();ice.click();sidebar.click();motion.click();}
+  if(seed){
+   sidebar.click();
+   if(!from105){light.click();ice.click();motion.click();}
+  }
   const {theme,accent}=document.documentElement.dataset;
-  return {theme,accent,light:light.checked,ice:ice.checked,
+  return {theme,accent,light:light?.checked,ice:ice?.checked,
+   dark:document.querySelector('input[name="appearance"][value="dark"]')?.checked,
+   red:document.querySelector('input[name="accent"][value="red"]')?.checked,
    savedTheme:localStorage.getItem('native-v2-theme'),savedAccent:localStorage.getItem('native-v2-accent'),
    sidebar:sidebar.getAttribute('aria-expanded'),savedSidebar:localStorage.getItem('native-v2-sidebar'),
-   motion:motion.checked,savedMotion:localStorage.getItem('native-motion-covers'),
+   motion:motion?.checked,savedMotion:localStorage.getItem('native-motion-covers'),
    quality:document.getElementById('quality').value,existing:document.getElementById('existing').value};
- },seed);
- assert.equal(values.theme,'light');
- assert.equal(values.accent,'ice');
- assert.equal(values.light && values.ice,true);
- assert.equal(values.savedTheme,'light');
- assert.equal(values.savedAccent,'ice');
+ },{seed,from105});
  assert.equal(values.sidebar,'false');
  assert.equal(values.savedSidebar,'collapsed');
- assert.equal(values.motion,false);
- assert.equal(values.savedMotion,'off');
+ if(from105){
+  // 1.0.5 only offered a sidebar preference. The new controls must inherit defaults.
+  assert.deepEqual([values.savedTheme,values.savedAccent,values.savedMotion],[null,null,null]);
+  if(!seed)assert.deepEqual([values.theme,values.accent,values.dark,values.red,values.motion],
+   ['dark','red',true,true,true]);
+ }else{
+  assert.deepEqual([values.theme,values.accent,values.light,values.ice,values.motion],
+   ['light','ice',true,true,false]);
+  assert.deepEqual([values.savedTheme,values.savedAccent,values.savedMotion],['light','ice','off']);
+ }
  if(!seed){
   assert.equal(values.quality,'flac');
   assert.equal(values.existing,'fail');
@@ -112,7 +124,7 @@ async function main(){
  if(switching){
   if(upgrading){
    assert.equal(process.env.GITHUB_JOB,'woa-x64-upgrade');
-   assert.equal(process.env.WOA_HISTORY_VERSION,'1.1.0-beta.3');
+   require('./woa-history.cjs').pin(process.env.WOA_HISTORY_VERSION);
   }else assert.ok(historical || process.env.GITHUB_JOB==='woa-switch');
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.RUNNER_ARCH,upgrading?'X64':'ARM64');
@@ -288,19 +300,20 @@ async function main(){
   const mainPid=await app.evaluate(()=>process.pid);
   assert.ok(Number.isSafeInteger(mainPid)&&mainPid>0);
   const own=milestones.filter(event=>event.pid===mainPid);
-  assertStartupTrace(own);
+  assertStartupTrace(own,legacy ? evidence.localVersion : undefined);
   evidence.visibleMainAndStartupTraceVerified=true;
   if(startupOnly){
    // Observe the real preload, service and guest before any simulated UI interaction.
    const state=await owner.evaluate(()=>window.nativeDesktop.api('/api/native/state'));
-   Object.assign(evidence,legacy ? beta3StartupState(state,bundle) : offlineStartupState(state,bundle.architecture));
+   Object.assign(evidence,legacy ? legacyStartupState(state,bundle) : offlineStartupState(state,bundle.architecture));
    evidence.acceleratorFallback=state.runtime.acceleratorFallback||null;
    await login.locator('#login-email').waitFor({state:'visible'});
    if(upgrading){
     evidence.checkpoint='appearance';
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
       .find(w=>w.webContents.getURL().endsWith('/native-index.html')).setContentSize(1100,760));
-    evidence.appearanceCheck=await upgradeAppearance(owner,legacy);
+    evidence.appearanceCheck=await upgradeAppearance(owner,legacy,process.env.WOA_HISTORY_VERSION);
+    if(!legacy && process.env.WOA_HISTORY_VERSION==='1.0.5')evidence.newAppearanceDefaults=true;
    }
    if(!legacy && (switching || process.env.GITHUB_JOB==='woa-x64-guest')){
     assert.equal(await owner.evaluate(async()=>{
@@ -310,7 +323,7 @@ async function main(){
    }
    if(switching)evidence.switchRuntime=require('../../electron/native-diagnostics').safeRuntime(state.runtime);
    const job=process.env.GITHUB_JOB;
-   if(job==='woa-x64-guest' || (job==='woa-stability' && process.env.WOA_CYCLE==='1') ||
+   if(job==='woa-stable' || job==='woa-x64-guest' || (job==='woa-stability' && process.env.WOA_CYCLE==='1') ||
       (switching && job==='woa-switch' && process.env.WOA_CHECK==='seeded')){
     evidence.checkpoint='updates';
     evidence.updates=await require('./woa-updates.cjs').checkUpdates(app,owner,
@@ -499,4 +512,4 @@ async function main(){
  }finally{if(!exited)await app.close();fs.writeFileSync(path.join(profile,'evidence.json'),JSON.stringify(evidence,null,2)+'\n');process.stdout.write(JSON.stringify({...evidence,evidence:path.join(profile,'evidence.json')})+'\n');}
 }
 if(require.main===module)main().catch(error=>{process.stderr.write('native_electron_fixture_failed: '+error.message+'\n');process.exitCode=1;});
-module.exports={assertStartupTrace,offlineStartupState,switchProfile,beta3StartupState,upgradeAppearance};
+module.exports={assertStartupTrace,offlineStartupState,switchProfile,legacyStartupState,upgradeAppearance};

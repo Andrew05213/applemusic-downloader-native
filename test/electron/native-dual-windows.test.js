@@ -47,6 +47,26 @@ test('dry run binds two immutable installer pairs to a single commit, version an
   }
 });
 
+test('distribution rehearsal consumes the real distribution pair and rejects write inputs',t=>{
+  const {dir,digest}=pair(t,true);
+  const env={GITHUB_ACTIONS:'true',GITHUB_JOB:'rehearsal',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW:'Native Dual Windows Release',
+    GITHUB_SHA:sha,DUAL_MANIFEST_SHA256:digest};
+  const report=dual.rehearse(env,dir,sha);
+  assert.equal(report.distribution,true);
+  assert.equal(report.releaseCreated,false);
+  assert.deepEqual(report.installers.map(i=>i.arch),['amd64','arm64']);
+  for(const key of Object.keys(env))assert.throws(()=>dual.rehearse({...env,[key]:undefined},dir,sha));
+  for(const key of ['GH_TOKEN','GITHUB_TOKEN','AMDL_CREATE_DRAFT']){
+    assert.throws(()=>dual.rehearse({...env,[key]:'true'},dir,sha),/disabled/);
+  }
+  assert.throws(()=>dual.draft(env,dir,sha,()=>assert.fail()),/draft_disabled/);
+  const preview=pair(t,false);
+  assert.throws(()=>dual.rehearse({...env,DUAL_MANIFEST_SHA256:preview.digest},preview.dir,sha),/identity/);
+  fs.appendFileSync(path.join(dir,report.installers[1].name+'.sha256'),'x');
+  assert.throws(()=>dual.rehearse(env,dir,sha),/attachment/);
+});
+
 test('only a manual main run can request a new draft and collisions or a moved main fail closed', t=>{
   const {dir,digest}=pair(t,true);
   const env={GITHUB_ACTIONS:'true',GITHUB_JOB:'draft',GITHUB_EVENT_NAME:'workflow_dispatch',
@@ -79,7 +99,7 @@ test('only a manual main run can request a new draft and collisions or a moved m
 test('all offline gates precede aggregation and the only write job is opt-in',()=>{
   const workflow=file=>require('js-yaml').load(fs.readFileSync(path.join(ROOT,'.github/workflows',file),'utf8'));
   const preview=workflow('preview-arm64.yml'), release=workflow('release-dual.yml');
-  for(const id of ['woa-whpx-probe','woa-recovery','woa-stability','woa-history','woa-switch','woa-tcg','woa-x64-guest','woa-x64-upgrade','installer','installer-x64']){
+  for(const id of ['woa-whpx-probe','woa-recovery','woa-stability','woa-history','woa-switch','woa-tcg','woa-x64-guest','woa-x64-upgrade','woa-stable','installer','installer-x64']){
     assert.ok(preview.jobs['dual-verify'].needs.includes(id));
     assert.ok(!preview.jobs[id]['continue-on-error']);
   }
@@ -90,9 +110,22 @@ test('all offline gates precede aggregation and the only write job is opt-in',()
     assert.equal(job.steps.at(-1).with.path,'.artifacts/'+id+'.json');
   }
   assert.deepEqual(Object.keys(release.on),['workflow_dispatch']);
-  for(const key of ['public_release','create_draft'])assert.equal(release.on.workflow_dispatch.inputs[key].default,false);
+  for(const key of ['public_release','create_draft','rehearse_distribution'])assert.equal(release.on.workflow_dispatch.inputs[key].default,false);
   assert.equal(release.permissions.contents,'read');
+  assert.deepEqual(Object.keys(release.jobs).filter(id=>release.jobs[id].permissions?.contents==='write'),['draft']);
   assert.equal(release.jobs.validate.uses,'./.github/workflows/preview-arm64.yml');
+  const {mode,validate,rehearsal,draft}=release.jobs;
+  assert.equal(validate.needs,'mode');
+  assert.match(mode.steps[0].if,/inputs.rehearse_distribution && inputs.create_draft/);
+  assert.equal(mode.steps[0].run,'exit 1');
+  assert.equal(validate.with.distribution,'${{ (inputs.rehearse_distribution || inputs.create_draft) && inputs.public_release }}');
+  assert.equal(rehearsal.needs,'validate');
+  assert.match(rehearsal.if,/refs\/heads\/main.*inputs.rehearse_distribution && !inputs.create_draft && inputs.public_release/);
+  assert.match(draft.if,/!inputs.rehearse_distribution/);
+  assert.doesNotMatch(JSON.stringify(rehearsal),/contents.*write|GH_TOKEN|github.token|gh release|secrets\./);
+  assert.deepEqual(rehearsal.steps.slice(0,-1),draft.steps.slice(0,-1));
+  assert.equal(rehearsal.steps.at(-1).run,'node electron/native-dual-release.js rehearse');
+  assert.equal(rehearsal.steps.at(-1).env.DUAL_MANIFEST_SHA256,draft.steps.at(-1).env.DUAL_MANIFEST_SHA256);
   assert.equal(release.jobs.draft.needs,'validate');
   assert.match(release.jobs.draft.if,/refs\/heads\/main.*inputs.create_draft.*inputs.public_release/);
   assert.equal(release.jobs.draft.permissions.contents,'write');
@@ -101,15 +134,32 @@ test('all offline gates precede aggregation and the only write job is opt-in',()
 });
 
 test('all installed update scenarios agree with the production client on both channels and architectures',async()=>{
-  for(const arch of ['x64','arm64'])for(const beta of [true,false]){
+  for(const arch of ['x64','arm64'])for(const version of ['1.1.0-beta.4','1.1.0']){
     let current;
-    const updates=createUpdates(beta?'1.1.0-beta.4':'1.1.0',async url=>({ok:true,
-      json:async()=>url.endsWith('/latest')?current.latest||current.items[0]:current.items}),arch);
-    for(current of scenarios(arch,beta)){
-      assert.equal(await updates.check(),current.expected);
+    const routes=[];
+    const updates=createUpdates(version,async url=>{
+      const latest=url.endsWith('/latest');
+      routes.push(latest?'latest':'list');
+      if(current.error==='offline')throw Error('offline');
+      if(current.error==='limited')return {ok:false,status:403};
+      return {ok:true,json:async()=>latest?current.latest||current.items[0]:current.items};
+    },arch);
+    for(current of scenarios(arch,version)){
+      routes.length=0;
+      if(current.error)await assert.rejects(updates.check(),current.error==='offline'?/offline/:/rate_limited/);
+      else assert.equal(await updates.check(),current.expected);
+      assert.deepEqual(routes,current.routes);
       assert.equal(updates.installerName(),current.file);
       if(!current.expected)assert.throws(()=>updates.releasePage(),/unavailable/);
+      else assert.equal(updates.releasePage(),'https://github.com/Andrew05213/applemusic-downloader-native/releases/tag/v'+current.expected);
     }
+    const final=scenarios(arch,'1.1.0').find(s=>s.items[0].tag_name==='v1.1.0').items[0];
+    const older=createUpdates('1.0.5',async url=>{
+      assert.ok(url.endsWith('/latest'));
+      return {ok:true,json:async()=>final};
+    },arch);
+    assert.equal(await older.check(),'1.1.0');
+    assert.equal(older.installerName(),'AppleMusicDownloader-1.1.0-Setup'+(arch==='arm64'?'-arm64':'')+'.exe');
   }
 });
 

@@ -483,12 +483,16 @@ test('existing profiles and unowned installations are left alone, every other fa
 
 const beta3 = '1.1.0-beta.3';
 
-test('native x64 in-place upgrade is gated on beta.3 and the same-run installer, exporting only a report',()=>{
+test('native x64 in-place upgrade is gated on both pinned releases and the same-run installer, exporting only a report',()=>{
   const workflow = require('js-yaml').load(fs.readFileSync(path.join(ROOT,'.github/workflows/preview-arm64.yml'),'utf8'));
   const job = workflow.jobs['woa-x64-upgrade'];
   assert.equal(job.needs,'installer-x64');
   assert.equal(job['runs-on'],'windows-2025');
-  assert.equal(job.env.WOA_HISTORY_VERSION,beta3);
+  assert.equal(job.env.WOA_HISTORY_VERSION,'${{ matrix.version }}');
+  assert.equal(job.strategy['fail-fast'],false);
+  assert.deepEqual(job.strategy.matrix.include,[
+    {version:'1.0.5',report:'native-woa-x64-upgrade-105-evidence'},
+    {version:beta3,report:'native-woa-x64-upgrade-evidence'}]);
   assert.doesNotMatch(JSON.stringify(job),/continue-on-error|GH_TOKEN|secrets\.|CloudRelease|--ci-tcg/);
   const input = job.steps.find(s=>s.uses?.startsWith('actions/download-artifact@'));
   assert.equal(input.with['artifact-ids'],'${{ needs.installer-x64.outputs.preview_id }}');
@@ -503,38 +507,39 @@ test('native x64 in-place upgrade is gated on beta.3 and the same-run installer,
     /if \(\$WoAX64Upgrade\) \{\s+& node test\/native\/woa-switch\.cjs --x64-upgrade/);
   const uploads = job.steps.filter(s=>s.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(uploads.length,1);
-  assert.equal(uploads[0].with.name,'native-woa-x64-upgrade-evidence');
+  assert.equal(uploads[0].with.name,'${{ matrix.report }}');
   assert.equal(uploads[0].with.path,'.artifacts/woa-x64-upgrade-report.json');
   assert.equal(uploads[0].with['retention-days'],7);
   assert.equal(uploads[0].with['if-no-files-found'],'error');
   const valid = {...env,GITHUB_JOB:'woa-x64-upgrade',RUNNER_ARCH:'X64',WOA_HISTORY_VERSION:beta3};
   assert.deepEqual(nativeContext(valid,true),{sourceVersion:beta3,commit:env.GITHUB_SHA,proofs:{amd64:env.WOA_AMD64_PROOF}});
+  assert.equal(nativeContext({...valid,WOA_HISTORY_VERSION:'1.0.5'},true).sourceVersion,'1.0.5');
   assert.throws(()=>nativeContext(valid),/x64_context_invalid/);
   for(const change of [{GITHUB_JOB:'woa-x64-guest'},{RUNNER_ARCH:'ARM64'},{RUNNER_ENVIRONMENT:'self-hosted'},
-    {WOA_HISTORY_VERSION:history.version},{WOA_HISTORY_VERSION:VERSION},{WOA_AMD64_PROOF:''},{GITHUB_SHA:'main'}]){
+    {WOA_HISTORY_VERSION:'1.1.0-beta.2'},{WOA_HISTORY_VERSION:VERSION},{WOA_AMD64_PROOF:''},{GITHUB_SHA:'main'}]){
     assert.throws(()=>nativeContext({...valid,...change},true),/x64_context_invalid|x64_upgrade_version_invalid/);
   }
 });
 
-test('beta.3 must boot the verified x64 bundle even though its API predates guestMachine',()=>{
-  const {beta3StartupState,offlineStartupState} = require('../native/native-electron-live.cjs');
+test('pinned releases must boot the verified x64 bundle despite missing guestMachine',()=>{
+  const {legacyStartupState,offlineStartupState} = require('../native/native-electron-live.cjs');
   const runtime = {phase:'ready',sessionVerified:false,accelerator:'whpx'};
   const state = {native:true,runtime,session:{state:'needs_login'}};
   const bundle = {qemu:'qemu/qemu-system-x86_64.exe'};
-  assert.equal(beta3StartupState(state,bundle).guestMachine,'x86_64');
+  assert.equal(legacyStartupState(state,bundle).guestMachine,'x86_64');
   assert.throws(()=>offlineStartupState(state,'amd64'));
-  assert.throws(()=>beta3StartupState(state,{qemu:'qemu/qemu-system-aarch64.exe'}));
+  assert.throws(()=>legacyStartupState(state,{qemu:'qemu/qemu-system-aarch64.exe'}));
   for(const change of [{phase:'failed'},{sessionVerified:true},{guestMachine:'aarch64'}]){
-    assert.throws(()=>beta3StartupState({...state,runtime:{...runtime,...change}},bundle));
+    assert.throws(()=>legacyStartupState({...state,runtime:{...runtime,...change}},bundle));
   }
 });
 
-function upgradeFixture(t,issue){
+function upgradeFixture(t,issue,from=beta3){
   const work=temporary(t), profile=path.join(work,'profile'), data=path.join(profile,'native-v2');
   const disk=path.join(data,'runtime','data.img'), jobs=path.join(data,'jobs.db');
-  const source={version:beta3,arch:'amd64',sha256:history.pin(beta3).sha256};
+  const source={version:from,arch:'amd64',sha256:history.pin(from).sha256};
   const target={version:VERSION,arch:'amd64',sha256:'d'.repeat(64),expected:{}};
-  const calls=[], report={sourceVersion:beta3};
+  const calls=[], report={sourceVersion:from};
   let registered;
   function sql(query){
     const db=new DatabaseSync(jobs);
@@ -543,7 +548,7 @@ function upgradeFixture(t,issue){
   const ops={
     install(pkg,dir){
       assert.equal(dir,path.join(work,'installed'));
-      assert.equal(registered,pkg===source?undefined:beta3);
+      assert.equal(registered,pkg===source?undefined:from);
       registered=pkg.version;
       calls.push('install '+registered);
       if(pkg===source)return;
@@ -560,13 +565,13 @@ function upgradeFixture(t,issue){
     },
     assertOwned(dir,version){
       assert.equal(dir,path.join(work,'installed'));
-      assert.equal(version,beta3);
+      assert.equal(version,from);
       assert.equal(registered,version);
       calls.push('owned');
       if(issue==='ownership')throw Error('woa_installation_ownership_unconfirmed');
     },
     historicalRuntime(dir,scratch,version){
-      assert.equal(version,beta3);
+      assert.equal(version,from);
       return path.join(scratch,version);
     },
     installedRuntime(dir,version,scratch,expected,arch){
@@ -580,7 +585,7 @@ function upgradeFixture(t,issue){
       assert.equal(manifest,path.join(options.TEMP,version));
       assert.equal(options.GOPROXY,'off');
       assert.equal(test.upgrade,true);
-      assert.equal(test.legacy,version===beta3);
+      assert.equal(test.legacy,version===from);
       assert.equal(options.WOA_CHECK,test.legacy?'seeded':'restored');
       calls.push('launch '+version);
       if(test.legacy){
@@ -598,6 +603,7 @@ function upgradeFixture(t,issue){
         try{fs.writeSync(fd,Buffer.of(2,0),0,2,0x434);}finally{fs.closeSync(fd);}
       }
       const result={...smoke('amd64'),profileCheck:test.check,appearanceCheck:test.check};
+      if(!test.legacy && from==='1.0.5' && issue!=='defaults')result.newAppearanceDefaults=true;
       if(issue==='legacy-failed' && test.legacy)result.runtimePhase='failed';
       if(issue==='wrong-guest' && !test.legacy)result.guestMachine='aarch64';
       if(issue==='appearance' && !test.legacy)delete result.appearanceCheck;
@@ -613,6 +619,32 @@ function upgradeFixture(t,issue){
   };
   return {calls,report,invoke:()=>nativeUpgrade(source,target,work,profile,report,ops)};
 }
+
+test('1.0.5 validates its own trace and checks new defaults on the upgraded UI',async()=>{
+  const {assertStartupTrace,upgradeAppearance}=require('../native/native-electron-live.cjs');
+  const trace=['entry','ready','single_instance','cache','windows','load_pages','splash_visible','main_visible']
+    .map((stage,i)=>({stage,outcome:i?'reached':'begin'}));
+  assertStartupTrace(trace,'1.0.5');
+  assert.throws(()=>assertStartupTrace(trace,beta3));
+  assert.throws(()=>assertStartupTrace(trace.slice(0,-1),'1.0.5'));
+  const values={sidebar:'false',savedSidebar:'collapsed',savedTheme:null,savedAccent:null,savedMotion:null};
+  const owner={emulateMedia:async()=>{},waitForFunction:async()=>{},evaluate:async()=>values};
+  assert.equal(await upgradeAppearance(owner,true,'1.0.5'),'seeded');
+  Object.assign(values,{theme:'dark',accent:'red',dark:true,red:true,motion:true,quality:'flac',existing:'fail'});
+  assert.equal(await upgradeAppearance(owner,false,'1.0.5'),'restored');
+  for(const key of ['sidebar','accent','theme','motion','quality','existing']){
+    await assert.rejects(upgradeAppearance({...owner,evaluate:async()=>({...values,[key]:null})},false,'1.0.5'));
+  }
+});
+
+test('1.0.5 reuses the mounted disk and restores the sidebar while new options use defaults',t=>{
+  const {invoke,calls,report}=upgradeFixture(t,null,'1.0.5');
+  invoke();
+  assert.deepEqual(calls,['install 1.0.5','launch 1.0.5','owned','install '+VERSION,'launch '+VERSION,'uninstall '+VERSION]);
+  assert.equal(report.newAppearanceDefaults,true);
+  assert.deepEqual(report.steps.map(s=>s.legacyDiskMounts),[1,2]);
+  assert.throws(upgradeFixture(t,'defaults','1.0.5').invoke,/defaults_missing/);
+});
 
 test('beta.3 is overwritten in the same directory without intermediate uninstall, then both storage layers are rechecked',t=>{
   const {invoke,calls,report}=upgradeFixture(t);

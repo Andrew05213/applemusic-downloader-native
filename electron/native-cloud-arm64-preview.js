@@ -133,7 +133,7 @@ function smokePackagedApp(audited, runner = run) {
   }
 }
 
-function windows(arch) {
+function prepareWindowsRuntime(arch) {
   const guest = guestDirectory(arch);
   const arm = arch === 'arm64';
   if (process.platform !== 'win32') throw new Error('native_arm64_preview_windows_required');
@@ -151,6 +151,11 @@ function windows(arch) {
   const manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'bundle.json'), 'utf8'));
   if (manifest.architecture !== arch || manifest.isolated !== false) throw new Error('native_arm64_preview_bundle_invalid');
 
+  return {arm, host, commit, receipt, bundle, manifest};
+}
+
+function windows(arch) {
+  const {arm, host, commit, receipt, bundle, manifest} = prepareWindowsRuntime(arch);
   // The x64 installer is exercised on native x64 and in both WoA round trips.
   let offlineSmoke;
   if (arm) {
@@ -221,4 +226,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = {sourceIdentity, smokePackagedApp, isolatedRuntime, packagedEvidence, verifiedSmoke};
+module.exports = {prepareWindowsRuntime, sourceIdentity, smokePackagedApp, isolatedRuntime, packagedEvidence, verifiedSmoke};

@@ -254,17 +254,18 @@ function launch(directory, version, manifest, env, switchTest, arch = switchTest
   const output = checked(child, 'packaged_startup');
   const raw = JSON.parse(output.trim().split(/\r?\n/).at(-1));
   const extra = {};
-  if (env.GITHUB_JOB==='woa-x64-guest' || (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='1') ||
+  if (env.GITHUB_JOB==='woa-stable' || env.GITHUB_JOB==='woa-x64-guest' || (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='1') ||
       (env.GITHUB_JOB==='woa-switch' && switchTest?.check==='seeded')) {
     const update=raw.updates;
-    if(update?.passed!==true || update.architecture!==(arch==='arm64'?'arm64':'x64') ||
-        update.cases!==5 || update.links!==2) fail('update_checks_missing');
+    const expected=require('./woa-updates.cjs').expectedUpdates(arch==='arm64'?'arm64':'x64',version);
+    if(!require('node:util').isDeepStrictEqual(update,expected)) fail('update_checks_missing');
     extra.updates=update;
   }
   if (env.GITHUB_JOB==='woa-stability' && env.WOA_CYCLE==='10') extra.soak=raw.soak;
   if (switchTest?.upgrade) {
     if (arch !== 'amd64' || raw.appearanceCheck !== switchTest.check) fail('x64_appearance_missing');
     extra.appearanceCheck = raw.appearanceCheck;
+    if (!switchTest.legacy && env.WOA_HISTORY_VERSION === '1.0.5') extra.newAppearanceDefaults = raw.newAppearanceDefaults;
     extra.profileCheck = raw.profileCheck;
   } else if (switchTest?.arch === 'amd64') return {...x64ProfileEvidence(raw, version, switchTest),...extra};
   const summary = packagedEvidence(raw, version, arch);

@@ -1,6 +1,6 @@
 # CI 与发布
 
-工作流入口为 `.github/workflows/verify.yml` 和 `release-native.yml`。正式安装包位于[本仓库 Releases](https://github.com/Andrew05213/applemusic-downloader-native/releases)，版本来自 `package.json`。
+双架构验证使用 `.github/workflows/preview-arm64.yml`，双架构发行入口为 `release-dual.yml`。正式安装包位于[本仓库 Releases](https://github.com/Andrew05213/applemusic-downloader-native/releases)，版本来自 `package.json`。
 
 ## 发行架构范围（当前）
 
@@ -10,7 +10,17 @@
 
 `dual-verify` 只取本次运行的两个安装包产物 ID，按各自的独立证据摘要核对源码提交、版本、架构、审计和哈希。检查 `native-dual-windows-verified`（1 天）中的 `dual-windows.json`，两种架构的 EXE 及各自同名的 `.sha256`。默认 `distribution=false`，演练包不得直接用作发行输入。演练不创建标签、草稿或公开发布。
 
-只有工作流已进入 main、在 main 手动选择 `create_draft` 和 `public_release` 两个选项并通过策略校验后，才会重新构建分发候选包。独立的 `draft` 任务重新校验清单摘要、四个附件、当前 main 提交和标签可用性，只允许为同一提交创建一个新草稿预发布。x64 沿用 `-Setup.exe`，ARM64 使用 `-Setup-arm64.exe`。已存在的标签、草稿或发布均不覆盖。不得用此入口替代第三方权利核查、实机与业务验收。公开发布仍须另行人工处理。
+| 运行方式 | 分支 | `rehearse_distribution` | `public_release` | `create_draft` |
+| --- | --- | --- | --- | --- |
+| 普通预览（默认） | 目标分支 | false | false | false |
+| 正式分发无发布演练 | main | true | true | false |
+| 独立的草稿操作 | main | false | true | true |
+
+**无发布演练**使用当前提交的实际版本号及正式构建参数，重新构建两种架构的安装包，运行完整离线回归。查看 `rehearsal` 任务是否成功、`draft` 是否跳过。前者使用只读权限，按本次产物 ID 重新下载双包，核对独立清单摘要、提交、版本、文件名、大小和四个附件的内容。结果必须包含 `distribution=true`、`passed=true`、`releaseCreated=false`。不创建标签，不调用 Release 写入接口。演练与草稿选项互斥，同时选择会在构建前失败。分发模式要求 main 和显式开启 `public_release`。
+
+稳定版更新回归另用两台隔离运行器，临时版本仅用于[已安装应用的离线更新测试](testing/README.md#稳定版更新渠道)。该测试不会把项目的 Beta 版本改成正式发行版本。正式版公开后仍需核对实际的 Latest 指向、稳定版标记和两组公开附件。
+
+只有另行选择草稿操作并通过策略校验后，才会重新构建用于创建草稿的分发候选包。独立的 `draft` 任务重新校验清单摘要、四个附件、当前 main 提交和标签可用性，只允许为同一提交创建一个新草稿预发布。x64 沿用 `-Setup.exe`，ARM64 使用 `-Setup-arm64.exe`。已存在的标签、草稿或发布均不覆盖。不得用此入口替代第三方权利核查、实机与业务验收。公开发布仍须另行人工处理。
 
 ### 兼容的 x64 发行入口
 
