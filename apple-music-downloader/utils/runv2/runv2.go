@@ -274,18 +274,23 @@ func RunContext(ctx context.Context, adamId string, playlistUrl string, outfile 
 	req.Header = header
 
 	var body io.Reader
-	mediaResponse, err := newMediaHTTPClient().Do(req)
+	req.Header.Set("Accept-Encoding", "identity")
+	client := newMediaHTTPClient()
+	defer client.CloseIdleConnections()
+	mediaResponse, err := client.Do(req)
 	if err != nil {
-		return mediaTransferError(mediaContext, err)
+		return mediaTransferError(mediaContext, transfer.MediaRequestError(mediaContext, err))
 	}
-	defer mediaResponse.Body.Close()
 	if mediaResponse.StatusCode != http.StatusOK {
-		return fmt.Errorf("media request: HTTP %s", mediaResponse.Status)
+		mediaResponse.Body.Close()
+		return fmt.Errorf("media request: HTTP %d", mediaResponse.StatusCode)
 	}
+	source := transfer.ResumableBody(mediaContext, client, mediaResponse)
+	defer source.Close()
 	transfer.SetTotal(ctx, mediaResponse.ContentLength, false)
 	watchdog := newMediaIdleWatchdog(mediaContext, cancelMedia, mediaReadIdleTimeout)
 	defer watchdog.Stop()
-	mediaBody, finishTransfer := transfer.Track(ctx, activityReadCloser{ReadCloser: mediaResponse.Body, touch: watchdog.Touch})
+	mediaBody, finishTransfer := transfer.Track(ctx, activityReadCloser{ReadCloser: source, touch: watchdog.Touch})
 	defer finishTransfer()
 	if mediaResponse.ContentLength >= 0 && mediaResponse.ContentLength < int64(Config.MaxMemoryLimit*1024*1024) {
 		var buffer bytes.Buffer

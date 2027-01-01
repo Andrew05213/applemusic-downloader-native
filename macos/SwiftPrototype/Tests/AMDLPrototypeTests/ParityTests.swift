@@ -2,6 +2,18 @@ import XCTest
 @testable import AMDLPrototype
 
 final class ParityTests: XCTestCase {
+    func testDiagnosticExportCountsTruncatedReasonsWithoutRawFields() throws {
+        let json = """
+        {"jobs":[{"total":89,"succeeded":1,"failed":88,"skipped":0,"unavailable":0,
+         "items":[{"status":"failed","errorCode":"disk_full","firstErrorCode":"private-marker"},
+                  {"timing":{}}],"omittedReasons":{"disk_full":86,"private-marker":1}}]}
+        """
+        let report = try JSONDecoder().decode(DiagnosticJobs.self, from: Data(json.utf8)).summary
+        XCTAssertEqual(report.first?["reasons"] as? [String: Int], ["storage": 87, "unknown": 1])
+        let data = try JSONSerialization.data(withJSONObject: report)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private-marker"))
+    }
+
     private func job(_ value: Double = 0.6, attempt: Int = 1, phase: String = "downloading") throws -> QueueEntry {
         let json = """
         {"id":"j","status":"running","url":"https://music.apple.com/us/song/45","quality":"flac",

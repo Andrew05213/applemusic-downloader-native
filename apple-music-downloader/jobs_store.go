@@ -358,6 +358,15 @@ func (s *JobStore) migrate(ctx context.Context) error {
 			return fmt.Errorf("migrate job database: %w", err)
 		}
 	}
+	var historyColumn int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('job_items') WHERE name='first_error_code'`).Scan(&historyColumn); err != nil {
+		return err
+	}
+	if historyColumn == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE job_items ADD COLUMN first_error_code TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	var timingColumn int
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('job_items') WHERE name='timing'`).Scan(&timingColumn); err != nil {
 		return err
@@ -412,7 +421,7 @@ func (s *JobStore) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(9, ?)`, time.Now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("record service settings schema version: %w", err)
 	}
-	return nil
+	return s.migrateItemStats(ctx)
 }
 
 // pruneSupersededJobFileOwnership removes legacy duplicate ownership rows at
@@ -685,14 +694,21 @@ func (s *JobStore) Create(ctx context.Context, request CreateJobsRequest) ([]Job
 }
 
 func (s *JobStore) Get(ctx context.Context, id string) (Job, error) {
-	job, err := scanJob(s.db.QueryRowContext(ctx, jobSelect+` WHERE id = ? AND deleted_at IS NULL`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Job{}, ErrJobNotFound
-	}
+	job, err := s.getJobHeader(ctx, id)
 	if err != nil {
 		return Job{}, err
 	}
 	return s.hydrateJobItems(ctx, job)
+}
+
+// Lookups that need only a visible job or its immutable output root must not
+// read and unmarshal every track in a large playlist.
+func (s *JobStore) getJobHeader(ctx context.Context, id string) (Job, error) {
+	job, err := scanJob(s.db.QueryRowContext(ctx, jobSelect+` WHERE id = ? AND deleted_at IS NULL`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, ErrJobNotFound
+	}
+	return job, err
 }
 
 func (s *JobStore) List(ctx context.Context, limit int) ([]Job, error) {
@@ -777,11 +793,9 @@ func (s *JobStore) ClaimNext(ctx context.Context) (*Job, error) {
 		return nil, err
 	}
 	retryItemIDs := make([]string, 0)
-	for index := range items {
-		if items[index].Status == JobItemStatusQueued {
-			retryItemIDs = append(retryItemIDs, items[index].ID)
-			items[index].Status = JobItemStatusRunning
-			items[index].UpdatedAt = now
+	for _, item := range items {
+		if item.Status == JobItemStatusQueued {
+			retryItemIDs = append(retryItemIDs, item.ID)
 		}
 	}
 	if len(retryItemIDs) > 0 {
@@ -792,14 +806,14 @@ func (s *JobStore) ClaimNext(ctx context.Context) (*Job, error) {
 	if err := appendEventTx(ctx, tx, job.ID, EventTypeState, map[string]any{"status": JobStatusRunning}); err != nil {
 		return nil, err
 	}
-	for _, itemID := range retryItemIDs {
-		for _, item := range items {
-			if item.ID == itemID {
-				if err := appendEventTx(ctx, tx, job.ID, EventTypeItem, item); err != nil {
-					return nil, err
-				}
-				break
-			}
+	for index := range items {
+		item := &items[index]
+		if item.Status != JobItemStatusQueued {
+			continue
+		}
+		item.Status, item.UpdatedAt = JobItemStatusRunning, now
+		if err := appendEventTx(ctx, tx, job.ID, EventTypeItem, *item); err != nil {
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -831,7 +845,7 @@ func (s *JobStore) AppendEvent(ctx context.Context, jobID string, input JobEvent
 }
 
 func (s *JobStore) EventsAfter(ctx context.Context, jobID string, afterID int64) ([]JobEvent, error) {
-	if _, err := s.Get(ctx, jobID); err != nil {
+	if _, err := s.getJobHeader(ctx, jobID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, job_id, type, data, created_at FROM job_events WHERE job_id = ? AND id > ? ORDER BY id LIMIT ?`, jobID, afterID, maxEventsPerJob)
@@ -980,6 +994,10 @@ func (s *JobStore) deleteJobRecord(ctx context.Context, id string, retainFiles b
 }
 
 func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
+	return s.retry(ctx, id, nil)
+}
+
+func (s *JobStore) retry(ctx context.Context, id string, expectedAttempt *int) (Job, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Job{}, err
@@ -1002,11 +1020,25 @@ func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
 		return Job{}, err
 	}
 	now := time.Now().UTC()
+	// Recheck the bulk selection inside the same transaction as the mutation.
+	if expectedAttempt != nil {
+		if job.Attempt != *expectedAttempt || job.Status == JobStatusInterrupted || len(items) == 0 {
+			return Job{}, ErrJobNotRetryable
+		}
+		for _, item := range items {
+			if item.Status == JobItemStatusInterrupted {
+				return Job{}, ErrJobNotRetryable
+			}
+		}
+	}
 	retriedItems := make([]JobItem, 0)
 	if len(items) > 0 {
 		for index := range items {
 			switch items[index].Status {
 			case JobItemStatusFailed, JobItemStatusInterrupted:
+				if items[index].FirstErrorCode == "" {
+					items[index].FirstErrorCode = items[index].ErrorCode
+				}
 				items[index].Status = JobItemStatusQueued
 				items[index].Attempt++
 				items[index].ErrorCode = ""
@@ -1020,6 +1052,7 @@ func (s *JobStore) Retry(ctx context.Context, id string) (Job, error) {
 			return Job{}, ErrJobNotRetryable
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE job_items SET
+			first_error_code = CASE WHEN first_error_code='' THEN error_code ELSE first_error_code END,
 			status = ?, attempt = attempt + 1, error_code = '', error_message = '', timing = '', updated_at = ?
 			WHERE job_id = ? AND status IN (?, ?)`, JobItemStatusQueued, unixNano(now), id, JobItemStatusFailed, JobItemStatusInterrupted); err != nil {
 			return Job{}, err
@@ -1252,7 +1285,7 @@ func registerJobOutputTx(ctx context.Context, tx *sql.Tx, jobID string, input Jo
 // stable. The synchronous transaction makes a completed artifact recoverable
 // even if the parent download process exits before JobStore.Complete.
 func (s *JobStore) RegisterOutput(ctx context.Context, jobID string, input JobFileInput) (JobFile, error) {
-	job, err := s.Get(ctx, jobID)
+	job, err := s.getJobHeader(ctx, jobID)
 	if err != nil {
 		return JobFile{}, err
 	}
@@ -1445,7 +1478,7 @@ func mayRecoverSucceededItemOutputTx(ctx context.Context, tx *sql.Tx, jobID, rel
 }
 
 func (s *JobStore) ListFiles(ctx context.Context, jobID string) ([]JobFile, error) {
-	if _, err := s.Get(ctx, jobID); err != nil {
+	if _, err := s.getJobHeader(ctx, jobID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT current.id, current.job_id, current.name, current.size, current.content_type, current.created_at
@@ -1473,7 +1506,7 @@ func (s *JobStore) ListFiles(ctx context.Context, jobID string) ([]JobFile, erro
 // more than one registration for an overwritten path; only the most recently
 // inserted registration owns the current on-disk file.
 func (s *JobStore) ListStoredFiles(ctx context.Context, jobID string) ([]storedJobFile, error) {
-	if _, err := s.Get(ctx, jobID); err != nil {
+	if _, err := s.getJobHeader(ctx, jobID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT current.id, current.job_id, current.relative_path, current.name, current.size, current.content_type,
@@ -1737,7 +1770,7 @@ func (s *JobStore) UpsertItem(ctx context.Context, jobID string, input JobItemIn
 	}
 	var output *JobFileInput
 	if normalized.Status == JobItemStatusSucceeded && normalized.RelativePath != "" {
-		job, err := s.Get(ctx, jobID)
+		job, err := s.getJobHeader(ctx, jobID)
 		if err != nil {
 			return JobItem{}, err
 		}
@@ -1771,11 +1804,12 @@ func (s *JobStore) UpsertItem(ctx context.Context, jobID string, input JobItemIn
 			return JobItem{}, err
 		}
 	}
-	items, err := loadJobItems(ctx, tx, jobID)
-	if err != nil {
-		return JobItem{}, err
-	}
-	if err := updateJobItemSummaryTx(ctx, tx, jobID, summarizeJobItems(items), now); err != nil {
+	// The item triggers maintain a per-job count of actual item rows, including
+	// the just-written transition. Do not add to jobs.total: legacy executors
+	// can publish aggregate totals without recording any corresponding items.
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET (total, succeeded, failed, skipped, unavailable) =
+		(SELECT item_count, succeeded, failed, skipped, unavailable FROM job_item_stats WHERE job_id = ?),
+		updated_at = ? WHERE id = ?`, jobID, unixNano(now), jobID); err != nil {
 		return JobItem{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1839,10 +1873,13 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
+		if item.Status == JobItemStatusFailed {
+			item.FirstErrorCode = item.ErrorCode
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO job_items(
-			id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			item.ID, item.JobID, item.SourceID, item.Name, item.Status, item.Attempt, item.ErrorCode, item.ErrorMessage, item.RelativePath, unixNano(item.CreatedAt), unixNano(item.UpdatedAt), encodeTiming(item)); err != nil {
+			id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			item.ID, item.JobID, item.SourceID, item.Name, item.Status, item.Attempt, item.ErrorCode, item.ErrorMessage, item.RelativePath, unixNano(item.CreatedAt), unixNano(item.UpdatedAt), encodeTiming(item), item.FirstErrorCode); err != nil {
 			return JobItem{}, err
 		}
 		return item, nil
@@ -1859,14 +1896,17 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
 	existing.Name = input.Name
 	existing.Timing = input.Timing
 	existing.Status = input.Status
+	if existing.FirstErrorCode == "" && input.Status == JobItemStatusFailed {
+		existing.FirstErrorCode = input.ErrorCode
+	}
 	existing.ErrorCode = input.ErrorCode
 	existing.ErrorMessage = input.ErrorMessage
 	existing.RelativePath = input.RelativePath
 	existing.UpdatedAt = now
 	existing.Attempt = max(existing.Attempt, input.Attempt)
 	if _, err := tx.ExecContext(ctx, `UPDATE job_items SET
-		name = ?, status = ?, error_code = ?, error_message = ?, relative_path = ?, updated_at = ?, attempt = ?, timing = ? WHERE id = ?`,
-		existing.Name, existing.Status, existing.ErrorCode, existing.ErrorMessage, existing.RelativePath, unixNano(existing.UpdatedAt), existing.Attempt, encodeTiming(existing), existing.ID); err != nil {
+		name = ?, status = ?, error_code = ?, error_message = ?, relative_path = ?, updated_at = ?, attempt = ?, timing = ?, first_error_code = ? WHERE id = ?`,
+		existing.Name, existing.Status, existing.ErrorCode, existing.ErrorMessage, existing.RelativePath, unixNano(existing.UpdatedAt), existing.Attempt, encodeTiming(existing), existing.FirstErrorCode, existing.ID); err != nil {
 		return JobItem{}, err
 	}
 	return existing, nil
@@ -1904,13 +1944,6 @@ func summarizeJobItems(items []JobItem) jobItemSummary {
 		}
 	}
 	return summary
-}
-
-func updateJobItemSummaryTx(ctx context.Context, tx *sql.Tx, jobID string, summary jobItemSummary, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE jobs SET
-		total = ?, succeeded = ?, failed = ?, skipped = ?, unavailable = ?, updated_at = ? WHERE id = ?`,
-		summary.Total, summary.Succeeded, summary.Failed, summary.Skipped, summary.Unavailable, unixNano(now), jobID)
-	return err
 }
 
 func terminalItemStatus(status JobStatus) (JobItemStatus, bool) {
@@ -1962,7 +1995,7 @@ func normalizeJobItemInput(input JobItemInput) (JobItemInput, error) {
 
 const jobSelect = `SELECT id, url, quality, existing_policy, status, attempt, total, succeeded, failed, skipped, unavailable, error_code, error_message, created_at, updated_at, started_at, finished_at, title, output_directory FROM jobs`
 
-const jobItemSelect = `SELECT id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing FROM job_items`
+const jobItemSelect = `SELECT id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code FROM job_items`
 
 func encodeTiming(item JobItem) string {
 	if item.Timing == nil {
@@ -1974,18 +2007,19 @@ func encodeTiming(item JobItem) string {
 
 type rowScanner interface{ Scan(...any) error }
 
-func scanJob(scanner rowScanner) (Job, error) {
+func scanJob(scanner rowScanner, extra ...any) (Job, error) {
 	var job Job
 	var existingPolicy string
 	var status string
 	var createdAt, updatedAt int64
 	var startedAt, finishedAt sql.NullInt64
-	err := scanner.Scan(
+	columns := []any{
 		&job.ID, &job.URL, &job.Quality, &existingPolicy, &status, &job.Attempt,
 		&job.Total, &job.Succeeded, &job.Failed, &job.Skipped, &job.Unavailable,
 		&job.ErrorCode, &job.ErrorMessage, &createdAt, &updatedAt, &startedAt, &finishedAt,
 		&job.Title, &job.OutputDirectory,
-	)
+	}
+	err := scanner.Scan(append(columns, extra...)...)
 	if err != nil {
 		return Job{}, err
 	}
@@ -2011,7 +2045,7 @@ func scanJobItem(scanner rowScanner) (JobItem, error) {
 	var createdAt, updatedAt int64
 	if err := scanner.Scan(
 		&item.ID, &item.JobID, &item.SourceID, &item.Name, &status, &item.Attempt,
-		&item.ErrorCode, &item.ErrorMessage, &item.RelativePath, &createdAt, &updatedAt, &timing,
+		&item.ErrorCode, &item.ErrorMessage, &item.RelativePath, &createdAt, &updatedAt, &timing, &item.FirstErrorCode,
 	); err != nil {
 		return JobItem{}, err
 	}

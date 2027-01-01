@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/jpeg"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	runtimeconfig "github.com/Andrew05213/applemusic_downloader/internal/config"
 	"github.com/Andrew05213/applemusic_downloader/utils/ampapi"
 	"github.com/Andrew05213/applemusic_downloader/utils/task"
 	"github.com/Eyevinn/mp4ff/mp4"
@@ -474,6 +476,7 @@ func TestNativeMediaTagsFailuresLeaveSourceUntouched(t *testing.T) {
 func TestNativeMediaTagsDownloadIntegrationAndCodecs(t *testing.T) {
 	old := Config
 	t.Cleanup(func() { Config = old })
+	Config = runtimeconfig.Defaults()
 	for _, codec := range []string{"aac", "alac", "atmos"} {
 		for _, songInfo := range []bool{false, true} {
 			t.Run(codec+map[bool]string{true: "/song-tags", false: "/playlist-tags"}[songInfo], func(t *testing.T) {
@@ -499,8 +502,18 @@ func TestNativeMediaTagsDownloadIntegrationAndCodecs(t *testing.T) {
 				track.Resp.Attributes.AlbumName = "source album"
 				track.Resp.Attributes.TrackNumber = 3
 				track.Resp.Attributes.DiscNumber = 2
-				track.AlbumData.Attributes.TrackCount = 10
-				track.AlbumData.Attributes.ArtistName = "album artist"
+				// The album endpoint may fail: retain the embedded album and
+				// use the song's date when the relation lacks one.
+				track.Resp.Attributes.ReleaseDate = "2018-03-19"
+				if err := json.Unmarshal([]byte(`{"relationships":{"albums":{"data":[{"id":"345","attributes":{"trackCount":10,"artistName":"album artist","copyright":"rights"}}]}}}`), &track.Resp); err != nil {
+					t.Fatal(err)
+				}
+				if songInfo {
+					track.SeedPlaylistAlbum()
+				}
+				if name := trackFilename("{SongNumer}. {SongName}", track, "", ""); name != "08. source title" {
+					t.Fatalf("filename lost playlist position: %s", name)
+				}
 				track.PlaylistData.Attributes.Name = "私人歌单"
 				track.PlaylistData.Attributes.ArtistName = "playlist owner"
 				regional := &ampapi.SongRespData{}
@@ -528,6 +541,11 @@ func TestNativeMediaTagsDownloadIntegrationAndCodecs(t *testing.T) {
 				wantAlbum, wantSequence := "私人歌单", []byte{0, 0, 0, 8, 0, 16, 0, 0}
 				if songInfo {
 					wantAlbum, wantSequence = "中文专辑", []byte{0, 0, 0, 3, 0, 10, 0, 0}
+					for k, want := range map[string]string{"aART": "album artist", "\xa9day": "2018-03-19", "cprt": "rights"} {
+						if got := string(tagItemValue(t, movie, k)); got != want {
+							t.Fatalf("tag %q = %q, want %q", k, got, want)
+						}
+					}
 				}
 				for k, want := range map[string]string{"\xa9nam": "中文歌曲", "\xa9ART": "中文艺人", "\xa9alb": wantAlbum, "\xa9lyr": "[00:01.00]中文歌词"} {
 					if string(tagItemValue(t, movie, k)) != want {

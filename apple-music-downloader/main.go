@@ -279,18 +279,6 @@ func checkUrlArtist(url string) (string, string) {
 		return matches[0][1], matches[0][2]
 	}
 }
-func getUrlSong(songUrl string, token string) (string, error) {
-	storefront, songId := checkUrlSong(songUrl)
-	manifest, err := ampapi.GetSongResp(storefront, songId, Config.Language, token)
-	if err != nil {
-		fmt.Println("\u26A0 Failed to get manifest:", err)
-		counter.NotSong++
-		return "", err
-	}
-	albumId := manifest.Data[0].Relationships.Albums.Data[0].ID
-	songAlbumUrl := fmt.Sprintf("https://music.apple.com/%s/album/1/%s?i=%s", storefront, albumId, songId)
-	return songAlbumUrl, nil
-}
 
 // doArtistCatalogRequest prevents bearer credentials from being replayed to
 // another origin while leaving the caller's HTTP client unmodified.
@@ -969,6 +957,10 @@ func ripTrack(track *task.Track, token string, mediaUserToken string) {
 }
 
 func ripTrackContext(ctx context.Context, track *task.Track, token string, mediaUserToken string) (result error) {
+	return ripPreparedTrackContext(ctx, track, token, mediaUserToken, nil)
+}
+
+func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, mediaUserToken string, metadataErr error) (result error) {
 	ctx = networkContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1017,11 +1009,21 @@ func ripTrackContext(ctx context.Context, track *task.Track, token string, media
 	}()
 	var err error
 	counter.Total++
+	if metadataErr != nil {
+		counter.Error++
+		failureErr = metadataErr
+		// The item receipt carries the catalog failure. In particular, a
+		// request timeout is not a cancellation of the enclosing download.
+		return ctx.Err()
+	}
 	fmt.Printf("Track %d of %d: %s\n", track.TaskNum, track.TaskTotal, track.Type)
-	//提前获取到的播放列表下track所在的专辑信息
 	if track.PreType == "playlists" && Config.UseSongInfoForPlaylist {
-		if err := track.GetAlbumDataContext(ctx, token); err != nil && ctx.Err() != nil {
-			return ctx.Err()
+		track.SeedPlaylistAlbum()
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = track.GetAlbumDataContext(probe, token)
+		cancel()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 	}
 	//mv dl dev
@@ -1561,32 +1563,43 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		return err
 	}
 	album := task.NewAlbum(storefront, albumId)
-	err := album.GetRespContext(ctx, token, Config.Language)
+	var err error
+	if urlArg_i != "" {
+		err = album.GetSingleContext(ctx, ampapi.NewClient(nil), urlArg_i, token, Config.Language)
+		albumId = album.ID
+	} else {
+		err = album.GetRespContext(ctx, token, Config.Language)
+	}
 	if err != nil {
 		fmt.Println("Failed to get album response.")
 		return err
 	}
 	meta := album.Resp
-	if len(meta.Data) > 0 {
-		title := meta.Data[0].Attributes.Name
-		if urlArg_i != "" {
-			title = ""
-			for _, track := range meta.Data[0].Relationships.Tracks.Data {
-				if track.ID == urlArg_i {
-					title = track.Attributes.Name
-					break
-				}
+	title := album.Name
+	var single *task.Track
+	if urlArg_i != "" {
+		for i := range album.Tracks {
+			if album.Tracks[i].ID == urlArg_i && album.Tracks[i].Type == "songs" {
+				single = &album.Tracks[i]
+				break
 			}
 		}
-		if title != "" {
-			emitLegacyJobMetadata(jobMetadata{Title: title})
+		if single == nil {
+			return ampapi.ErrEmptyResponse
 		}
+		title = single.Name
+	}
+	if title != "" {
+		emitLegacyJobMetadata(jobMetadata{Title: title})
 	}
 	if debug_mode {
 		fmt.Println(meta.Data[0].Attributes.ArtistName)
 		fmt.Println(meta.Data[0].Attributes.Name)
 
 		for trackNum, track := range meta.Data[0].Relationships.Tracks.Data {
+			if single != nil && trackNum+1 != single.TaskNum {
+				continue
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -1666,26 +1679,23 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		singerFoldername = strings.TrimSpace(singerFoldername)
 		fmt.Println(singerFoldername)
 	}
-	singerFolder := filepath.Join(Config.AlacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	if dl_atmos {
-		singerFolder = filepath.Join(Config.AtmosSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
-	if dl_aac {
-		singerFolder = filepath.Join(Config.AacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
+	singerFolder := collectionParent(singerFoldername)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(singerFolder, os.ModePerm)
 	album.SaveDir = singerFolder
 	var Quality string
-	if strings.Contains(Config.AlbumFolderFormat, "Quality") {
+	if Config.FolderFormat == "" && strings.Contains(Config.AlbumFolderFormat, "Quality") {
 		if dl_atmos {
 			Quality = fmt.Sprintf("%dKbps", Config.AtmosMax-2000)
 		} else if dl_aac && Config.AacType == "aac-lc" {
 			Quality = "256Kbps"
 		} else {
-			manifest1, err := ampapi.GetSongRespContext(ctx, storefront, meta.Data[0].Relationships.Tracks.Data[0].ID, album.Language, token)
+			qualityTrack := meta.Data[0].Relationships.Tracks.Data[0]
+			if single != nil {
+				qualityTrack = single.Resp
+			}
+			manifest1, err := ampapi.GetSongRespContext(ctx, storefront, qualityTrack.ID, album.Language, token)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -1700,12 +1710,12 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 
 					if Config.GetM3u8Mode == "all" {
 						needCheck = true
-					} else if Config.GetM3u8Mode == "hires" && contains(meta.Data[0].Relationships.Tracks.Data[0].Attributes.AudioTraits, "hi-res-lossless") {
+					} else if Config.GetM3u8Mode == "hires" && contains(qualityTrack.Attributes.AudioTraits, "hi-res-lossless") {
 						needCheck = true
 					}
 					var EnhancedHls_m3u8 string
 					if needCheck {
-						EnhancedHls_m3u8, _ = checkM3u8Context(ctx, meta.Data[0].Relationships.Tracks.Data[0].ID, "album")
+						EnhancedHls_m3u8, _ = checkM3u8Context(ctx, qualityTrack.ID, "album")
 						if err := ctx.Err(); err != nil {
 							return err
 						}
@@ -1745,7 +1755,7 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 	Codec, Quality = exportLabels(ctx, Codec, Quality)
 	albumFolderName = strings.NewReplacer(
 		"{ReleaseDate}", meta.Data[0].Attributes.ReleaseDate,
-		"{ReleaseYear}", meta.Data[0].Attributes.ReleaseDate[:4],
+		"{ReleaseYear}", releaseYear(meta.Data[0].Attributes.ReleaseDate),
 		"{ArtistName}", LimitString(meta.Data[0].Attributes.ArtistName),
 		"{AlbumName}", LimitString(meta.Data[0].Attributes.Name),
 		"{UPC}", meta.Data[0].Attributes.Upc,
@@ -1757,15 +1767,14 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		"{Tag}", Tag_string,
 	).Replace(Config.AlbumFolderFormat)
 
-	if strings.HasSuffix(albumFolderName, ".") {
-		albumFolderName = strings.ReplaceAll(albumFolderName, ".", "")
-	}
-	albumFolderName = strings.TrimSpace(albumFolderName)
+	albumFolderName = collectionFolderName(albumFolderName, meta.Data[0].Attributes.ArtistName, meta.Data[0].Attributes.Name, meta.Data[0].Attributes.ReleaseDate, albumId, Codec)
 	albumFolderPath := filepath.Join(singerFolder, forbiddenNames.ReplaceAllString(albumFolderName, "_"))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(albumFolderPath, os.ModePerm)
+	if err := ensureCollectionDirectory(albumFolderPath); err != nil {
+		return err
+	}
 	album.SaveName = albumFolderName
 	fmt.Println(albumFolderName)
 	if Config.SaveArtistCover {
@@ -1800,30 +1809,22 @@ func ripAlbumContext(ctx context.Context, albumId string, token string, storefro
 		album.Tracks[i].SaveDir = albumFolderPath
 		album.Tracks[i].Codec = Codec
 	}
+	if single != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		planTrackTransfers(ctx, []*task.Track{single})
+		return ripTrackContext(ctx, single, token, mediaUserToken)
+	}
+	if dl_song {
+		return nil
+	}
 	trackTotal := len(meta.Data[0].Relationships.Tracks.Data)
 	arr := make([]int, trackTotal)
 	for i := 0; i < trackTotal; i++ {
 		arr[i] = i + 1
 	}
 
-	if dl_song {
-		if urlArg_i == "" {
-		} else {
-			for i := range album.Tracks {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if urlArg_i == album.Tracks[i].ID {
-					planTrackTransfers(ctx, []*task.Track{&album.Tracks[i]})
-					if err := ripTrackContext(ctx, &album.Tracks[i], token, mediaUserToken); err != nil {
-						return err
-					}
-					return nil
-				}
-			}
-		}
-		return nil
-	}
 	var selected []int
 	if !dl_select {
 		selected = arr
@@ -1889,6 +1890,34 @@ func emitPlaylistUnavailableItems(items []task.PlaylistUnavailableTrack) {
 	}
 }
 
+// A retry is pinned to the original source IDs, not the playlist positions.
+// Only report absent entries after a successful, complete catalog read.
+func missingPlaylistRetries(requested map[string]struct{}, tracks []task.Track, unavailable []task.PlaylistUnavailableTrack) []string {
+	if len(requested) == 0 {
+		return nil
+	}
+	missing := make(map[string]struct{}, len(requested))
+	for id := range requested {
+		missing[id] = struct{}{}
+	}
+	for _, track := range tracks {
+		id := track.SourceID
+		if id == "" {
+			id = track.ID
+		}
+		delete(missing, id)
+	}
+	for _, item := range unavailable {
+		delete(missing, item.SourceID)
+	}
+	var ids []string
+	for id := range missing {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token, mediaUserToken string) error {
 	ctx = networkContext(ctx)
 	if err := ctx.Err(); err != nil {
@@ -1904,12 +1933,16 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 		fmt.Println("Failed to get playlist response.")
 		return normalizePlaylistFailure(err)
 	}
-	// Library resources and credential-free public-page fallback resources both
-	// carry only a CatalogID at this point.  Hydrate every source through the
-	// Catalog endpoint so playback never falls back to credential-only AAC just
-	// because the playlist envelope omitted extendedAssetUrls.
-	if err := playlist.HydrateCatalogTracksContext(ctx, token); err != nil {
-		return err
+	for _, id := range missingPlaylistRetries(legacyRetrySourceIDs, playlist.Tracks, playlist.Unavailable) {
+		emitLegacyJobItem(JobItemInput{SourceID: id, Status: JobItemStatusFailed, ErrorCode: "retry_source_missing", ErrorMessage: "original source not found in refreshed playlist"})
+		addLegacyCounter(structs.Counter{Total: 1, Error: 1})
+	}
+	// Legacy/debug callers inspect the hydrated envelope. Native downloads
+	// instead hydrate only eligible tracks when a media worker is admitted.
+	if nativeDownloadClient == nil || debug_mode {
+		if err := playlist.HydrateCatalogTracksContext(ctx, token); err != nil {
+			return err
+		}
 	}
 	meta := playlist.Resp
 	if len(meta.Data) > 0 {
@@ -1991,21 +2024,14 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 		singerFoldername = strings.TrimSpace(singerFoldername)
 		fmt.Println(singerFoldername)
 	}
-	singerFolder := filepath.Join(Config.AlacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	if dl_atmos {
-		singerFolder = filepath.Join(Config.AtmosSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
-	if dl_aac {
-		singerFolder = filepath.Join(Config.AacSaveFolder, forbiddenNames.ReplaceAllString(singerFoldername, "_"))
-	}
+	singerFolder := collectionParent(singerFoldername)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(singerFolder, os.ModePerm)
 	playlist.SaveDir = singerFolder
 
 	var Quality string
-	if strings.Contains(Config.AlbumFolderFormat, "Quality") {
+	if Config.FolderFormat == "" && strings.Contains(Config.AlbumFolderFormat, "Quality") {
 		if dl_atmos {
 			Quality = fmt.Sprintf("%dKbps", Config.AtmosMax-2000)
 		} else if dl_aac && Config.AacType == "aac-lc" {
@@ -2076,15 +2102,14 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 		"{Codec}", Codec,
 		"{Tag}", Tag_string,
 	).Replace(Config.PlaylistFolderFormat)
-	if strings.HasSuffix(playlistFolder, ".") {
-		playlistFolder = strings.ReplaceAll(playlistFolder, ".", "")
-	}
-	playlistFolder = strings.TrimSpace(playlistFolder)
+	playlistFolder = collectionFolderName(playlistFolder, meta.Data[0].Attributes.ArtistName, meta.Data[0].Attributes.Name, meta.Data[0].Attributes.ReleaseDate, playlistId, Codec)
 	playlistFolderPath := filepath.Join(singerFolder, forbiddenNames.ReplaceAllString(playlistFolder, "_"))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	os.MkdirAll(playlistFolderPath, os.ModePerm)
+	if err := ensureCollectionDirectory(playlistFolderPath); err != nil {
+		return err
+	}
 	playlist.SaveName = playlistFolder
 	fmt.Println(playlistFolder)
 	covPath, err := writeCoverContext(ctx, playlistFolderPath, "cover", meta.Data[0].Attributes.Artwork.URL)
@@ -2107,28 +2132,30 @@ func ripPlaylistSourceContext(ctx context.Context, source PlaylistSource, token,
 	if err := saveAnimatedArtworkContext(ctx, playlistFolderPath, meta.Data[0].Attributes.EditorialVideo); err != nil {
 		return err
 	}
-	trackTotal := len(meta.Data[0].Relationships.Tracks.Data)
-	arr := make([]int, trackTotal)
-	for i := 0; i < trackTotal; i++ {
-		arr[i] = i + 1
+	var selected map[int]bool
+	if dl_select {
+		selected = make(map[int]bool)
+		for _, number := range playlist.ShowSelect() {
+			selected[number] = true
+		}
 	}
-	var selected []int
-
-	if !dl_select {
-		selected = arr
-	} else {
-		selected = playlist.ShowSelect()
-	}
-	tracks := make([]*task.Track, 0, len(selected))
+	tracks := make([]*task.Track, 0, len(playlist.Tracks))
 	for i := range playlist.Tracks {
 		taskNumber := i + 1
 		if legacyTrackAlreadyDone(playlistId, taskNumber) {
 			addLegacyCounter(structs.Counter{Total: 1, Success: 1})
 			continue
 		}
-		if isInArray(selected, taskNumber) {
+		if selected == nil || selected[taskNumber] {
 			tracks = append(tracks, &playlist.Tracks[i])
 		}
+	}
+	if nativeDownloadClient != nil {
+		return runPlaylistTrackPool(ctx, tracks, configuredDownloadConcurrency(), func(trackCtx context.Context, track *task.Track) error {
+			return playlist.HydrateCatalogTrackContext(trackCtx, track, token)
+		}, func(trackCtx context.Context, row preparedPlaylistTrack) error {
+			return ripPreparedTrackContext(trackCtx, row.track, token, mediaUserToken, row.err)
+		})
 	}
 	return runMediaTrackPool(ctx, tracks, configuredDownloadConcurrency(), func(trackCtx context.Context, track *task.Track) error {
 		return ripTrackContext(trackCtx, track, token, mediaUserToken)
@@ -2210,17 +2237,13 @@ func writeMP4TagsContext(ctx context.Context, track *task.Track, lrc, coverPath 
 		t.AlbumSort = track.PlaylistData.Attributes.Name
 		t.AlbumArtist = track.PlaylistData.Attributes.ArtistName
 		t.AlbumArtistSort = track.PlaylistData.Attributes.ArtistName
-	} else if (track.PreType == "playlists" || track.PreType == "stations") && Config.UseSongInfoForPlaylist {
-		t.DiscTotal = int16(track.DiscTotal)
-		t.TrackTotal = int16(track.AlbumData.Attributes.TrackCount)
-		t.AlbumArtist = track.AlbumData.Attributes.ArtistName
-		t.AlbumArtistSort = track.AlbumData.Attributes.ArtistName
-		t.Custom["UPC"] = track.AlbumData.Attributes.Upc
-		t.Custom["LABEL"] = track.AlbumData.Attributes.RecordLabel
-		t.Date = track.AlbumData.Attributes.ReleaseDate
-		t.Copyright = track.AlbumData.Attributes.Copyright
-		t.Publisher = track.AlbumData.Attributes.RecordLabel
 	} else {
+		if track.PreType == "playlists" || track.PreType == "stations" {
+			t.Custom["LABEL"] = track.AlbumData.Attributes.RecordLabel
+			if t.Album == "" {
+				t.Album, t.AlbumSort = track.AlbumData.Attributes.Name, track.AlbumData.Attributes.Name
+			}
+		}
 		t.DiscTotal = int16(track.DiscTotal)
 		t.TrackTotal = int16(track.AlbumData.Attributes.TrackCount)
 		t.AlbumArtist = track.AlbumData.Attributes.ArtistName
@@ -3115,30 +3138,8 @@ func ripSong(songId string, token string, storefront string, mediaUserToken stri
 }
 
 func ripSongContext(ctx context.Context, songId string, token string, storefront string, mediaUserToken string) error {
-	ctx = networkContext(ctx)
-	if err := ctx.Err(); err != nil {
-		return err
+	if songId == "" {
+		return ampapi.ErrEmptyResponse
 	}
-	// Get song info to find album ID
-	manifest, err := ampapi.GetSongRespContext(ctx, storefront, songId, Config.Language, token)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		fmt.Println("Failed to get song response.")
-		return err
-	}
-
-	songData := manifest.Data[0]
-	albumId := songData.Relationships.Albums.Data[0].ID
-
-	// Use album approach but only download the specific song
-	dl_song = true
-	err = ripAlbumContext(ctx, albumId, token, storefront, mediaUserToken, songId)
-	if err != nil {
-		fmt.Println("Failed to rip song:", err)
-		return err
-	}
-
-	return nil
+	return ripAlbumContext(ctx, "", token, storefront, mediaUserToken, songId)
 }

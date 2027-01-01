@@ -42,6 +42,12 @@ func (m *JobManager) DownloadPreferences(ctx context.Context) (DownloadPreferenc
 	return m.downloadPreferencesLocked(ctx)
 }
 func (m *JobManager) SetDownloadPreferences(ctx context.Context, p runtimeconfig.DownloadPreferences) error {
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
+	return m.setDownloadPreferencesLocked(ctx, p)
+}
+
+func (m *JobManager) setDownloadPreferencesLocked(ctx context.Context, p runtimeconfig.DownloadPreferences) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -49,14 +55,34 @@ func (m *JobManager) SetDownloadPreferences(ctx context.Context, p runtimeconfig
 	if err != nil {
 		return err
 	}
-	m.mutationMu.Lock()
-	defer m.mutationMu.Unlock()
 	return m.store.SetServiceSetting(ctx, downloadPreferencesKey, string(raw))
 }
 func (m *JobManager) ClearDownloadPreferences(ctx context.Context) error {
 	m.mutationMu.Lock()
 	defer m.mutationMu.Unlock()
 	return m.store.DeleteServiceSetting(ctx, downloadPreferencesKey)
+}
+
+// The frozen Web UI expects an exact set of preference keys and submits them
+// as a whole object. Keep its wire schema stable without dropping native-only
+// choices on an unrelated Web save.
+type legacyWebJobSettings struct{ *JobManager }
+
+func (s legacyWebJobSettings) DownloadPreferences(ctx context.Context) (DownloadPreferencesSetting, error) {
+	result, err := s.JobManager.DownloadPreferences(ctx)
+	result.Settings.FolderFormat, result.Defaults.FolderFormat = "", ""
+	return result, err
+}
+
+func (s legacyWebJobSettings) SetDownloadPreferences(ctx context.Context, p runtimeconfig.DownloadPreferences) error {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	current, err := s.downloadPreferencesLocked(ctx)
+	if err != nil {
+		return err
+	}
+	p.FolderFormat = current.Settings.FolderFormat
+	return s.setDownloadPreferencesLocked(ctx, p)
 }
 
 func (a *JobAPI) handleDownloadPreferences(w http.ResponseWriter, r *http.Request) {

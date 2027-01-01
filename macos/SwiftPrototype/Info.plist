@@ -11,7 +11,8 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>1.0.5</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>AMDLVersion</key><string>1.1.0-beta.2</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSAppTransportSecurity</key>

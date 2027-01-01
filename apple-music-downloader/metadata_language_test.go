@@ -31,8 +31,8 @@ func TestNativeAutomaticMetadataUsesAccountAndEachRecordingLanguage(t *testing.T
 		{"YOASOBI", "ja-JP", "ja", "夜に駆ける"},
 		{"Taylor Swift", "en-US", "en-US", "Love Story"},
 		{"Jay Chou", "cmn-Hant-TW", "zh-Hant-HK", "不能說的秘密"},
-		{"No language", "und-JP", "", "Original title"},
-		{"Unsupported language", "fr-FR", "", "Original title"},
+		{"No language", "und-JP", "zh-Hant-HK", "預設標題"},
+		{"Unsupported language", "fr-FR", "zh-Hant-HK", "預設標題"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			track := &task.Track{ID: "123", SourceID: "original", Type: "songs", Storefront: "us", M3u8: "original-manifest"}
@@ -67,6 +67,37 @@ func TestNativeAutomaticMetadataUsesAccountAndEachRecordingLanguage(t *testing.T
 	}
 	if loads != 1 {
 		t.Fatalf("storefront language requests = %d, want one per job", loads)
+	}
+}
+
+func TestAutomaticMetadataFallbackUsesTargetDefaultOnlyForUnusableLanguage(t *testing.T) {
+	old := Config
+	t.Cleanup(func() { Config = old })
+	Config = runtimeconfig.Defaults()
+	Config.LyricsRegion = ""
+	ctx := withNativeTagPolicy(context.Background(), "us", "jp", "", "developer", func(context.Context, string, string) (ampapi.StorefrontLanguages, error) {
+		return ampapi.StorefrontLanguages{Default: "ja", Supported: []string{"en-US", "ja"}}, nil
+	})
+	for _, tc := range []struct{ audio, want string }{
+		{"", "ja"}, {"und", "ja"}, {"zxx", "ja"}, {"fr-FR", "ja"}, {"en-GB", "en-US"},
+	} {
+		track := &task.Track{ID: "123", Type: "songs", Storefront: "jp", M3u8: "original"}
+		track.Resp.Attributes.AudioLocale = tc.audio
+		track.Resp.Attributes.Isrc = "USAAA2400001"
+		track.Resp.Attributes.DurationInMillis = 180000
+		calls := 0
+		resolveTrackRegionalTextPreferencesWithLookup(ctx, track, "", func(_ context.Context, region, id, locale, _ string) ([]ampapi.SongRespData, error) {
+			calls++
+			if region != "jp" || locale != tc.want || id != "123" {
+				t.Fatalf("audio %q: unexpected query %s/%s/%s", tc.audio, region, locale, id)
+			}
+			return nil, nil
+		})
+		tags := &mp4tag.MP4Tags{Title: "Original", Album: "Original album"}
+		applyRegionalTextTags(tags, track)
+		if calls != 1 || tags.Title != "Original" || tags.Album != "Original album" || track.M3u8 != "original" || track.ID != "123" {
+			t.Fatalf("audio %q: failed lookup changed tags/source or ran %d times", tc.audio, calls)
+		}
 	}
 }
 

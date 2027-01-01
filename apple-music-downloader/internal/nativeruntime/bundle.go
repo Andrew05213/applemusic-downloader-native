@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Andrew05213/applemusic_downloader/internal/musicdns"
 	"github.com/Andrew05213/applemusic_downloader/internal/nativebatch"
@@ -212,31 +213,78 @@ func LoadBundle(ctx context.Context, manifestPath string) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, identity := range b.Files {
-		file, err := b.resolve(name)
-		if err != nil {
-			return nil, err
-		}
-		f, err := os.Open(file)
-		if err != nil {
-			return nil, ErrBundleInvalid
-		}
-		stat, err := f.Stat()
-		if err != nil || !stat.Mode().IsRegular() || stat.Size() != identity.Size {
-			_ = f.Close()
-			return nil, ErrBundleIdentity
-		}
-		hash := sha256.New()
-		err = copyContext(ctx, hash, f)
-		_ = f.Close()
-		if errors.Is(err, ErrCancelled) {
-			return nil, ErrCancelled
-		}
-		if err != nil || hex.EncodeToString(hash.Sum(nil)) != identity.SHA256 {
-			return nil, ErrBundleIdentity
-		}
+	if err := b.verifyFiles(ctx); err != nil {
+		return nil, err
 	}
 	return b, nil
+}
+
+// Check large payloads first so a single large image doesn't become the tail
+// of the queue. Bound disk concurrency and join all readers before launch.
+func (b *Bundle) verifyFiles(ctx context.Context) error {
+	return processFiles(ctx, b.Files, b.verifyFile)
+}
+
+func processFiles(ctx context.Context, identities map[string]FileIdentity, process func(context.Context, string) error) error {
+	names := make([]string, 0, len(identities))
+	for name := range identities {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool { return identities[names[i]].Size > identities[names[j]].Size })
+	work, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	files := make(chan string, len(names))
+	for _, name := range names {
+		files <- name
+	}
+	close(files)
+	var wg sync.WaitGroup
+	for range min(4, runtime.GOMAXPROCS(0), len(names)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range files {
+				if work.Err() != nil {
+					return
+				}
+				if err := process(work, name); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ErrCancelled
+	}
+	return context.Cause(work)
+}
+
+func (b *Bundle) verifyFile(ctx context.Context, name string) error {
+	file, err := b.resolve(name)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ErrBundleInvalid
+	}
+	defer f.Close()
+	identity := b.Files[name]
+	stat, err := f.Stat()
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() != identity.Size {
+		return ErrBundleIdentity
+	}
+	hash := sha256.New()
+	err = copyContext(ctx, hash, f)
+	if errors.Is(err, ErrCancelled) {
+		return ErrCancelled
+	}
+	if err != nil || hex.EncodeToString(hash.Sum(nil)) != identity.SHA256 {
+		return ErrBundleIdentity
+	}
+	return nil
 }
 
 func prepareState(ctx context.Context, b *Bundle, stateDir string) (io.Closer, error) {
@@ -456,7 +504,9 @@ func prepareRuntimeInputs(ctx context.Context, b *Bundle, stateDir string) error
 		return ErrCancelled
 	}
 	directory := b.runtimeInputsDirectory()
-	for name, sourceName := range b.runtimeInputs() {
+	inputs := b.runtimeInputs()
+	identities := make(map[string]FileIdentity, len(inputs))
+	for name, sourceName := range inputs {
 		for _, r := range name {
 			if r < 32 || r > 126 {
 				return ErrBundleInvalid
@@ -465,29 +515,28 @@ func prepareRuntimeInputs(ctx context.Context, b *Bundle, stateDir string) error
 		if !safeRelative(name) {
 			return ErrBundleInvalid
 		}
+		identities[name] = b.Files[sourceName]
+	}
+	// The lease remains held until every reader/writer has stopped. Each
+	// missing input is created exclusively; existing files are always hashed.
+	return processFiles(ctx, identities, func(ctx context.Context, name string) error {
 		relative := directory + "/" + name
 		if err := privateDirectories(stateDir, path.Dir(relative)); err != nil {
 			return err
 		}
 		destination := filepath.Join(stateDir, filepath.FromSlash(relative))
-		identity := b.Files[sourceName]
+		identity := identities[name]
 		if _, err := os.Lstat(destination); err == nil {
-			if err := verifyRuntimeInput(ctx, destination, identity); err != nil {
-				return err
-			}
-			continue
+			return verifyRuntimeInput(ctx, destination, identity)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return ErrInvalidState
 		}
-		source, err := b.resolve(sourceName)
+		source, err := b.resolve(inputs[name])
 		if err != nil {
 			return err
 		}
-		if err := copyRuntimeInput(ctx, source, destination, identity); err != nil {
-			return err
-		}
-	}
-	return nil
+		return copyRuntimeInput(ctx, source, destination, identity)
+	})
 }
 
 func copyRuntimeInput(ctx context.Context, source, destination string, identity FileIdentity) error {

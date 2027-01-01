@@ -126,11 +126,12 @@ func (r metadataProtocolRunner) Run(ctx context.Context, _ string, _ []string, _
 	return streamJobProtocolOutput(strings.NewReader(legacyJobSummaryPrefix+`{"total":1,"failed":1}`+"\n"), emit)
 }
 func TestJobMetadataCrossesPrivateProtocolEngineAndActiveAPI(t *testing.T) {
-	s, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
+	databasePath := filepath.Join(t.TempDir(), "jobs.db")
+	s, err := OpenJobStore(databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	cleanupJobStoreFixture(t, s, databasePath)
 	r := metadataProtocolRunner{make(chan struct{}), make(chan struct{})}
 	output := t.TempDir()
 	engine, _ := NewEngine(processJobExecutor{executable: "fixture", outputRootFor: func() string { return output }, commandRunner: r}, 0)
@@ -141,9 +142,11 @@ func TestJobMetadataCrossesPrivateProtocolEngineAndActiveAPI(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
 		cancel()
-		wait, stop := context.WithTimeout(context.Background(), time.Second)
+		wait, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		_ = m.Wait(wait)
+		if err := m.Wait(wait); err != nil {
+			t.Errorf("wait for metadata worker: %v", err)
+		}
 	})
 	if err := m.Start(ctx); err != nil {
 		t.Fatal(err)

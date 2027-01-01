@@ -107,21 +107,33 @@ func configuredDownloadConcurrency() int {
 // other tracks; cancellation and deadline errors stop admission and are
 // returned to the enclosing job.
 func runTrackPool[T any](ctx context.Context, tracks []T, concurrency int, run func(context.Context, T) error) error {
+	return runTrackSourcePool(ctx, len(tracks), concurrency, func(_ context.Context, yield func(T) bool) {
+		for _, track := range tracks {
+			if !yield(track) {
+				return
+			}
+		}
+	}, run)
+}
+
+// A producer can prepare rows in source order and hand them directly to the
+// same unbuffered worker queue. It must stop on ctx cancellation or false yield.
+func runTrackSourcePool[T any](ctx context.Context, count, concurrency int, produce func(context.Context, func(T) bool), run func(context.Context, T) error) error {
 	if run == nil {
 		return errors.New("track callback is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if len(tracks) == 0 {
+	if count == 0 {
 		return ctx.Err()
 	}
 	if _, err := normalizeDownloadConcurrency(concurrency); err != nil {
 		return err
 	}
 	workerCount := concurrency
-	if workerCount > len(tracks) {
-		workerCount = len(tracks)
+	if workerCount > count {
+		workerCount = count
 	}
 	poolCtx, cancel := context.WithCancel(withOutputPathReservations(ctx))
 	defer cancel()
@@ -159,15 +171,14 @@ func runTrackPool[T any](ctx context.Context, tracks []T, concurrency int, run f
 			}
 		}()
 	}
-	for _, track := range tracks {
+	produce(poolCtx, func(track T) bool {
 		select {
 		case <-poolCtx.Done():
-			break
+			return false
 		case jobs <- track:
-			continue
+			return true
 		}
-		break
-	}
+	})
 	close(jobs)
 	wg.Wait()
 	if err := ctx.Err(); err != nil {

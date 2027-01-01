@@ -58,7 +58,7 @@ struct CacheControls: View {
 }
 
 enum AppVersion {
-    static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.5" }
+    static var current: String { Bundle.main.object(forInfoDictionaryKey: "AMDLVersion") as? String ?? "1.1.0-beta.2" }
     static let project = "Andrew05213/applemusic-downloader-native"
     struct Asset: Decodable {
         let name: String
@@ -171,7 +171,7 @@ struct AboutControls: View {
 
 extension Service {
     // Export an allowlisted snapshot, never the raw service response, paths or account fields.
-    func diagnostics() throws -> Data {
+    func diagnostics() async throws -> Data {
         var info: [String: Any] = ["version": AppVersion.current,
                                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
                                    "running": running, "ready": online != nil, "failed": failure != nil]
@@ -180,6 +180,11 @@ extension Service {
         info["historyWriteFailed"] = journal.writeFailed
         info["events"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(journal.events))
         if let online {
+            if let result = try? await online.api.diagnosticJobs() {
+                info["downloadDiagnostics"] = result.summary
+            } else {
+                info["downloadDiagnosticsUnavailable"] = true
+            }
             info["activeJobCount"] = online.activeJobs.count
             info["monitorUnavailable"] = online.monitorUnavailable
             info["waitingForSession"] = online.activeJobs.filter { $0.waitingForSession == true }.count
@@ -187,6 +192,7 @@ extension Service {
         if let readyMS { info["readyMS"] = readyMS }
         if let exitCode { info["exitCode"] = Int(exitCode) }
         if let runtime = snapshot?.runtime {
+            info["runtimeMS"] = runtime.timings
             info["architecture"] = runtime.guestMachine == "aarch64" ? "aarch64" : "unknown"
             info["accelerator"] = ["hvf", "tcg"].contains(runtime.accelerator ?? "") ? runtime.accelerator : "unknown"
             info["fallback"] = runtime.acceleratorFallback != nil

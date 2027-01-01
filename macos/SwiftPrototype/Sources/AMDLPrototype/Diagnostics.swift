@@ -47,6 +47,41 @@ enum LoginFeedback {
     }
 }
 
+// Keep only aggregates in the user's export, including failures past the detail limit.
+struct DiagnosticJobs: Decodable {
+    struct Job: Decodable {
+        struct Item: Decodable {
+            let status, errorCode, firstErrorCode: String?
+        }
+        let total, succeeded, failed, skipped, unavailable: Int
+        let errorCode: String?
+        let items: [Item]?
+        let omittedReasons: [String: Int]?
+        let omittedTimings: Int?
+    }
+    let jobs: [Job]
+
+    var summary: [[String: Any]] {
+        jobs.prefix(32).map { job in
+            var counts = [String: Int](), first = [String: Int]()
+            for item in (job.items ?? []).lazy.filter({ $0.status != nil }).prefix(64) {
+                counts[DiagnosticReason.download(item.errorCode).rawValue, default: 0] += 1
+                if let code = item.firstErrorCode {
+                    first[DiagnosticReason.download(code).rawValue, default: 0] += 1
+                }
+            }
+            for (code, count) in job.omittedReasons ?? [:] {
+                counts[DiagnosticReason.download(code).rawValue, default: 0] += count
+            }
+            var row: [String: Any] = ["total": job.total, "succeeded": job.succeeded, "failed": job.failed,
+                                      "skipped": job.skipped, "unavailable": job.unavailable, "reasons": counts,
+                                      "sampleFirstReasons": first, "omittedTimings": job.omittedTimings ?? 0]
+            if let code = job.errorCode { row["reason"] = DiagnosticReason.download(code).rawValue }
+            return row
+        }
+    }
+}
+
 enum DiagnosticReason: String, Codable {
     case catalog, session, network, account, runtime, verification, unknown
     case storage, metadata, permission, unavailable, format, accepted, failed, ready

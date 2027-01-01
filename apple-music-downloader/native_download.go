@@ -58,6 +58,10 @@ func nativeTrackVariant(ctx context.Context, id string) (string, string, error) 
 func nativeTrackVariantForDuration(ctx context.Context, id string, durationMillis int64) (string, string, error) {
 	masterURL, err := nativeDownloadClient.M3U8(ctx, id)
 	if err != nil {
+		// Preserve typed session/cancellation errors for the admission controller.
+		if code, _ := downloadItemDiagnostic("manifest", err); code == "manifest_failed" && ctx.Err() == nil {
+			return "", "", &downloadStageError{code: "manifest_lookup_failed", message: "media address request failed"}
+		}
 		return "", "", err
 	}
 	raw, err := readNetworkResponse(ctx, masterURL, maxManifestResponseBytes, nil)
@@ -65,8 +69,7 @@ func nativeTrackVariantForDuration(ctx context.Context, id string, durationMilli
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
-		code, message := downloadItemDiagnostic("manifest", err)
-		return "", "", &downloadStageError{code: code, message: message}
+		return "", "", manifestReadFailure(err)
 	}
 	quality := QualityALAC
 	if dl_aac {
@@ -79,6 +82,16 @@ func nativeTrackVariantForDuration(ctx context.Context, id string, durationMilli
 		transfer.Estimate(ctx, bitrate, durationMillis)
 	}
 	return target, label, err
+}
+
+func manifestReadFailure(err error) error {
+	code, message := downloadItemDiagnostic("manifest", err)
+	if errors.Is(err, errNetworkResponseTooLarge) {
+		code, message = "manifest_too_large", "media manifest exceeded the response limit"
+	} else if code == "manifest_failed" {
+		code, message = "manifest_read_failed", "media manifest could not be read"
+	}
+	return &downloadStageError{code: code, message: message}
 }
 
 func selectNativeVariant(masterURL string, raw []byte, requested string, alacMax int) (string, string, error) {

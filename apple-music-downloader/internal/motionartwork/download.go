@@ -45,12 +45,17 @@ type resource struct {
 type downloader struct {
 	client   *http.Client
 	received int64
+	limit    int64
 }
 
 // Download writes a complete MP4 to a private seekable work file. The caller
 // owns validation/publication and removes the work file on any failure.
 // client retains the caller's transport, including the installed egress policy.
 func Download(ctx context.Context, client *http.Client, source string, maxHeight int, output io.WriteSeeker) (err error) {
+	return download(ctx, client, source, maxHeight, output, maxTotal)
+}
+
+func download(ctx context.Context, client *http.Client, source string, maxHeight int, output io.WriteSeeker, limit int64) (err error) {
 	// mp4ff parses untrusted media and some malformed boxes can panic. Never
 	// publish that input or let an optional artwork crash the audio job.
 	defer func() {
@@ -83,7 +88,7 @@ func Download(ctx context.Context, client *http.Client, source string, maxHeight
 		}
 		return nil
 	}
-	d := downloader{client: &copy}
+	d := downloader{client: &copy, limit: limit}
 	playlist, base, err := d.playlist(ctx, source, maxHeight)
 	if err != nil {
 		return err
@@ -127,6 +132,12 @@ func allowedURL(u *url.URL) bool {
 }
 
 func (d *downloader) read(ctx context.Context, part resource, maximum int64) ([]byte, *url.URL, error) {
+	if d.limit > 0 {
+		maximum = min(maximum, d.limit-d.received)
+		if maximum <= 0 || part.length > maximum {
+			return nil, nil, ErrTooLarge
+		}
+	}
 	u, err := url.Parse(part.url)
 	if err != nil || !allowedURL(u) {
 		return nil, nil, ErrURL
@@ -208,7 +219,7 @@ func (d *downloader) playlist(ctx context.Context, source string, maxHeight int)
 		if kind != m3u8.MASTER {
 			return nil, nil, ErrPlaylist
 		}
-		source, err = selectVariant(p.(*m3u8.MasterPlaylist), base, maxHeight)
+		source, err = selectVariant(p.(*m3u8.MasterPlaylist), base, maxHeight, d.limit == maxPreview)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -216,7 +227,7 @@ func (d *downloader) playlist(ctx context.Context, source string, maxHeight int)
 	return nil, nil, ErrPlaylist
 }
 
-func selectVariant(master *m3u8.MasterPlaylist, base *url.URL, maxHeight int) (string, error) {
+func selectVariant(master *m3u8.MasterPlaylist, base *url.URL, maxHeight int, preview bool) (string, error) {
 	var variants []*m3u8.Variant
 	for _, v := range master.Variants {
 		if v == nil || v.Iframe || v.URI == "" {
@@ -244,7 +255,17 @@ func selectVariant(master *m3u8.MasterPlaylist, base *url.URL, maxHeight int) (s
 		}
 		return v.Bandwidth
 	}
-	sort.SliceStable(variants, func(i, j int) bool { return bandwidth(variants[i]) > bandwidth(variants[j]) })
+	// Electron can lack an HEVC decoder. Keep the export ranking unchanged.
+	isAVC := func(v *m3u8.Variant) bool {
+		codecs := strings.ToLower(v.Codecs)
+		return strings.Contains(codecs, "avc1") || strings.Contains(codecs, "avc3")
+	}
+	sort.SliceStable(variants, func(i, j int) bool {
+		if preview && isAVC(variants[i]) != isAVC(variants[j]) {
+			return isAVC(variants[i])
+		}
+		return bandwidth(variants[i]) > bandwidth(variants[j])
+	})
 	if len(variants) == 0 {
 		return "", errors.New("animated_artwork_quality_unavailable")
 	}

@@ -45,16 +45,23 @@ func metadataTagQuery(ctx context.Context, track *task.Track) regionalTextQuery 
 		return regionalTextQuery{policy.region, policy.manualLocale}
 	}
 	preferred, base := parseTagLocale(track.Resp.Attributes.AudioLocale)
-	if base == "" {
-		return regionalTextQuery{}
-	}
 	langs, err := policy.languages()
 	if err != nil {
 		return regionalTextQuery{}
 	}
-	locale := supportedTagLocale(preferred, base, langs.Supported)
-	if locale == "" || (policy.region == track.Storefront && locale == langs.Default) {
-		// No supported localization, or the source already uses this default.
+	locale := ""
+	if base != "" {
+		locale = supportedTagLocale(preferred, base, langs.Supported)
+	}
+	if locale == "" {
+		// Missing or unsupported audio language: ask for this storefront's
+		// default explicitly, including for library tracks from the same region.
+		if _, defaultBase := parseTagLocale(langs.Default); defaultBase == "" {
+			return regionalTextQuery{}
+		}
+		locale = langs.Default
+	} else if policy.region == track.Storefront && locale == langs.Default {
+		// The source already uses the preferred recording language.
 		return regionalTextQuery{}
 	}
 	return regionalTextQuery{policy.region, locale}

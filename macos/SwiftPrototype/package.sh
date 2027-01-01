@@ -2,13 +2,16 @@
 set -euo pipefail
 work="${1:?Missing build directory}"
 app='Apple Music Downloader.app'
-version="$(plutil -extract CFBundleShortVersionString raw -o - "$work/$app/Contents/Info.plist")"
+version="$(plutil -extract AMDLVersion raw -o - "$work/$app/Contents/Info.plist")"
 revision="$(git rev-parse --short=7 HEAD)"
 image="$work/AppleMusicDownloader-$version-macOS-arm64-SwiftUI-$revision.dmg"
-mkdir "$work/disk" "$work/installed"
-ditto "$work/$app" "$work/disk/$app"
-ln -s /Applications "$work/disk/Applications"
-hdiutil create -quiet -fs HFS+ -format UDZO -volname 'Apple Music Downloader' -srcfolder "$work/disk" "$image"
+here="$(cd "$(dirname "$0")" && pwd -P)"
+mkdir "$work/installed"
+python3 -m venv "$work/dmg-tools"
+"$work/dmg-tools/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: 'dmgbuild==1.6.5'
+swift "$here/Installer.swift" "$work/background.png"
+AMDL_APP="$work/$app" AMDL_BACKGROUND="$work/background.png" \
+  "$work/dmg-tools/bin/dmgbuild" -s "$here/disk-layout.py" 'Apple Music Downloader' "$image"
 codesign --force --sign - "$image"
 codesign --verify --strict "$image"
 hdiutil verify "$image"
@@ -16,6 +19,8 @@ mountpoint="$(mktemp -d)"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mountpoint" "$image"
 trap 'hdiutil detach -quiet "$mountpoint" || true' EXIT
 test "$(readlink "$mountpoint/Applications")" = /Applications
+test -s "$mountpoint/.DS_Store"
+test -s "$mountpoint/.background.png" || test -s "$mountpoint/.background.tiff" || find "$mountpoint" -maxdepth 2 -iname '*background*' -type f | grep -q .
 installed="$work/installed/$app"
 ditto "$mountpoint/$app" "$installed"
 hdiutil detach -quiet "$mountpoint"
@@ -33,6 +38,10 @@ for exe in "$installed/Contents/MacOS/AMDL" "$res/bin/amdl-service" "$res/bin/au
   lipo -archs "$exe" | grep -qw arm64
   codesign --verify --strict "$exe"
 done
+qemu="$res/native-runtime/qemu/qemu-system-aarch64"
+codesign -d --entitlements :- "$qemu" > "$work/installed-entitlements.plist"
+test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.hypervisor' "$work/installed-entitlements.plist")" = true
+"$qemu" -accel help | grep -w hvf
 "$res/bin/audio-tools/ffmpeg" -version >/dev/null
 python3 - "$image" "$installed" <<'PY'
 import hashlib, json, pathlib, plistlib, subprocess, sys
@@ -47,7 +56,8 @@ with image.open("rb") as f:
         digest.update(block)
 result = dict(commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
               name=image.name, sha256=digest.hexdigest(), bytes=image.stat().st_size,
-              build=info["CFBundleVersion"], version=info["CFBundleShortVersionString"],
+              build=info["CFBundleVersion"], version=info["AMDLVersion"],
+              hvfEntitlement=True, finderLayout=True,
               bundleID=info["CFBundleIdentifier"], arch="arm64", signature="ad-hoc",
               notarized=False, mountedAndCopied=True, verifiedAfterEject=True,
               electron=False, bundledFixtures=False)

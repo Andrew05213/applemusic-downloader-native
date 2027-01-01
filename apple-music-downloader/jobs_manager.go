@@ -302,6 +302,14 @@ func (m *JobManager) Cancel(ctx context.Context, id string) (Job, error) {
 }
 
 func (m *JobManager) Retry(ctx context.Context, id string) (Job, error) {
+	return m.retry(ctx, id, nil)
+}
+
+func (m *JobManager) RetryFailedOnly(ctx context.Context, id string, attempt int) (Job, error) {
+	return m.retry(ctx, id, &attempt)
+}
+
+func (m *JobManager) retry(ctx context.Context, id string, attempt *int) (Job, error) {
 	m.mutationMu.Lock()
 	defer m.mutationMu.Unlock()
 	if m.deleting[id] {
@@ -313,7 +321,7 @@ func (m *JobManager) Retry(ctx context.Context, id string) (Job, error) {
 	if m.maintenance {
 		return Job{}, ErrServiceMaintenance
 	}
-	job, err := m.store.Retry(ctx, id)
+	job, err := m.store.retry(ctx, id, attempt)
 	if err != nil {
 		return Job{}, err
 	}

@@ -231,16 +231,25 @@ struct SettingsPane: View {
                     panel.allowedContentTypes = [.json]
                     panel.nameFieldStringValue = "AMDL-Diagnostics.json"
                     guard panel.runModal() == .OK, let target = panel.url else { return }
-                    do {
-                        try service.diagnostics().write(to: target, options: .atomic)
-                        exportResult = "已导出"
-                    } catch { exportResult = "导出失败" }
+                    Task {
+                        do {
+                            let data = try await service.diagnostics()
+                            try data.write(to: target, options: .atomic)
+                            exportResult = "已导出"
+                        } catch { exportResult = "导出失败" }
+                    }
                 }
             }
             ActivityList(journal: service.journal)
             DisclosureGroup("运行详情", isExpanded: $settings.showRuntime) {
                 if let ms = service.startupMS["handshake"] { LabeledContent("服务握手", value: "\(ms) ms") }
-                if let ms = service.startupMS["guestWait"] { LabeledContent("等待 Guest", value: "\(ms) ms") }
+                if let runtime = service.snapshot?.runtime, runtime.timings.count == 3 {
+                    LabeledContent("资源校验", value: "\(runtime.timings["bundleVerify"] ?? 0) ms")
+                    LabeledContent("准备环境", value: "\(runtime.timings["statePrepare"] ?? 0) ms")
+                    LabeledContent("启动 Guest", value: "\(runtime.timings["guestBoot"] ?? 0) ms")
+                } else if let ms = service.startupMS["guestWait"] {
+                    LabeledContent("等待 Guest", value: "\(ms) ms")
+                }
                 if let ms = service.startupMS["preferences"] { LabeledContent("同步设置", value: "\(ms) ms") }
                 LabeledContent("虚拟机架构", value: service.snapshot?.runtime.guestMachine ?? "—")
                 LabeledContent("加速器", value: service.snapshot?.runtime.accelerator?.uppercased() ?? "—")

@@ -215,79 +215,88 @@ func playlistResponseHasNoTracks(resp *ampapi.PlaylistResp) bool {
 // playback for tracks originating in a library playlist. Library resources
 // may carry a valid catalog relationship but omit catalog-only HLS metadata;
 // this pass resolves that metadata by the already validated CatalogID.
-// Transport failures are returned before downloading any tracks, never used
-// as evidence that a requested quality is unavailable.
+// This whole-list form also updates the playlist envelope for callers that
+// consume it directly (such as the legacy debug view).
 func (a *Playlist) HydrateCatalogTracksContext(ctx context.Context, developerToken string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	for index := range a.Tracks {
-		if err := ctx.Err(); err != nil {
+		track := &a.Tracks[index]
+		if err := a.HydrateCatalogTrackContext(ctx, track, developerToken); err != nil {
 			return err
 		}
-		track := &a.Tracks[index]
-		if track.ID == "" || track.Resp.Attributes.ExtendedAssetUrls.EnhancedHls != "" {
-			continue
+		if len(a.Resp.Data) > 0 && index < len(a.Resp.Data[0].Relationships.Tracks.Data) {
+			a.Resp.Data[0].Relationships.Tracks.Data[index] = track.Resp
 		}
-		var payload any
-		var err error
-		if a.Client != nil {
-			if track.Type == "music-videos" {
-				response, requestErr := a.Client.GetMusicVideoResp(ctx, a.Storefront, track.ID, a.Language, developerToken)
-				err = requestErr
-				if response != nil && len(response.Data) > 0 {
-					payload = response.Data[0]
-				}
-			} else {
-				response, requestErr := a.Client.GetSongResp(ctx, a.Storefront, track.ID, a.Language, developerToken)
-				err = requestErr
-				if response != nil && len(response.Data) > 0 {
-					payload = response.Data[0]
-				}
-			}
-		} else if track.Type == "music-videos" {
-			response, requestErr := ampapi.GetMusicVideoRespContext(ctx, a.Storefront, track.ID, a.Language, developerToken)
+	}
+	return nil
+}
+
+// HydrateCatalogTrackContext updates only the admitted worker's track. The
+// shared playlist envelope is immutable while other workers are tagging.
+func (a *Playlist) HydrateCatalogTrackContext(ctx context.Context, track *Track, developerToken string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if track.ID == "" || track.Resp.Attributes.ExtendedAssetUrls.EnhancedHls != "" {
+		return nil
+	}
+	var payload any
+	var err error
+	if a.Client != nil {
+		if track.Type == "music-videos" {
+			response, requestErr := a.Client.GetMusicVideoResp(ctx, a.Storefront, track.ID, a.Language, developerToken)
 			err = requestErr
 			if response != nil && len(response.Data) > 0 {
 				payload = response.Data[0]
 			}
 		} else {
-			response, requestErr := ampapi.GetSongRespContext(ctx, a.Storefront, track.ID, a.Language, developerToken)
+			response, requestErr := a.Client.GetSongResp(ctx, a.Storefront, track.ID, a.Language, developerToken)
 			err = requestErr
 			if response != nil && len(response.Data) > 0 {
 				payload = response.Data[0]
 			}
 		}
-		if err != nil || payload == nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err == nil {
-				err = ampapi.ErrEmptyResponse
-			}
-			return &catalogMetadataError{cause: err}
+	} else if track.Type == "music-videos" {
+		response, requestErr := ampapi.GetMusicVideoRespContext(ctx, a.Storefront, track.ID, a.Language, developerToken)
+		err = requestErr
+		if response != nil && len(response.Data) > 0 {
+			payload = response.Data[0]
 		}
-		encoded, marshalErr := json.Marshal(payload)
-		if marshalErr != nil {
-			return &catalogMetadataError{cause: marshalErr}
-		}
-		var catalog ampapi.TrackRespData
-		if json.Unmarshal(encoded, &catalog) != nil {
-			return &catalogMetadataError{cause: ampapi.ErrEmptyResponse}
-		}
-		catalog.ID = track.ID
-		catalog.Type = track.Type
-		catalog.Href = fmt.Sprintf("v1/catalog/%s/%s/%s", url.PathEscape(a.Storefront), track.Type, url.PathEscape(track.ID))
-		track.Resp = catalog
-		track.M3u8 = catalog.Attributes.ExtendedAssetUrls.EnhancedHls
-		track.WebM3u8 = catalog.Attributes.ExtendedAssetUrls.EnhancedHls
-		// Keep the response consumed by legacy playlist/debug paths in sync with
-		// the normalized Track value. Otherwise a successful catalog backfill
-		// would be discarded when callers iterate Playlist.Resp directly.
-		if len(a.Resp.Data) > 0 && index < len(a.Resp.Data[0].Relationships.Tracks.Data) {
-			a.Resp.Data[0].Relationships.Tracks.Data[index] = catalog
+	} else {
+		response, requestErr := ampapi.GetSongRespContext(ctx, a.Storefront, track.ID, a.Language, developerToken)
+		err = requestErr
+		if response != nil && len(response.Data) > 0 {
+			payload = response.Data[0]
 		}
 	}
+	if err != nil || payload == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			err = ampapi.ErrEmptyResponse
+		}
+		return &catalogMetadataError{cause: err}
+	}
+	encoded, marshalErr := json.Marshal(payload)
+	if marshalErr != nil {
+		return &catalogMetadataError{cause: marshalErr}
+	}
+	var catalog ampapi.TrackRespData
+	if json.Unmarshal(encoded, &catalog) != nil {
+		return &catalogMetadataError{cause: ampapi.ErrEmptyResponse}
+	}
+	catalog.ID = track.ID
+	catalog.Type = track.Type
+	catalog.Href = fmt.Sprintf("v1/catalog/%s/%s/%s", url.PathEscape(a.Storefront), track.Type, url.PathEscape(track.ID))
+	track.Resp = catalog
+	track.M3u8 = catalog.Attributes.ExtendedAssetUrls.EnhancedHls
+	track.WebM3u8 = catalog.Attributes.ExtendedAssetUrls.EnhancedHls
 	return nil
 }
 

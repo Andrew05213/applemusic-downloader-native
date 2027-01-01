@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +19,8 @@ import (
 	"github.com/grafov/m3u8"
 )
 
-func TestDownloadReportsActualProcessedFragments(t *testing.T) {
+func transferFixture(t *testing.T) (bytes.Buffer, []*m3u8.MediaSegment) {
+	t.Helper()
 	init := mp4.CreateEmptyInit()
 	init.AddEmptyTrack(48000, "audio", "eng")
 	if err := init.Moov.Trak.SetAACDescriptor(2, 48000); err != nil {
@@ -38,6 +43,62 @@ func TestDownloadReportsActualProcessedFragments(t *testing.T) {
 		}
 		segments = append(segments, &m3u8.MediaSegment{URI: "fixture"})
 	}
+	return input, segments
+}
+
+func TestRunContextResumesInsideMediaBox(t *testing.T) {
+	input, _ := transferFixture(t)
+	data := input.Bytes()
+	cut := len(data) - 2 // middle of the final synthetic four-byte sample
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/playlist.m3u8" {
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n")
+			for i := 0; i < 3; i++ {
+				fmt.Fprintf(w, "#EXTINF:4,\n#EXT-X-BYTERANGE:32@%d\nmedia.mp4\n", i*32)
+			}
+			fmt.Fprint(w, "#EXT-X-ENDLIST\n")
+			return
+		}
+		w.Header().Set("ETag", `"synthetic"`)
+		if r.Header.Get("Range") == "" {
+			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+			w.Write(data[:cut])
+			return
+		}
+		if r.Header.Get("Range") != fmt.Sprintf("bytes=%d-", cut) || r.Header.Get("If-Range") != `"synthetic"` {
+			t.Error("unexpected resume request")
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", cut, len(data)-1, len(data)))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(data[cut:])
+	}))
+	defer server.Close()
+	for _, memory := range []int{0, 1} {
+		ctx, meter := transfer.WithMeter(context.Background())
+		ctx = WithDecryptor(ctx, func(context.Context) (net.Conn, error) {
+			a, b := net.Pipe()
+			go func() { defer b.Close(); io.Copy(io.Discard, b) }()
+			return a, nil
+		})
+		output := filepath.Join(t.TempDir(), "fixture.m4a")
+		if err := RunContext(ctx, "123", server.URL+"/playlist.m3u8", output, structs.ConfigSet{MaxMemoryLimit: memory}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(output)
+		if err != nil || !bytes.HasSuffix(got, []byte{1, 2, 3, 4}) {
+			t.Fatalf("incomplete final sample: %v", err)
+		}
+		if _, err := mp4.DecodeFile(bytes.NewReader(got)); err != nil {
+			t.Fatal(err)
+		}
+		if s := meter.Snapshot(); s == nil || s.Fragments != 3 || s.Resumes != 1 || s.ResumeOffset != int64(cut) || s.Requests != 0 {
+			t.Fatalf("memory=%d metrics=%+v", memory, s)
+		}
+	}
+}
+
+func TestDownloadReportsActualProcessedFragments(t *testing.T) {
+	input, segments := transferFixture(t)
 	var last transfer.Snapshot
 	ctx, stop := transfer.Start(context.Background(), func(value transfer.Snapshot) { last = value })
 	defer stop()

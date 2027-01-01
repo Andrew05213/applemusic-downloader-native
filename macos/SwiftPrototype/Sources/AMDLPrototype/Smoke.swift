@@ -31,6 +31,7 @@ enum Smoke {
         guard service.failure == nil, service.exitCode == 0 else { throw ProbeError("服务退出异常") }
         var result: [String: Any] = ["guestMachine": "aarch64", "accelerator": accelerator,
                                      "readyMS": ms, "exitCode": 0, "session": "needs_login"]
+        result["runtimeMS"] = runtime.timings
         if let fallback = runtime.acceleratorFallback { result["acceleratorFallback"] = fallback }
         return result
     }
@@ -206,7 +207,11 @@ enum Smoke {
         try await wait(8, "设置目录") {
             service.snapshot?.downloadDirectory == store.saved.directory
         }
-        let summary = try service.diagnostics()
+        let summary = try await service.diagnostics()
+        guard let exported = try JSONSerialization.jsonObject(with: summary) as? [String: Any],
+              let jobs = exported["downloadDiagnostics"] as? [Any], jobs.isEmpty else {
+            throw ProbeError("诊断统计检查失败")
+        }
         guard !String(decoding: summary, as: UTF8.self).contains(testOutput.path) else {
             throw ProbeError("诊断包含下载位置")
         }

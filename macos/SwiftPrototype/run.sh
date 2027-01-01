@@ -29,16 +29,13 @@ if [[ "$mode" == smoke ]]; then
 fi
 swift build -c release --product AMDLPrototype
 binary="$(swift build -c release --show-bin-path)/AMDLPrototype"
-# Guest 4.4 predates the mainline folder and motion-cover options. Apply only
-# those changes in an isolated source copy; leave the signed source app intact.
 root="$(git -C "$here" rev-parse --show-toplevel)"
-stage="macos/SwiftPrototype/.build/$(basename "$work")"
-git -C "$root" archive HEAD apple-music-downloader | tar -xf - -C "$work"
-git -C "$root" apply --directory="$stage" "$here/SettingsSupport.patch"
-git -C "$root" apply --directory="$stage" "$here/LibraryCovers.patch"
-git -C "$root" apply --unidiff-zero --directory="$stage" "$here/HistoryLyrics.patch"
-module="$work/apple-music-downloader"
-go -C "$module" test -mod=readonly -run 'Folder|DownloadPreferences|Filename|Preview|NativePlayer|HistoryPages|Summary|ItemPage' ./internal/config ./internal/motionartwork .
+module="$root/apple-music-downloader"
+version="$(plutil -extract AMDLVersion raw -o - "$here/Info.plist")"
+if [[ "$mode" == smoke ]]; then
+  go -C "$module" test -mod=readonly -count=1 ./internal/nativeruntime ./internal/transfer ./internal/config ./utils/task
+  go -C "$module" test -mod=readonly -count=1 -run 'Folder|DownloadPreferences|Filename|Preview|NativePlayer|HistoryPages|Summary|ItemPage|Diagnostic|Retry|SingleSong|PlaylistMetadata|MetadataLanguage|RestartRecovery' ./internal/motionartwork .
+fi
 app="$work/Apple Music Downloader.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources/bin" "$app/Contents/MacOS" "$work/AMDL.iconset"
@@ -55,7 +52,7 @@ done
 iconutil -c icns "$work/AMDL.iconset" -o "$resources/AMDL.icns"
 ditto "$assets/bin/audio-tools" "$resources/bin/audio-tools"
 go -C "$module" build -mod=readonly -trimpath -buildvcs=false \
-    -ldflags="-s -w -X github.com/Andrew05213/applemusic_downloader/internal/buildinfo.Version=1.0.5" \
+    -ldflags="-s -w -X github.com/Andrew05213/applemusic_downloader/internal/buildinfo.Version=$version" \
     -o "$resources/bin/amdl-service" .
 codesign --force --sign - "$resources/bin/amdl-service"
 ditto "$assets/native-runtime" "$resources/native-runtime"

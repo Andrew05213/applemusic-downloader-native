@@ -2,6 +2,7 @@ package guestagent
 
 import (
 	"bytes"
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"sync"
@@ -13,10 +14,13 @@ const groupPattern = `requests=([0-9]+) bytes=([0-9]+) completed_bytes=([0-9]+)(
 
 var summaryPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} \[INFO \] native_stream_summary end=(close|idle|failure|shutdown)(?: transport_requests=([0-9]+))? first=\{` + groupPattern + `\} reuse=\{` + groupPattern + `\}$`)
 
+var lookupPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} \[(?:WARN |INFO |DEBUG|ERROR)\] m3u8_lookup (\[.*\])$`)
+
 type ProcessingHistory struct {
-	mu   sync.Mutex
-	seen uint64
-	ring [processing.Limit]processing.Summary
+	lookups [][]processing.LookupAttempt
+	mu      sync.Mutex
+	seen    uint64
+	ring    [processing.Limit]processing.Summary
 }
 
 func (h *ProcessingHistory) Snapshot() processing.Snapshot {
@@ -24,6 +28,7 @@ func (h *ProcessingHistory) Snapshot() processing.Snapshot {
 	defer h.mu.Unlock()
 	n := min(h.seen, uint64(len(h.ring)))
 	r := processing.Snapshot{Seen: h.seen, Streams: make([]processing.Summary, 0, n)}
+	r.Lookups = append(r.Lookups, h.lookups...)
 	for i := h.seen - n; i < h.seen; i++ {
 		r.Streams = append(r.Streams, h.ring[i%processing.Limit])
 	}
@@ -31,6 +36,21 @@ func (h *ProcessingHistory) Snapshot() processing.Snapshot {
 }
 
 func (h *ProcessingHistory) accept(line []byte) {
+	if m := lookupPattern.FindSubmatch(line); m != nil {
+		var attempts []processing.LookupAttempt
+		decoder := json.NewDecoder(bytes.NewReader(m[1]))
+		decoder.DisallowUnknownFields()
+		if !json.Valid(m[1]) || decoder.Decode(&attempts) != nil || !processing.ValidLookup(attempts) || attempts[0].Outcome == "success" {
+			return
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if len(h.lookups) == processing.Limit {
+			h.lookups = h.lookups[1:]
+		}
+		h.lookups = append(h.lookups, attempts)
+		return
+	}
 	if !bytes.Contains(line, []byte("native_stream_summary ")) {
 		return
 	}

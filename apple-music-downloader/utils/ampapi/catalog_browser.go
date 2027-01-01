@@ -26,6 +26,7 @@ type BrowseRequest struct {
 }
 
 type BrowseResource struct {
+	CoverPlaylistID   string                  `json:"coverPlaylistId,omitempty"`
 	ID                string                  `json:"id"`
 	Type              string                  `json:"type"`
 	Title             string                  `json:"title"`

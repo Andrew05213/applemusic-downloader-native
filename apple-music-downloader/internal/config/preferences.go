@@ -33,6 +33,7 @@ type DownloadPreferences struct {
 	AlacMax                int    `json:"alacMax"`
 	MVMax                  int    `json:"mvMax"`
 	SongFileFormat         string `json:"songFileFormat"`
+	FolderFormat           string `json:"folderFormat,omitempty"`
 }
 
 var preferenceRegion = regexp.MustCompile(`^[a-z]{2}$`)
@@ -72,12 +73,12 @@ func PreferencesFromConfig(c structs.ConfigSet) DownloadPreferences {
 		EmbedCover: c.EmbedCover, CoverFormat: c.CoverFormat, CoverSize: c.CoverSize,
 		SaveArtistCover: c.SaveArtistCover, SaveAnimatedArtwork: c.SaveAnimatedArtwork,
 		UseSongInfoForPlaylist: c.UseSongInfoForPlaylist, AlacMax: c.AlacMax, MVMax: c.MVMax,
-		SongFileFormat: c.SongFileFormat,
+		SongFileFormat: c.SongFileFormat, FolderFormat: c.FolderFormat,
 	}
 }
 
 func (p DownloadPreferences) Validate() error {
-	if !ValidateSongFilenameTemplate(p.SongFileFormat) {
+	if !ValidateSongFilenameTemplate(p.SongFileFormat) || !ValidateFolderTemplate(p.FolderFormat) {
 		return ErrDownloadPreferences
 	}
 	for _, region := range []string{p.DownloadRegion, p.MetadataRegion, p.LyricsRegion} {
@@ -108,8 +109,8 @@ func (p DownloadPreferences) Validate() error {
 
 // Require a complete exact-key object, rejecting omitted/null/unknown values.
 func ParseDownloadPreferences(raw string) (DownloadPreferences, error) {
-	// Old persisted preference documents predate filename settings. Keep their
-	// existing choices and supply only the newly introduced default.
+	// Naming options were added after the initial preference schema. Supply
+	// their defaults without discarding the rest of an older saved document.
 	p := DownloadPreferences{SongFileFormat: Defaults().SongFileFormat}
 	if len(raw) > 4096 {
 		return p, ErrDownloadPreferences
@@ -145,8 +146,12 @@ func ParseDownloadPreferences(raw string) (DownloadPreferences, error) {
 	expected, _ := json.Marshal(p)
 	var keys map[string]json.RawMessage
 	_ = json.Unmarshal(expected, &keys)
-	if _, present := fields["songFileFormat"]; !present {
-		delete(keys, "songFileFormat")
+	// The empty default is omitted on the wire, but the field is still allowed.
+	keys["folderFormat"] = nil
+	for _, key := range []string{"songFileFormat", "folderFormat"} {
+		if _, present := fields[key]; !present {
+			delete(keys, key)
+		}
 	}
 	if len(fields) != len(keys) {
 		return p, ErrDownloadPreferences
@@ -175,4 +180,5 @@ func (p DownloadPreferences) Apply(c *structs.ConfigSet) {
 	c.SaveArtistCover, c.SaveAnimatedArtwork, c.UseSongInfoForPlaylist = p.SaveArtistCover, p.SaveAnimatedArtwork, p.UseSongInfoForPlaylist
 	c.AlacMax, c.MVMax = p.AlacMax, p.MVMax
 	c.SongFileFormat = p.SongFileFormat
+	c.FolderFormat = p.FolderFormat
 }

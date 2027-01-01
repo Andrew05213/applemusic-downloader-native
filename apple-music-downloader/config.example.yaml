@@ -37,7 +37,8 @@ aac-type: aac-lc
 alac-max: 192000
 atmos-max: 2768
 limit-max: 200
-use-songinfo-for-playlist: false
+# Retain original album tags and track numbers. {SongNumer} still follows playlist order.
+use-songinfo-for-playlist: true
 # Legacy compatibility only. With embed-cover enabled, each playlist song now
 # embeds its own artwork regardless of this old option.
 dl-albumcover-for-playlist: false

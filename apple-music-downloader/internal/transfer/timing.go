@@ -17,8 +17,16 @@ type TrackTiming struct {
 	QueueMS           int64 `json:"queueMs"`
 	ReplyMS           int64 `json:"replyMs"`
 	MuxMS             int64 `json:"muxWriteMs"`
+	HTTP2Resets       int64 `json:"http2Resets,omitempty"`
+	ResumeAttempts    int64 `json:"resumeAttempts,omitempty"`
+	Resumes           int64 `json:"resumes,omitempty"`
+	ResumeOffset      int64 `json:"resumeOffset,omitempty"`
+	ResumeStatus      int64 `json:"resumeStatus,omitempty"`
 }
-type Meter struct{ fragments, read, requests, transport, batches, queued, queue, reply, mux atomic.Int64 }
+type Meter struct {
+	fragments, read, requests, transport, batches, queued, queue, reply, mux atomic.Int64
+	http2Resets, resumeAttempts, resumes, resumeOffset, resumeStatus         atomic.Int64
+}
 type meterKey struct{}
 
 func WithMeter(ctx context.Context) (context.Context, *Meter) {
@@ -50,7 +58,8 @@ func (m *Meter) Mux(d time.Duration) {
 	}
 }
 func (m *Meter) Snapshot() *TrackTiming {
-	if m == nil || (m.read.Load() == 0 && m.requests.Load() == 0 && m.fragments.Load() == 0) {
+	if m == nil || (m.read.Load() == 0 && m.requests.Load() == 0 && m.fragments.Load() == 0 &&
+		m.http2Resets.Load() == 0 && m.resumeAttempts.Load() == 0 && m.resumeOffset.Load() == 0) {
 		return nil
 	}
 	return &TrackTiming{
@@ -58,5 +67,7 @@ func (m *Meter) Snapshot() *TrackTiming {
 		TransportRequests: m.transport.Load(), BatchRequests: m.batches.Load(),
 		ReadMS: time.Duration(m.read.Load()).Milliseconds(), QueueMS: time.Duration(m.queue.Load()).Milliseconds(),
 		ReplyMS: time.Duration(m.reply.Load()).Milliseconds(), MuxMS: time.Duration(m.mux.Load()).Milliseconds(),
+		HTTP2Resets: m.http2Resets.Load(), ResumeAttempts: m.resumeAttempts.Load(), Resumes: m.resumes.Load(),
+		ResumeOffset: m.resumeOffset.Load(), ResumeStatus: m.resumeStatus.Load(),
 	}
 }

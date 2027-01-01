@@ -18,6 +18,7 @@ import (
 	internalcli "github.com/Andrew05213/applemusic_downloader/internal/cli"
 	runtimeconfig "github.com/Andrew05213/applemusic_downloader/internal/config"
 	"github.com/Andrew05213/applemusic_downloader/internal/service"
+	"github.com/Andrew05213/applemusic_downloader/internal/transfer"
 	"github.com/Andrew05213/applemusic_downloader/utils/ampapi"
 	"gopkg.in/yaml.v2"
 )
@@ -441,7 +442,7 @@ func isRetryableDownloadError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, transfer.ErrHTTP2Reset) || errors.Is(err, transfer.ErrResumeUnavailable) {
 		return true
 	}
 	var networkError net.Error

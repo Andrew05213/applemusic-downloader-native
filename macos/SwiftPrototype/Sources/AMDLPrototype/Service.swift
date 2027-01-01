@@ -21,6 +21,10 @@ struct Snapshot: Decodable {
         let guestMachine: String?
         let accelerator: String?
         let acceleratorFallback: String?
+        var bundleVerifyMs, statePrepareMs, guestBootMs: Int?
+        var timings: [String: Int] {
+            ["bundleVerify": bundleVerifyMs, "statePrepare": statePrepareMs, "guestBoot": guestBootMs].compactMapValues { $0 }
+        }
         let code: String?
     }
     struct Session: Decodable {
@@ -160,7 +164,7 @@ final class Service: ObservableObject {
                     guard reply.nativeServer, let port = reply.port, port > 0 else {
                         throw ProbeError(reply.code ?? "服务未就绪")
                     }
-                    guard reply.version == "1.0.5" else { throw ProbeError("需要 1.0.5 后端") }
+                    guard reply.version == AppVersion.current else { throw ProbeError("需要 \(AppVersion.current) 后端") }
                     setDeadline(180, message: "Guest 就绪超时")
                     startupMS["handshake"] = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                     status = "正在启动 ARM64 Guest"

@@ -17,7 +17,11 @@ type jobAPIJobs interface {
 	jobCanceller
 	List(context.Context, int) ([]Job, error)
 	ListActive(context.Context, int) ([]Job, error)
+	SummaryPage(context.Context, bool, int, int, string) ([]JobSummary, bool, error)
+	ItemPage(context.Context, string, int, int) (JobItemsPage, error)
 	Retry(context.Context, string) (Job, error)
+	RetryTargets(context.Context) ([]retryTarget, error)
+	RetryFailedOnly(context.Context, string, int) (Job, error)
 	EventsAfter(context.Context, string, int64) ([]JobEvent, error)
 }
 

@@ -17,6 +17,9 @@ import (
 )
 
 type State struct {
+	BundleVerifyMS      int64           `json:"bundleVerifyMs"`
+	StatePrepareMS      int64           `json:"statePrepareMs"`
+	GuestBootMS         int64           `json:"guestBootMs"`
 	Runtime             string          `json:"runtime"`
 	Phase               string          `json:"phase"`
 	Stage               string          `json:"stage,omitempty"`
@@ -175,6 +178,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 		return err
 	}
 	setStage("runtime_bundle")
+	verifyStart := time.Now()
 	bundle, err := LoadBundle(prepare, c.manifestPath)
 	if err != nil {
 		return err
@@ -186,6 +190,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 		return ErrCancelled
 	}
 	setStage("runtime_state")
+	stateStart := time.Now()
 	lease, err = prepareState(prepare, bundle, c.stateDir)
 	if err != nil {
 		return err
@@ -224,6 +229,7 @@ func (c *Controller) Start(parent context.Context) (result error) {
 	}
 	finishPrepare()
 	setStage("runtime_boot")
+	bootStart := time.Now()
 	preferred := acceleratorTCG
 	if bundle.GuestArch == "arm64" && c.supportsHVF {
 		preferred = acceleratorHVF
@@ -265,6 +271,9 @@ func (c *Controller) Start(parent context.Context) (result error) {
 			c.musicDNS = dnsBridge
 			c.cancel = nil
 			c.state = State{Runtime: "native-lite", Phase: "ready", Regions: append([]string{}, status.Regions...), GuestMachine: processGuestMachine(process), Accelerator: accelerator, AcceleratorFallback: fallback}
+			c.state.BundleVerifyMS = stateStart.Sub(verifyStart).Milliseconds()
+			c.state.StatePrepareMS = bootStart.Sub(stateStart).Milliseconds()
+			c.state.GuestBootMS = time.Since(bootStart).Milliseconds()
 			c.mu.Unlock()
 			go c.watch(process, generation)
 			return nil

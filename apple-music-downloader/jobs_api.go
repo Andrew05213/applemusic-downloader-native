@@ -42,6 +42,7 @@ func RegisterJobRoutes(router *mux.Router, api *JobAPI) {
 	router.HandleFunc("/api/v1/jobs/{id}/cancel", api.handleCancel).Methods(http.MethodPost)
 	router.HandleFunc("/api/v1/jobs/{id}/retry", api.handleRetry).Methods(http.MethodPost)
 	router.HandleFunc("/api/v1/jobs/{id}/files", api.handleJobFiles).Methods(http.MethodGet)
+	router.HandleFunc("/api/v1/jobs/{id}/items", api.handleItemPage).Methods(http.MethodGet)
 	router.HandleFunc("/api/v1/jobs/{id}/archive", api.handleArchive).Methods(http.MethodGet)
 	router.HandleFunc("/api/v1/jobs/{id}/record", api.handleDeleteJobRecord).Methods(http.MethodDelete)
 	router.HandleFunc("/api/v1/jobs/{id}", api.handleJob).Methods(http.MethodGet, http.MethodDelete)
@@ -97,6 +98,15 @@ func (a *JobAPI) handleDownloadConcurrencySetting(w http.ResponseWriter, r *http
 func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("retryTargets") == "true" {
+			targets, err := a.jobs.RetryTargets(r.Context())
+			if err != nil {
+				writeManagerError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
+			return
+		}
 		limit := 50
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
@@ -114,6 +124,30 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			activeOnly = parsed
+		}
+		if raw := r.URL.Query().Get("summary"); raw != "" {
+			summary, err := strconv.ParseBool(raw)
+			if err != nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid_request", "summary must be true or false", "choose a valid summary filter")
+				return
+			}
+			if summary {
+				offset := 0
+				if r.URL.Query().Has("offset") {
+					offset, err = strconv.Atoi(r.URL.Query().Get("offset"))
+					if err != nil || offset < 0 {
+						writeAPIError(w, 400, "invalid_request", "invalid summary offset", "use offset >= 0")
+						return
+					}
+				}
+				jobs, more, err := a.jobs.SummaryPage(r.Context(), activeOnly, limit, offset, r.URL.Query().Get("filter"))
+				if err != nil {
+					writeManagerError(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "hasMore": more})
+				return
+			}
 		}
 		var jobs []Job
 		var err error
@@ -140,6 +174,28 @@ func (a *JobAPI) handleJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"jobs": jobs})
 	}
+}
+
+func (a *JobAPI) handleItemPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, limit := 0, 50
+	var err error
+	if q.Has("offset") {
+		offset, err = strconv.Atoi(q.Get("offset"))
+	}
+	if err == nil && q.Has("limit") {
+		limit, err = strconv.Atoi(q.Get("limit"))
+	}
+	if err != nil || offset < 0 || limit < 1 || limit > 100 {
+		writeAPIError(w, 400, "invalid_request", "invalid item page", "use offset >= 0 and a limit between 1 and 100")
+		return
+	}
+	page, err := a.jobs.ItemPage(r.Context(), mux.Vars(r)["id"], offset, limit)
+	if err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (a *JobAPI) handleJob(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +237,23 @@ func (a *JobAPI) handleCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *JobAPI) handleRetry(w http.ResponseWriter, r *http.Request) {
-	job, err := a.jobs.Retry(r.Context(), mux.Vars(r)["id"])
+	var job Job
+	var err error
+	id := mux.Vars(r)["id"]
+	if r.URL.Query().Has("failedOnlyAttempt") {
+		attempt, parseErr := strconv.Atoi(r.URL.Query().Get("failedOnlyAttempt"))
+		if parseErr != nil || attempt < 0 {
+			writeAPIError(w, 400, "invalid_request", "invalid attempt", "refresh jobs")
+			return
+		}
+		job, err = a.jobs.RetryFailedOnly(r.Context(), id, attempt)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
+			return
+		}
+	} else {
+		job, err = a.jobs.Retry(r.Context(), id)
+	}
 	if err != nil {
 		writeManagerError(w, err)
 		return

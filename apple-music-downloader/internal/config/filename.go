@@ -51,6 +51,21 @@ func RenderSongFilename(template string, values map[string]string) string {
 		}
 		return value
 	})
+	name = boundedPathComponent(name)
+	if name == "" {
+		name = "track"
+		if values["song_id"] != "" {
+			name += "-" + values["song_id"]
+		}
+	}
+	base := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
+	if base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || regexp.MustCompile(`^(COM|LPT)[1-9]$`).MatchString(base) {
+		name = "_" + name
+	}
+	return name
+}
+
+func boundedPathComponent(name string) string {
 	name = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune(`/\<>:"|?*`, r) {
 			return '_'
@@ -71,16 +86,5 @@ func RenderSongFilename(template string, values map[string]string) string {
 		out.WriteRune(r)
 		units += n
 	}
-	name = strings.TrimRight(strings.TrimSpace(out.String()), ". ")
-	if name == "" {
-		name = "track"
-		if values["song_id"] != "" {
-			name += "-" + values["song_id"]
-		}
-	}
-	base := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
-	if base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || regexp.MustCompile(`^(COM|LPT)[1-9]$`).MatchString(base) {
-		name = "_" + name
-	}
-	return name
+	return strings.TrimRight(strings.TrimSpace(out.String()), ". ")
 }

@@ -627,6 +627,10 @@ final class DesktopAPI {
         return result
     }
 
+    func diagnosticJobs() async throws -> DiagnosticJobs {
+        try await send("/api/native/processing", query: [URLQueryItem(name: "scope", value: "jobs")])
+    }
+
     func preferences(_ options: DownloadOptions? = nil, reset: Bool = false) async throws -> PreferencesReply {
         try await send("/api/v1/settings/download", body: try options.map { try JSONEncoder().encode($0) },
                        method: reset ? "DELETE" : (options == nil ? "GET" : "PUT"))

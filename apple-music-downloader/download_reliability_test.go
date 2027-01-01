@@ -3,16 +3,45 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/Andrew05213/applemusic_downloader/internal/transfer"
 	"github.com/Andrew05213/applemusic_downloader/utils/structs"
 	"github.com/Andrew05213/applemusic_downloader/utils/task"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestMediaResumeFailureClassification(t *testing.T) {
+	reset := transfer.MediaRequestError(context.Background(), &url.Error{
+		Op: "Get", URL: "https://example.invalid/?sig=SENTINEL",
+		Err: errors.New("stream error: stream ID 1; INTERNAL_ERROR; received from peer"),
+	})
+	if !errors.Is(reset, transfer.ErrHTTP2Reset) || strings.Contains(reset.Error(), "SENTINEL") {
+		t.Fatal("failed to classify and redact peer reset")
+	}
+	for _, tc := range []struct {
+		err   error
+		code  string
+		retry bool
+	}{
+		{reset, "media_http2_transient", true},
+		{transfer.ErrResumeUnavailable, "media_resume_unavailable_transient", true},
+		{transfer.ErrResumeRejected, "media_resume_rejected", false},
+		{transfer.ErrResumeExhausted, "media_resume_exhausted", false},
+	} {
+		err := fmt.Errorf("decode mdat pos 352240323: %w", tc.err)
+		code, message := downloadItemDiagnostic("media", err)
+		if code != tc.code || isRetryableDownloadError(err) != tc.retry || strings.Contains(message, "SENTINEL") {
+			t.Fatalf("wrong item classification: %q %q", code, message)
+		}
+	}
+}
 
 func TestManifestFailureIsRetryableItemWithSafeDiagnostic(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
