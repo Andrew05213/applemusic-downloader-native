@@ -182,7 +182,8 @@
 .discover-track-shelf .search-song-mobile-artist{display:block;margin-top:0}
 .discover-track-shelf .search-song-play,.discover-track-shelf .search-song-download{width:28px}
 @media (hover:hover) and (pointer:fine){
-  .discover-track-shelf .search-song-row:not(:hover):not(:has(:focus-visible)) .search-song-download{
+  .discover-track-shelf .search-song-row:not(:hover):not(:has(:focus-visible)) .search-song-download,
+  .artist-top-songs .search-song-row:not(:hover):not(:has(:focus-visible)) :is(.search-song-play,.search-song-download){
     opacity:0;
     pointer-events:none;
   }
@@ -209,8 +210,10 @@
 .search-best-copy{display:grid;gap:6px;min-width:0}.search-best-copy strong{font-size:14px;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .search-best-copy>span{font-size:12px;color:#a5a5af;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .native-shell .search-collection-grid{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:max(160px,calc((100% - 100px)/6));overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity;gap:20px;padding-bottom:8px;margin-bottom:42px}
-.search-collection-grid .catalog-card{scroll-snap-align:start}.native-shell .search-collection-grid h3{white-space:normal;height:2.8em;overflow:hidden}
-.search-collection-grid .catalog-title-action{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:1.4}
+.search-collection-grid .catalog-card{scroll-snap-align:start}
+.native-shell .catalog-grid.artist-album-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(140px,calc((100% - 100px)/6),220px)),1fr));row-gap:28px}
+.native-shell :is(.search-collection-grid,.artist-album-grid) h3{white-space:normal;height:2.8em;overflow:hidden}
+:is(.search-collection-grid,.artist-album-grid) .catalog-title-action{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:1.4}
 .native-shell .search-artists{grid-auto-columns:140px}.native-shell .search-artists h3{height:auto}.artist-card h3,.artist-card p,.artist-card .catalog-title-action{text-align:center}
 .artist-kicker{font-size:12px;margin-bottom:8px!important;color:#aaaab3}.native-shell .artist-hero .detail-info{justify-content:center;padding-top:0}
 .search-song-list{grid-auto-flow:column;grid-template-rows:repeat(3,minmax(68px,auto));grid-auto-columns:max(270px,calc((100% - 60px)/4));gap:0 20px;overflow-x:auto;scrollbar-width:thin;padding-bottom:6px}

@@ -119,17 +119,17 @@ npm run dist:native
 | QEMU 无法读取 BIOS | 检查目录长度，避免深层嵌套；不要移动个人会话来当测试夹具 |
 | 首次启动停留在启动画面 | 首次需完整校验、复制空白运行数据并启动组件；失败后可进入设置导出诊断并重试。不要关闭完整性校验，也不要删除账号目录来排错 |
 | 编译/打包失败 | 保留版本、失败阶段和脱敏日志；不要上传整个账号目录 |
-| npm audit 报告安全告警 | 执行 npm run audit:native；CI 阻止 moderate 及以上。构建成功不等于依赖审计通过，不使用 audit fix --force 降级或忽略开发依赖 |
+| npm audit 报告安全告警 | PR 用 npm run audit:pr 复查，发布前用 npm run audit:native；不要用 audit fix --force 降级或忽略开发依赖 |
 | native_build_compat_* | 重新执行 npm ci；如有意使用 --ignore-scripts，随后执行 npm run prepare:build-deps。版本或哈希仍不匹配时停止构建并核对锁文件，不手动绕过校验 |
 | native_build_dependencies_linked | node_modules 是共享链接；在独立 clone 安装依赖。不要直接用 npm ci 清理共享目标，若需移除链接，先确认操作对象只是链接而不是目标目录 |
 
 ### npm 依赖审计
 
-`npm run audit:native` 检查包括开发依赖在内的完整依赖树，CI 在出现 moderate、high 或 critical 时失败。不要通过省略开发依赖、重命名易受影响的实现或关闭审计掩盖告警。结果会随公告更新，以当天输出为准。
+两种审计都包含开发依赖。PR 运行 `npm run audit:pr`，报告中危告警，高危及以上阻塞。推送、手动验证和发布工作流运行 `npm run audit:native`，中危及以上阻塞。审计命令自身失败也会阻塞。Dependabot 配置进入默认分支后，每周一检查 npm 依赖，合并同一批次的次版本和补丁更新到一个 PR。
 
 构建依赖中的 `semver` 分别使用 5.7.3、6.3.2 和 7.8.6。仅对 `app-builder-lib` 的 `~7.7.3` 限制做定向覆盖，避免为修复 [范围解析问题](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 降级打包工具。上游放宽版本范围后可移除该覆盖。
 
-依赖覆盖锁定真实上游 `minimatch 11.0.31`、`glob 14.0.7` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
+依赖覆盖锁定真实上游 `minimatch 11.0.33`、`glob 15.0.21` 和 `cross-spawn 7.1.2`。所有扫描链都使用同一个已修复的 glob 版本，以覆盖 [glob 公告](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)；Windows 构建链同时纳入 [cross-spawn 公告修复](https://github.com/advisories/GHSA-w3gc-668g-rf8f)。包名、版本和注册表完整性保持原样，不使用审计排除表。
 
 electron-builder 和 node-gyp 仍声明使用 tar 7；该版本线受[解包公告](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6)影响，所以把它们的 tar 7 依赖覆盖到 `tar 8.2.3`（Node.js 22 或更高）。回归测试使用本地压缩包，验证构建工具解包以及 node-gyp 的文件、流式输入和校验失败处理；不需要下载工具链。
 

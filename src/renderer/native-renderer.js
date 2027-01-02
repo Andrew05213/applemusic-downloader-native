@@ -554,13 +554,20 @@
         for (const group of searchPage?searchGroups(data):data.groups||[]) {
         const personalMix = personalMixGroup(group, path);
         const songSearch=searchPage&&group.type==='songs';
+        const artistAlbums=state.detail?.type==='artists'&&group.type==='albums';
         if(searchPage&&!group.items?.length)continue;
         let grid=append&&searchPage?[...content.querySelectorAll('[data-search-kind]')].find(value=>value.dataset.searchKind===group.type):null;
+        if(artistAlbums)grid=content.querySelector('.artist-album-grid');
         if(!grid){
           const title=personalMix ? '专属推荐歌单' : group.title || ({ songs: '歌曲', artists:'艺人', albums: '专辑', playlists: '歌单', 'library-playlists': '我的歌单' }[group.type] || '推荐');
           content.append(node('h2',title,personalMix?'personal-mixes-heading':undefined));
           const artistPage=state.detail?.type==='artists';
-          grid=node('div',undefined,songSearch?'search-song-list':personalMix?'catalog-grid personal-mixes':searchPage||artistPage?'catalog-grid search-collection-grid'+(group.type==='artists'?' search-artists':''):'catalog-grid');
+          const layout=artistAlbums?'catalog-grid artist-album-grid'
+            :songSearch?'search-song-list'
+            :personalMix?'catalog-grid personal-mixes'
+            :searchPage||artistPage?'catalog-grid search-collection-grid'+(group.type==='artists'?' search-artists':'')
+            :'catalog-grid';
+          grid=node('div',undefined,layout);
           if(searchPage)grid.dataset.searchKind=group.type;
           if(songSearch){grid.setAttribute('role','list');grid.setAttribute('aria-label',title);}
           if(personalMix){grid.tabIndex=0;grid.setAttribute('role','region');grid.setAttribute('aria-label','专属推荐歌单');}
