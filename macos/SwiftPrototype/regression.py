@@ -137,7 +137,12 @@ def verify(work):
             and report["online"]["jobs"] == 0 and report["recoveredAfterEOF"], "Regression incomplete")
     require(install["commit"] == os.environ["GITHUB_SHA"] and install["hvfEntitlement"]
             and install["jitEntitlement"] and install["accelerators"] == ["hvf", "tcg"], "Package mismatch")
-    stats = summarize(read("stability"), report["soak"], count)
+    trace = read("stability")
+    stats = summarize(trace, report["soak"], count)
+    starts = [row["startMS"] for row in trace if "startMS" in row]
+    require(len(starts) == count // 2 and 0 < min(starts) <= max(starts) <= 8000, "Slow or missing start")
+    stats["maxStartMS"] = max(starts)
+    stats["p95StartMS"] = sorted(starts)[math.ceil(0.95 * len(starts)) - 1]
     data = {"stability": stats, "extended": count == 180, "commit": install["commit"],
             "sha256": check_image(work, install), "publicReleaseAllowed": False,
             "accelerators": [cycle["accelerator"] for cycle in report["serviceCycles"]]}

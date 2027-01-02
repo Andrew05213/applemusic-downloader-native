@@ -2,6 +2,7 @@ import Foundation
 
 struct StabilitySample: Codable {
     let elapsedMS, requestMS, positionMS, appKiB, serviceKiB, guestKiB: Int
+    let startMS: Int?
 }
 
 enum StabilityPolicy {
@@ -56,6 +57,9 @@ extension Smoke {
         let pages: [SectionID] = [.music, .queue, .downloads, .favorites, .history, .service]
         var samples = [StabilitySample]()
         var loads = 0, resumes = 0, seeks = 0
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated,
+                                                             reason: "Mac ARM64 playback regression")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         let start = ProcessInfo.processInfo.systemUptime
         func elapsed() -> Double { ProcessInfo.processInfo.systemUptime - start }
         defer {
@@ -65,11 +69,21 @@ extension Smoke {
 
         for i in 0..<count {
             let row = (i / 2) % songs.count
+            var startMS: Int?
             if i.isMultiple(of: 2) {
                 library.page = pages[row]
                 player.setSpeed(1)
+                let loadStart = elapsed()
                 library.select(songs[row], list: songs)
-                try await wait(8, "持续运行起播") { player.playing && player.position > 0.2 }
+                do {
+                    try await wait(8, "持续运行起播") {
+                        if player.failure != nil { throw ProbeError("合成音频载入失败") }
+                        return player.playing && player.position > 0.2
+                    }
+                } catch {
+                    throw ProbeError("起播失败 #\(loads + 1) 样本 \(row) \(player.fixtureObservation)")
+                }
+                startMS = Int((elapsed() - loadStart) * 1000)
                 loads += 1
             } else {
                 player.pause()
@@ -102,7 +116,7 @@ extension Smoke {
             let rss = try await Task.detached { try StabilityPolicy.readMemory(service: pid) }.value
             samples.append(StabilitySample(elapsedMS: Int(elapsed() * 1000), requestMS: latency,
                                            positionMS: Int(player.position * 1000), appKiB: rss[0],
-                                           serviceKiB: rss[1], guestKiB: rss[2]))
+                                           serviceKiB: rss[1], guestKiB: rss[2], startMS: startMS))
             try JSONEncoder().encode(samples).write(to: trace, options: .atomic)
             if samples.count == 1 || samples.count.isMultiple(of: 6) {
                 let status = "Stability \(samples.count)/\(count), API \(latency) ms, RSS KiB \(rss)\n"

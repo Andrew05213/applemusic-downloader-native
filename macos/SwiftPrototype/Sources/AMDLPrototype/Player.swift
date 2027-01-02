@@ -76,7 +76,19 @@ final class Player: ObservableObject {
 
     private func beginPlayback() {
         audio.defaultRate = speed
-        audio.play()
+        if server != nil {
+            // All synthetic parts are on disk and available immediately.
+            audio.playImmediately(atRate: speed)
+        } else {
+            audio.play()
+        }
+    }
+
+    var fixtureObservation: String {
+        let status = audio.currentItem?.status.rawValue ?? -1
+        return "item=\(status) control=\(audio.timeControlStatus.rawValue) " +
+               "ready=\(ready) init=\(initServed) parts=\(served.count) " +
+               "positionMS=\(Int(position * 1000)) failed=\(failure != nil)"
     }
 
     func stop() {
@@ -102,7 +114,9 @@ final class Player: ObservableObject {
         position = 0
         count = 0
         duration = 0
-        if audio.status == .failed { audio = AVPlayer() }
+        // Each synthetic HLS origin has its own listener and lifetime. Don't carry
+        // a previous item's buffering, pending seek or rate into a new fixture.
+        if !file || audio.status == .failed { audio = AVPlayer() }
         audio.isMuted = silent
         audio.volume = Float(volume)
         do {
@@ -326,6 +340,10 @@ final class Player: ObservableObject {
         loop = nil
         endNote = nil
         audio.pause()
+        if server != nil {
+            audio.currentItem?.cancelPendingSeeks()
+            audio.currentItem?.asset.cancelLoading()
+        }
         audio.replaceCurrentItem(with: nil)
         server?.stop()
         server = nil
