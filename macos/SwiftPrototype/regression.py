@@ -60,12 +60,15 @@ def suites(work, module, tools):
                                 "-c:v", "libx264", "-bf", "2", "-g", "30", "-f", "hls", "-hls_time", "1",
                                 "-hls_list_size", "0", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
                                 "-hls_fmp4_init_filename", "init.mp4", artwork / "index.m3u8"], check=True)
-        env = dict(os.environ, AMDL_ARTWORK_FIXTURE=str(artwork), AMDL_ARTWORK_OUTPUT=str(movie))
+        # macOS aliases /var to /private/var. t.TempDir and os.Getwd must agree after chdir.
+        env = dict(os.environ, TMPDIR=str(Path(tempfile.gettempdir()).resolve(strict=True)),
+                   AMDL_ARTWORK_FIXTURE=str(artwork), AMDL_ARTWORK_OUTPUT=str(movie))
         result = subprocess.run(["go", "test", "-json", "-mod=readonly", "-count=1", "./..."],
                                 cwd=copy, env=env, stdout=subprocess.PIPE, text=True, errors="replace")
         lines = result.stdout.splitlines()
         summary = go_summary(lines)
         if result.returncode:
+            save(work / "test-summary.json", {"go": summary, "goVet": True, "complete": False})
             for line in lines:
                 event = json.loads(line)
                 if event.get("Package") in summary["packageFailures"] and "Output" in event:
