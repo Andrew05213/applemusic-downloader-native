@@ -4,7 +4,7 @@ const {nativeLaunch}=require('../../electron/start-native');
 const root=path.resolve(__dirname,'../..');
 function ipcFixture(apiOverride,savePath,Menu) {
  const vm=require('node:vm');const handlers=new Map();const requests=[];const frame={url:'file:///fixture/native-login.html'};const webContents={mainFrame:frame};const win={webContents,isDestroyed:()=>false};
- const context=vm.createContext({require(name){if(name==='electron')return {Menu,app:{whenReady:()=>new Promise(()=>{}),on(){}},dialog:{showSaveDialog:async()=>({canceled:false,filePath:savePath})},ipcMain:{handle:(name,handler)=>handlers.set(name,handler)}};if(name==='../../electron/native-service')return {NativeService:class{},allowedAPI:require('../../electron/native-service').allowedAPI};if(name==='../../electron/native-login')return require('../../electron/native-login');if(name==='../../electron/native-version')return {VERSION:'fixture'};return require(name);},__dirname:path.join(root,'src/main'),process,console,URL,setInterval,clearInterval,fixtureWindow:win,fixtureAPI:async(target,options)=>{requests.push({target,options});return apiOverride?apiOverride(target,options):{state:'authenticating',secret:'SENTINEL'};}});
+ const context=vm.createContext({require(name){if(name==='electron')return {Menu,app:{whenReady:()=>new Promise(()=>{}),on(){}},dialog:{showMessageBox:async()=>({response:0}),showSaveDialog:async()=>({canceled:false,filePath:savePath})},ipcMain:{handle:(name,handler)=>handlers.set(name,handler)}};if(name==='../../electron/native-service')return {NativeService:class{},allowedAPI:require('../../electron/native-service').allowedAPI};if(name==='../../electron/native-login')return require('../../electron/native-login');if(name==='../../electron/native-version')return {VERSION:'fixture'};return require(name);},__dirname:path.join(root,'src/main'),process,console,URL,setInterval,clearInterval,fixtureWindow:win,fixtureAPI:async(target,options)=>{requests.push({target,options});return apiOverride?apiOverride(target,options):{state:'authenticating',secret:'SENTINEL'};}});
  vm.runInContext(fs.readFileSync(path.join(root,'src/main/native-main.js'),'utf8'),context);
  vm.runInContext('login={window:fixtureWindow,observe(){}};service={api:fixtureAPI};bindIPC();',context);
  frame.url=vm.runInContext('loginURL',context);return {handlers,requests,event:{sender:webContents,senderFrame:frame},context};
@@ -145,7 +145,7 @@ test('task read failure does not erase the rest of the export or imply zero fail
  },destination);
  await f.handlers.get('native:export-diagnostics')(f.event);
  const raw=fs.readFileSync(destination,'utf8'),out=JSON.parse(raw);
- assert.deepEqual(out.downloadTasks,{available:false});assert.equal(out.runtime.phase,'ready');assert.doesNotMatch(raw,/PRIVATE/);
+ assert.deepEqual(out.collection,{partial:true,sections:{state:'ok',tasks:'request_failed',processing:'invalid_response'}});assert.deepEqual(out.downloadTasks,{available:false});assert.equal(out.runtime.phase,'ready');assert.doesNotMatch(raw,/PRIVATE/);
 });
 
 test('diagnostics retain both lookup paths and retry history beyond eight jobs without raw fields',()=>{
@@ -196,7 +196,7 @@ test('guest failure survives status polling, process shutdown and offline export
  await f.handlers.get('native:startup-export-diagnostics')(f.event);
  const data=fs.readFileSync(destination,'utf8');
  const out=JSON.parse(data);
- assert.deepEqual(out.runtime,guest);
+ assert.deepEqual(out.collection,{partial:true,sections:{state:'unavailable',tasks:'unavailable',processing:'unavailable'}});assert.deepEqual(out.runtime,guest);
  assert.deepEqual(out.downloadTasks,{available:false});
  assert.equal(out.session.code,'native_guest_exited');
  assert.equal(out.diagnostics.lastFailure.processExitCode,guest.processExitCode);
@@ -259,4 +259,31 @@ test('default development entry selects only native app-owned UI and protocol-1 
  assert.throws(()=>nativeLaunch(root,[],'electron.exe'),/native_manifest_argument_required/);fs.writeFileSync(manifest,'{}');assert.throws(()=>nativeLaunch(root,['--native-manifest',manifest],'electron.exe'),/native_bundle_protocol_required/);
  for(const name of ['src/main/native-main.js','src/preload/native-preload.js','electron/native-service.js','electron/start-native.js']){const source=fs.readFileSync(path.join(root,name),'utf8');assert.doesNotMatch(source,/require\([^)]*(?:wsl-manager|apple-music-browser|official-web-player|drm-runtime)|WebContentsView|\.cookies\./);}
  for(const name of ['dist:win:online','dist:win:offline'])assert.equal(require('../../package.json').scripts[name],'npm run dist:native');
+});
+
+test('export distinguishes a timed out section from a valid empty section',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'diag-partial-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const dest=path.join(dir,'export.txt');let fail=true;
+ const f=ipcFixture(async target=>{
+   if(target==='/api/native/state') return {runtime:{phase:'ready'},session:{state:'unverified'}};
+   if(target.includes('?scope=jobs')) { if(fail)throw Error('native_api_timeout'); return {jobs:[]}; }
+   return {seen:0,streams:[]};
+ },dest);
+ await f.handlers.get('native:export-diagnostics')(f.event);
+ let out=JSON.parse(fs.readFileSync(dest));assert.deepEqual(out.collection,{partial:true,sections:{state:'ok',tasks:'timeout',processing:'ok'}});
+ fail=false;await f.handlers.get('native:export-diagnostics')(f.event);
+ out=JSON.parse(fs.readFileSync(dest));assert.deepEqual(out.collection,{partial:false,sections:{state:'ok',tasks:'ok',processing:'ok'}});
+});
+
+test('recorded desktop IPC failures expose the same fixed code to the caller and journal',async t=>{
+ const vm=require('node:vm'), {DiagnosticJournal}=require('../../electron/native-diagnostics');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'diag-ipc-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let reason='private_user_supplied_identifier';
+ const f=ipcFixture(async()=>{throw Error(reason);});f.context.fixtureJournal=new DiagnosticJournal(path.join(dir,'journal'));
+ vm.runInContext('journal=fixtureJournal',f.context);
+ for(const [input,expected] of [[reason,'native_operation_failed'],['native_api_timeout','native_api_timeout']]){
+   reason=input;await assert.rejects(f.handlers.get('native:recheck')(f.event),e=>e.message===expected);
+   assert.equal(f.context.fixtureJournal.snapshot().lastFailure.code,expected);
+ }
+ assert.doesNotMatch(JSON.stringify(f.context.fixtureJournal.snapshot()),/private_user_supplied_identifier/);
 });
