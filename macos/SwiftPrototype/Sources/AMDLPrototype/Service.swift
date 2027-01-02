@@ -104,6 +104,10 @@ final class Service: ObservableObject {
     }
 
     private var child: Process?
+    var smokeProcessID: Int32? {
+        guard PreferencesStore.smoke, let child, child.isRunning else { return nil }
+        return child.processIdentifier
+    }
     private var input: Pipe?
     let profile = ClientProfile(temporary: PreferencesStore.smoke)
     private var retry = RetryPolicy()

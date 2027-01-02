@@ -1,6 +1,11 @@
 name: SwiftUI ARM64 release candidate
 on:
   workflow_dispatch:
+    inputs:
+      extended:
+        description: 'Run 30-minute stability and full Mac regression'
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -87,8 +92,9 @@ jobs:
   swiftui:
     needs: guest
     runs-on: ${{ (github.run_attempt > 1 || contains(github.event.head_commit.message, '[macos-15]')) && 'macos-15' || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 80
     env:
+      AMDL_SOAK_SAMPLES: ${{ (inputs.extended || contains(github.event.head_commit.message, '[soak-30m]')) && '180' || '12' }}
       GOTOOLCHAIN: local
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
@@ -117,6 +123,7 @@ jobs:
           swift --version
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
           python3 -B macos/SwiftPrototype/test_release.py -v
+          python3 -B macos/SwiftPrototype/test_regression.py -v
           swift build -c release --package-path macos/SwiftPrototype
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -133,7 +140,7 @@ jobs:
       - name: Check upgrade from the previous SwiftUI app
         run: bash macos/SwiftPrototype/upgrade-test.sh
       - name: Build, mount, copy and test the standalone SwiftUI app
-        timeout-minutes: 22
+        timeout-minutes: 62
         run: |
           set -euo pipefail
           test -s "$AMDL_READ_BASELINE/library.json"
@@ -194,7 +201,10 @@ jobs:
               print(stem, len(png), 'bytes')
           assert report['passed'] and report['realAccountsUsed'] == 0
           assert report['playback']['passed'] and len(report['serviceCycles']) == 3
-          assert report['soak']['samples'] == 12 and report['soak']['seconds'] >= 120
+          import os
+          count = int(os.environ['AMDL_SOAK_SAMPLES'])
+          assert report['soak']['samples'] == count and report['soak']['seconds'] >= count * 10
+          assert install['commit'] == os.environ['GITHUB_SHA']
           assert report['serviceCycles'][1]['stop'] == 'unexpectedEOF'
           assert report['serviceCycles'][2]['start'] == 'automatic' and report['recoveredAfterEOF']
           assert install['version'] == subprocess.check_output(['python3', 'macos/SwiftPrototype/version.py'], text=True).strip()
@@ -215,6 +225,15 @@ jobs:
           else:
               raise RuntimeError('Prototype child still running')
           PY
+      - name: Confirm final DMG identity and stability evidence
+        run: |
+          set -euo pipefail
+          work=(macos/SwiftPrototype/.build/probe.*/)
+          test "${#work[@]}" = 1
+          python3 -B macos/SwiftPrototype/regression.py verify "${work[0]}"
+          codesign --verify --deep --strict "${work[0]}installed/Apple Music Downloader.app"
+          codesign --verify --strict "${work[0]}"*.dmg
+          hdiutil verify "${work[0]}"*.dmg
       - name: Seal the verified disk image for the local recipient
         id: handoff
         run: |
@@ -245,6 +264,9 @@ jobs:
           name: swiftui-smoke-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             macos/SwiftPrototype/.build/probe.*/smoke.json
+            macos/SwiftPrototype/.build/probe.*/stability.json
+            macos/SwiftPrototype/.build/probe.*/regression.json
+            macos/SwiftPrototype/.build/probe.*/test-summary.json
             macos/SwiftPrototype/.build/probe.*/install.json
             macos/SwiftPrototype/.build/probe.*/audit.json
             macos/SwiftPrototype/.build/probe.*/release-review.json

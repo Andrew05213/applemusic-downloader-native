@@ -41,7 +41,9 @@ qemu="$res/native-runtime/qemu/qemu-system-aarch64"
 codesign -d --entitlements :- "$qemu" > "$work/installed-entitlements.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.hypervisor' "$work/installed-entitlements.plist")" = true
 test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$work/installed-entitlements.plist")" = true
-"$qemu" -accel help | grep -w hvf
+accelerators="$("$qemu" -accel help)"
+grep -qw hvf <<< "$accelerators"
+grep -qw tcg <<< "$accelerators"
 "$res/bin/audio-tools/ffmpeg" -version >/dev/null
 python3 -B "$here/audit.py" "$installed" "$work/audit.json"
 python3 - "$image" "$installed" <<'PY'
@@ -59,7 +61,7 @@ notary = json.loads((image.parent / "notary.json").read_bytes())
 result = dict(commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
               name=image.name, sha256=digest.hexdigest(), bytes=image.stat().st_size,
               build=info["CFBundleVersion"], version=info["AMDLVersion"],
-              hvfEntitlement=True, jitEntitlement=True, finderLayout=True,
+              hvfEntitlement=True, jitEntitlement=True, finderLayout=True, accelerators=["hvf","tcg"],
               bundleID=info["CFBundleIdentifier"], arch="arm64", signature="Developer ID" if os.getenv("AMDL_DEVELOPER_ID") else "ad-hoc",
               lifecycle=json.loads((image.parent / "lifecycle.json").read_bytes()),
               gatekeeper=json.loads((image.parent / "audit.json").read_bytes())["gatekeeper"],

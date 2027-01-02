@@ -26,7 +26,7 @@ fi
 if [[ "$mode" == smoke ]]; then
   PATH="$assets/bin/audio-tools:$PATH" python3 "$here/fixture.py"
   fixture="$here/.build/AudioFixture"
-  swift test
+  swift test 2>&1 | tee "$work/xctest.log"
 fi
 swift build -c release --product AMDLPrototype
 binary="$(swift build -c release --show-bin-path)/AMDLPrototype"
@@ -34,8 +34,12 @@ root="$(git -C "$here" rev-parse --show-toplevel)"
 module="$root/apple-music-downloader"
 version="$(python3 "$here/version.py")"
 if [[ "$mode" == smoke ]]; then
-  go -C "$module" test -mod=readonly -count=1 ./internal/nativeruntime ./internal/transfer ./internal/config ./utils/task
-  go -C "$module" test -mod=readonly -count=1 -run 'Folder|DownloadPreferences|Filename|Preview|NativePlayer|HistoryPages|Summary|ItemPage|Diagnostic|Retry|SingleSong|PlaylistMetadata|MetadataLanguage|RestartRecovery' ./internal/motionartwork .
+  if [[ "${AMDL_SOAK_SAMPLES:-12}" == 180 ]]; then
+    python3 -B "$here/regression.py" suites "$work" "$module" "$assets/bin/audio-tools"
+  else
+    go -C "$module" test -mod=readonly -count=1 ./internal/nativeruntime ./internal/transfer ./internal/config ./utils/task
+    go -C "$module" test -mod=readonly -count=1 -run 'Folder|DownloadPreferences|Filename|Preview|NativePlayer|HistoryPages|Summary|ItemPage|Diagnostic|Retry|SingleSong|PlaylistMetadata|MetadataLanguage|RestartRecovery' ./internal/motionartwork .
+  fi
 fi
 app="$work/Apple Music Downloader.app"
 resources="$app/Contents/Resources"

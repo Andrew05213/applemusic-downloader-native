@@ -3,7 +3,7 @@ import Darwin
 
 @MainActor
 enum Smoke {
-    private static func wait(_ seconds: Int, _ label: String,
+    static func wait(_ seconds: Int, _ label: String,
                              until predicate: () throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(TimeInterval(seconds))
         while try !predicate() {
@@ -656,15 +656,7 @@ enum Smoke {
                     } else if attempt == 2 {
                         try await checkRestoredSettings(service)
                         report["settings"] = ["roundTrip": true, "restored": true, "reset": true]
-                        let start = ProcessInfo.processInfo.systemUptime
-                        for _ in 0..<12 {
-                            try await Task.sleep(for: .seconds(10))
-                            let active = try await api.activeJobs()
-                            guard service.running, service.online?.api === api, service.failure == nil,
-                                  service.snapshot?.runtime.phase == "ready", active.jobs?.isEmpty == true
-                            else { throw ProbeError("持续运行检查失败") }
-                        }
-                        report["soak"] = ["samples": 12, "seconds": Int(ProcessInfo.processInfo.systemUptime - start)]
+                        report["soak"] = try await stability(service, api: api, library: library, player: player)
                     } else if attempt == 3 {
                         let active = try await api.activeJobs()
                         guard active.jobs?.isEmpty == true, service.retryCount == 1 else {
