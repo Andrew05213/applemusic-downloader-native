@@ -18,6 +18,7 @@
     "start:native": "node electron/start-native.js",
     "test": "node electron/native-build-environment.js electron/native-ci.js unit",
     "audit:native": "npm audit --include=dev --audit-level=moderate",
+    "audit:pr": "npm audit --include=dev --audit-level=high",
     "test:all": "node electron/native-build-environment.js --test \"test/**/*.test.js\"",
     "verify:native": "node electron/native-build-environment.js electron/native-ci.js contract",
     "verify:boundaries": "node electron/native-build-environment.js scripts/check-native-boundaries.js",
@@ -52,9 +53,9 @@
     "electron-builder": "26.18.0"
   },
   "overrides": {
-    "minimatch": "11.0.31",
+    "minimatch": "11.0.33",
     "tar@^7.0.0": "8.2.3",
-    "glob": "14.0.7",
+    "glob": "15.0.21",
     "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
     "app-builder-lib": {
       "semver@~7.7.3": "7.8.6"

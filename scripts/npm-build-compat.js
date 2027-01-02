@@ -21,7 +21,7 @@ function prepare(root = ROOT, { checkOnly = false } = {}) {
   for (const [relative, entry] of Object.entries(lock.packages)) {
     const name = relative.split('/').at(-1);
     if (!['minimatch', 'glob', 'tar'].includes(name)) continue;
-    const expected = name === 'minimatch' ? '11.0.31' : name === 'tar' ? '8.2.3' : '14.0.7';
+    const expected = name === 'minimatch' ? '11.0.33' : name === 'tar' ? '8.2.3' : '15.0.21';
     const file = path.resolve(root, relative, 'package.json');
     if (!within(canonical, fs.realpathSync(file))) throw Error('native_build_compat_path_invalid');
     const installed = JSON.parse(fs.readFileSync(file, 'utf8'));
