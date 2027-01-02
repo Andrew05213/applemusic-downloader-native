@@ -170,3 +170,19 @@ test('intermediate Store rejection survives preload and export before Retry with
  assert.doesNotMatch(fs.readFileSync(path.join(directory,'auth.json'),'utf8'),/PRIVATE/);
  for(const patch of [{loginEvent:'dialog_other'},{exitCode:1},{outcome:'ok'},{storeExternalErrorCode:'PRIVATE'},{storeProtocolErrorCode:9007199254740992}])assert.equal(sanitizeDiagnostics({events:[{...response,...patch}]}).events.length,0);
 });
+
+test('download diagnostics retain only allowlisted audio integrity fields',()=>{
+ const {safeDownloadTasks}=require('../../electron/native-diagnostics');
+ const integrity={codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:10000,decodedSamples:9000,invalidFrameCount:2,firstInvalidFrame:3,firstInvalidTimeMs:125000,validationStage:'publish',validationError:'alac_decode_failed',path:'PRIVATE_PATH',token:'PRIVATE_TOKEN'};
+ const result=safeDownloadTasks({jobs:[{status:'failed',total:1,failed:1,items:[{position:1,status:'failed',errorCode:'validation_failed',audioIntegrity:integrity}]}]});
+ assert.deepEqual(result.jobs[0].items[0].audioIntegrity,{codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:10000,decodedSamples:9000,invalidFrameCount:2,firstInvalidFrame:3,firstInvalidTimeMs:125000,validationError:'alac_decode_failed',validationStage:'publish'});
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
+ const unsafe={codec:'PRIVATE_CODEC',sampleRate:-1,bitDepth:999,channels:-1,expectedSamples:-1,decodedSamples:'PRIVATE',invalidFrameCount:-1,firstInvalidFrame:-1,firstInvalidTimeMs:-1,validationStage:'PRIVATE_STAGE',validationError:'PRIVATE_ERROR'};
+ assert.deepEqual(safeDownloadTasks({jobs:[{status:'failed',items:[{position:1,status:'failed',errorCode:'validation_failed',audioIntegrity:unsafe}]}]}).jobs[0].items[0].audioIntegrity,{validationError:'integrity_failed'});
+});
+
+test('renderer surfaces the bounded audio integrity failure time message',()=>{
+ const source=fs.readFileSync(path.resolve(__dirname,'../../src/renderer/native-renderer.js'),'utf8');
+ assert.match(source,/code==='validation_failed'&&\/\^音频完整性校验失败\/\.test\(message\)/);
+ assert.match(source,/return message\.slice\(0,200\)/);
+});

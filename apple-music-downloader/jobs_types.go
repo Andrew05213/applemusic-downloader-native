@@ -185,33 +185,35 @@ func (s JobItemStatus) valid() bool {
 // SourceID is normally an Apple Music track ID, not a request URL. The store
 // uses it as a stable per-job key so retries retain the same opaque item ID.
 type JobItem struct {
-	FirstErrorCode string                `json:"firstErrorCode,omitempty"`
-	Timing         *transfer.TrackTiming `json:"timing,omitempty"`
-	ID             string                `json:"id"`
-	JobID          string                `json:"jobId"`
-	SourceID       string                `json:"sourceId"`
-	Name           string                `json:"name,omitempty"`
-	Status         JobItemStatus         `json:"status"`
-	Attempt        int                   `json:"attempt"`
-	ErrorCode      string                `json:"errorCode,omitempty"`
-	ErrorMessage   string                `json:"errorMessage,omitempty"`
-	RelativePath   string                `json:"relativePath,omitempty"`
-	CreatedAt      time.Time             `json:"createdAt"`
-	UpdatedAt      time.Time             `json:"updatedAt"`
+	FirstErrorCode string                    `json:"firstErrorCode,omitempty"`
+	Timing         *transfer.TrackTiming     `json:"timing,omitempty"`
+	AudioIntegrity *audioIntegrityDiagnostic `json:"audioIntegrity,omitempty"`
+	ID             string                    `json:"id"`
+	JobID          string                    `json:"jobId"`
+	SourceID       string                    `json:"sourceId"`
+	Name           string                    `json:"name,omitempty"`
+	Status         JobItemStatus             `json:"status"`
+	Attempt        int                       `json:"attempt"`
+	ErrorCode      string                    `json:"errorCode,omitempty"`
+	ErrorMessage   string                    `json:"errorMessage,omitempty"`
+	RelativePath   string                    `json:"relativePath,omitempty"`
+	CreatedAt      time.Time                 `json:"createdAt"`
+	UpdatedAt      time.Time                 `json:"updatedAt"`
 }
 
 // JobItemInput is supplied by a downloader execution or an EventTypeItem
 // event. It intentionally has no credential fields; callers identify a track
 // by its Apple source ID and can attach a relative output path once produced.
 type JobItemInput struct {
-	Timing       *transfer.TrackTiming `json:"timing,omitempty"`
-	Attempt      int                   `json:"attempt,omitempty"`
-	SourceID     string                `json:"sourceId"`
-	Name         string                `json:"name,omitempty"`
-	Status       JobItemStatus         `json:"status"`
-	ErrorCode    string                `json:"errorCode,omitempty"`
-	ErrorMessage string                `json:"errorMessage,omitempty"`
-	RelativePath string                `json:"relativePath,omitempty"`
+	Timing         *transfer.TrackTiming     `json:"timing,omitempty"`
+	AudioIntegrity *audioIntegrityDiagnostic `json:"audioIntegrity,omitempty"`
+	Attempt        int                       `json:"attempt,omitempty"`
+	SourceID       string                    `json:"sourceId"`
+	Name           string                    `json:"name,omitempty"`
+	Status         JobItemStatus             `json:"status"`
+	ErrorCode      string                    `json:"errorCode,omitempty"`
+	ErrorMessage   string                    `json:"errorMessage,omitempty"`
+	RelativePath   string                    `json:"relativePath,omitempty"`
 }
 
 type JobFileInput struct {

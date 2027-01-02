@@ -25,7 +25,18 @@ func exportLabels(ctx context.Context, codec, quality string) (string, string) {
 	return "FLAC", strings.Replace(quality, "ALAC", "FLAC", 1)
 }
 
+type audioTools struct{ dir string }
+
 type audioExport struct{ format, dir string }
+
+type audioConversionProof struct {
+	format          string
+	expectedSamples int64
+	pcmHash         string
+	rate            string
+	bits            string
+	channels        int
+}
 type audioStream struct {
 	Codec    string `json:"codec_name"`
 	Rate     string `json:"sample_rate"`
@@ -48,20 +59,41 @@ func bundledAudioExport(format string) (audioExport, error) {
 	}
 	return audioExportBeside(exe, format)
 }
-func audioExportBeside(exe, format string) (audioExport, error) {
-	if !filepath.IsAbs(exe) || (format != QualityFLAC && format != QualityMP3) {
-		return audioExport{}, errAudioTools
+
+func bundledAudioTools() (audioTools, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return audioTools{}, errAudioTools
 	}
-	t := audioExport{format, filepath.Join(filepath.Dir(exe), "audio-tools")}
+	return audioToolsBeside(exe)
+}
+
+func audioToolsBeside(exe string) (audioTools, error) {
+	if !filepath.IsAbs(exe) {
+		return audioTools{}, errAudioTools
+	}
+	t := audioTools{filepath.Join(filepath.Dir(exe), "audio-tools")}
 	for _, name := range []string{"ffmpeg.exe", "ffprobe.exe"} {
 		st, err := os.Lstat(filepath.Join(t.dir, name))
 		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
-			return audioExport{}, errAudioTools
+			return audioTools{}, errAudioTools
 		}
 	}
 	return t, nil
 }
-func (t audioExport) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+
+func audioExportBeside(exe, format string) (audioExport, error) {
+	if !filepath.IsAbs(exe) || (format != QualityFLAC && format != QualityMP3) {
+		return audioExport{}, errAudioTools
+	}
+	tools, err := audioToolsBeside(exe)
+	if err != nil {
+		return audioExport{}, err
+	}
+	return audioExport{format, tools.dir}, nil
+}
+
+func (t audioTools) command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, filepath.Join(t.dir, name), args...)
 	cmd.Dir = t.dir
 	// Do not pass account tokens, FFREPORT or user-controlled codec settings.
@@ -69,6 +101,11 @@ func (t audioExport) command(ctx context.Context, name string, args ...string) *
 	hideAudioTool(cmd)
 	return cmd
 }
+
+func (t audioExport) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	return audioTools{t.dir}.command(ctx, name, args...)
+}
+
 func (t audioExport) probe(ctx context.Context, file string) (audioStream, error) {
 	input, err := filepath.Abs(file)
 	if err != nil {
@@ -99,31 +136,138 @@ func (t audioExport) validate(ctx context.Context, file string) error {
 	if s.Codec != t.format || (s.Codec == QualityMP3 && s.BitRate != "320000") {
 		return errAudioFormat
 	}
+	if t.format == QualityFLAC {
+		f, err := os.Open(file)
+		if err != nil {
+			return errAudioFormat
+		}
+		total, sizeErr := declaredExportSize(f, QualityFLAC)
+		_ = f.Close()
+		if sizeErr != nil || total <= 0 {
+			return errAudioFormat
+		}
+		rate, _ := strconv.Atoi(s.Rate)
+		bits, _ := strconv.Atoi(s.Bits)
+		_, err = inspectAudioIntegrity(ctx, audioTools{t.dir}, file, audioInspectionExpectation{
+			stage: "conversion_output", codec: QualityFLAC, sampleRate: rate, bitDepth: bits,
+			channels: s.Channels, declaredMediaSamples: total, decode: true,
+		})
+		return err
+	}
 	return t.validatePayload(ctx, file, s.Channels)
 }
-func (t audioExport) convert(ctx context.Context, src, dst string) error {
-	src, err := filepath.Abs(src)
-	if err != nil {
-		return err
+
+func parseHashOutput(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		value, ok := strings.CutPrefix(line, "SHA256=")
+		if !ok || len(value) != 64 {
+			continue
+		}
+		for _, character := range value {
+			if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F')) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return strings.ToLower(value), true
+		}
 	}
-	dst, err = filepath.Abs(dst)
-	if err != nil {
-		return err
-	}
-	source, err := t.probe(ctx, src)
+	return "", false
+}
+
+func (t audioExport) conversionFailure(ctx context.Context, src string) error {
+	err := validateMediaOutputWithTools(ctx, src, "conversion_source", audioTools{t.dir})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil || source.Codec != QualityALAC {
-		return errAudioSource
+	if diagnostic := audioIntegrityDiagnosticFrom(err); diagnostic != nil {
+		return err
 	}
-	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file", "-f", "mov", "-i", src, "-map", "0:a:0", "-map", "0:v?", "-map_metadata", "0", "-c:v", "copy"}
+	return errAudioConvert
+}
+
+func (t audioExport) convert(ctx context.Context, src, dst string) error {
+	_, err := t.convertWithProof(ctx, src, dst)
+	return err
+}
+
+func (t audioExport) convertWithProof(ctx context.Context, src, dst string) (audioConversionProof, error) {
+	src, err := filepath.Abs(src)
+	if err != nil {
+		return audioConversionProof{}, err
+	}
+	dst, err = filepath.Abs(dst)
+	if err != nil {
+		return audioConversionProof{}, err
+	}
+	source, err := t.probe(ctx, src)
+	if ctx.Err() != nil {
+		return audioConversionProof{}, ctx.Err()
+	}
+	if err != nil || source.Codec != QualityALAC {
+		return audioConversionProof{}, errAudioSource
+	}
+	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-y", "-protocol_whitelist", "file", "-f", "mov", "-i", src, "-map", "0:a:0", "-map", "0:v?", "-map_metadata", "0", "-c:v", "copy"}
+	var proof audioConversionProof
 	switch t.format {
 	case QualityFLAC:
 		if bits, _ := strconv.Atoi(source.Bits); bits < 4 || bits > 32 {
-			return errAudioSource
+			return proof, errAudioSource
 		}
-		args = append(args, "-c:a", "flac", "-bits_per_raw_sample", source.Bits)
+		timeline, err := inspectALACTimeline(ctx, audioTools{t.dir}, src, "conversion_source")
+		if err != nil {
+			if ctx.Err() != nil {
+				return proof, ctx.Err()
+			}
+			if audioIntegrityDiagnosticFrom(err) != nil {
+				return proof, err
+			}
+			return proof, errAudioSource
+		}
+		args = append(args, "-c:a", "flac", "-bits_per_raw_sample", source.Bits, "-f", QualityFLAC, dst,
+			"-map", "0:a:0", "-c:a", "pcm_s32le", "-f", "hash", "-hash", "sha256", "pipe:1")
+		cmd := t.command(ctx, "ffmpeg.exe", args...)
+		var stdout boundedAudioBuffer
+		stdout.limit = 4096
+		var stderr boundedAudioBuffer
+		stderr.limit = 64 << 10
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return proof, ctx.Err()
+			}
+			return proof, t.conversionFailure(ctx, src)
+		}
+		hash, ok := parseHashOutput(stdout.buf.String())
+		if !ok || timeline.expectedSamples <= 0 {
+			return proof, errAudioConvert
+		}
+		out, err := t.probe(ctx, dst)
+		if err != nil {
+			return proof, err
+		}
+		if out.Codec != QualityFLAC || out.Rate != source.Rate || out.Bits != source.Bits || out.Channels != source.Channels {
+			return proof, errAudioFormat
+		}
+		f, err := os.Open(dst)
+		if err != nil {
+			return proof, errAudioFormat
+		}
+		declared, err := declaredExportSize(f, QualityFLAC)
+		_ = f.Close()
+		if err != nil || declared != timeline.expectedSamples {
+			return proof, newAudioIntegrityError(audioIntegrityDiagnostic{
+				Codec: QualityFLAC, SampleRate: parsePositiveInt(out.Rate), BitDepth: parsePositiveInt(out.Bits),
+				Channels: out.Channels, ExpectedSamples: timeline.expectedSamples, DecodedSamples: declared,
+				ValidationStage: "conversion_output", ValidationError: "sample_timeline_mismatch",
+			})
+		}
+		return audioConversionProof{
+			format: QualityFLAC, expectedSamples: timeline.expectedSamples, pcmHash: hash,
+			rate: source.Rate, bits: source.Bits, channels: source.Channels,
+		}, nil
 	case QualityMP3:
 		args = append(args, "-c:a", "libmp3lame", "-b:a", "320k")
 		rate, _ := strconv.Atoi(source.Rate)
@@ -140,22 +284,85 @@ func (t audioExport) convert(ctx context.Context, src, dst string) error {
 		if source.Channels > 2 {
 			args = append(args, "-ac", "2")
 		}
-	default:
-		return errors.New("unsupported audio export")
-	}
-	args = append(args, "-f", t.format, dst)
-	if err := t.command(ctx, "ffmpeg.exe", args...).Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		args = append(args, "-f", t.format, dst)
+		if err := t.command(ctx, "ffmpeg.exe", args...).Run(); err != nil {
+			if ctx.Err() != nil {
+				return proof, ctx.Err()
+			}
+			return proof, t.conversionFailure(ctx, src)
 		}
-		return errAudioConvert
+	default:
+		return proof, errors.New("unsupported audio export")
 	}
 	out, err := t.probe(ctx, dst)
 	if err != nil {
-		return err
+		return proof, err
 	}
 	if out.Codec != t.format || (t.format == QualityFLAC && (out.Rate != source.Rate || out.Bits != source.Bits || out.Channels != source.Channels)) || (t.format == QualityMP3 && out.BitRate != "320000") {
+		return proof, errAudioFormat
+	}
+	if t.format == QualityMP3 {
+		return audioConversionProof{format: QualityMP3}, nil
+	}
+	return proof, nil
+}
+
+func (t audioExport) validateConverted(ctx context.Context, file string, proof audioConversionProof) error {
+	if proof.format != QualityFLAC || proof.pcmHash == "" {
+		return t.validate(ctx, file)
+	}
+	s, err := t.probe(ctx, file)
+	if err != nil {
+		return err
+	}
+	if s.Codec != QualityFLAC || s.Rate != proof.rate || s.Bits != proof.bits || s.Channels != proof.channels {
 		return errAudioFormat
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return errAudioFormat
+	}
+	declared, sizeErr := declaredExportSize(f, QualityFLAC)
+	_ = f.Close()
+	if sizeErr != nil || declared != proof.expectedSamples {
+		return newAudioIntegrityError(audioIntegrityDiagnostic{
+			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
+			ExpectedSamples: proof.expectedSamples, DecodedSamples: declared,
+			ValidationStage: "conversion_output", ValidationError: "sample_timeline_mismatch",
+		})
+	}
+	digest, bytes, err := decodePCMDigest(ctx, audioTools{t.dir}, file, QualityFLAC, s.Channels)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		_, inspectionErr := inspectAudioIntegrity(ctx, audioTools{t.dir}, file, audioInspectionExpectation{
+			stage: "conversion_output", codec: QualityFLAC, sampleRate: parsePositiveInt(s.Rate),
+			bitDepth: parsePositiveInt(s.Bits), channels: s.Channels,
+			declaredMediaSamples: proof.expectedSamples, decode: true,
+		})
+		if audioIntegrityDiagnosticFrom(inspectionErr) != nil {
+			return inspectionErr
+		}
+		return newAudioIntegrityError(audioIntegrityDiagnostic{
+			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
+			ExpectedSamples: proof.expectedSamples, ValidationStage: "conversion_output", ValidationError: "flac_decode_failed", InvalidFrameCount: 1,
+		})
+	}
+	decoded := pcmSamples(bytes, s.Channels)
+	if decoded != proof.expectedSamples {
+		return newAudioIntegrityError(audioIntegrityDiagnostic{
+			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
+			ExpectedSamples: proof.expectedSamples, DecodedSamples: decoded,
+			ValidationStage: "conversion_output", ValidationError: "decoded_sample_count_mismatch",
+		})
+	}
+	if digest != proof.pcmHash {
+		return newAudioIntegrityError(audioIntegrityDiagnostic{
+			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
+			ExpectedSamples: proof.expectedSamples, DecodedSamples: decoded,
+			ValidationStage: "conversion_output", ValidationError: "pcm_mismatch",
+		})
 	}
 	return nil
 }

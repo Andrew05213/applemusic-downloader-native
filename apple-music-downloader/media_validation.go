@@ -10,6 +10,22 @@ import (
 	"github.com/Andrew05213/applemusic_downloader/internal/mp4audio"
 )
 
+func validateMediaContainerPath(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() < 4096 {
+		return errors.New("downloaded media is empty or corrupted")
+	}
+	return validateMediaContainer(file, info.Size())
+}
+
 // Validate box boundaries without loading media payloads. This is a container
 // check, not a claim that every codec sample has been decoded successfully.
 func validateMediaContainer(file *os.File, length int64) (err error) {

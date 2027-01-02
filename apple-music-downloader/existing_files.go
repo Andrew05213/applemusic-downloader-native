@@ -39,7 +39,9 @@ func prepareMediaOutput(finalPath string, policy ExistingPolicy) (mediaOutput, e
 }
 
 func prepareMediaOutputContext(ctx context.Context, finalPath string, policy ExistingPolicy) (mediaOutput, error) {
-	return prepareValidatedOutputContext(ctx, finalPath, policy, validateMediaOutput)
+	return prepareValidatedOutputContext(ctx, finalPath, policy, func(path string) error {
+		return validateMediaOutputContext(ctx, path, "publish")
+	})
 }
 
 // prepareSidecarOutput gives persistent cover and lyric files the same
@@ -62,7 +64,13 @@ func prepareValidatedOutputContext(ctx context.Context, finalPath string, policy
 		return mediaOutput{}, err
 	}
 
-	skip, err := existingFileDecisionWithValidator(policy, finalPath, validate)
+	existingValidate := validate
+	if existingValidate != nil {
+		existingValidate = func(path string) error {
+			return withAudioIntegrityStage(validate(path), "existing_file")
+		}
+	}
+	skip, err := existingFileDecisionWithValidator(policy, finalPath, existingValidate)
 	if err != nil {
 		return mediaOutput{}, err
 	}
@@ -151,19 +159,7 @@ func (output *mediaOutput) Cleanup() {
 }
 
 func validateMediaOutput(path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("inspect downloaded media: %w", err)
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return fmt.Errorf("inspect downloaded media: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Size() < 4096 {
-		return errors.New("downloaded media is empty or corrupted")
-	}
-	return validateMediaContainer(file, info.Size())
+	return validateMediaOutputContext(context.Background(), path, "publish")
 }
 
 func validateSidecarOutput(path string) error {

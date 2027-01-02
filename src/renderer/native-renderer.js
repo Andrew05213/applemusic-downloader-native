@@ -724,6 +724,7 @@
       return downloadFailure({...value,firstErrorCode:''})+' 首次失败：'+downloadFailure({errorCode:value.firstErrorCode});
     }
     const code=value.errorCode||'',message=String(value.errorMessage||'');
+    if(code==='validation_failed'&&/^音频完整性校验失败/.test(message))return message.slice(0,200);
     if(downloadFailures[code])return downloadFailures[code];
     const stage={metadata:'目录解析',manifest:'媒体地址解析',media:'媒体传输'}[code.split('_')[0]]||'下载';
     if(/_timeout_transient$/.test(code))return stage+'超时。请检查网络或本机服务后重试。';

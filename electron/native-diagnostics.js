@@ -113,6 +113,19 @@ function safeDownloadReason(code) {
   if (typeof code === 'string' && /^(metadata|manifest|media)_(timeout_|dns_|connection_)?transient$/.test(code)) return code;
   return 'unknown';
 }
+const audioIntegrityErrors = new Set(['integrity_failed','probe_failed','unsupported_codec','metadata_mismatch','alac_decode_failed','flac_decode_failed','decoded_sample_count_mismatch','invalid_timestamps','truncated_audio','sample_timeline_mismatch','sample_table_mismatch','pcm_mismatch']);
+const audioIntegrityStages = new Set(['download','publish','existing_file','conversion_source','conversion_output']);
+function safeAudioIntegrity(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const result = {};
+  if (input.codec === 'alac' || input.codec === 'flac') result.codec = input.codec;
+  for (const [key, min, max] of [['sampleRate',0,1536000],['bitDepth',0,64],['channels',0,64],['expectedSamples',0,Number.MAX_SAFE_INTEGER],['decodedSamples',0,Number.MAX_SAFE_INTEGER],['invalidFrameCount',0,1000000000],['firstInvalidFrame',0,1000000000],['firstInvalidTimeMs',0,604800000]]) {
+    if (Number.isSafeInteger(input[key]) && input[key] >= min && input[key] <= max) result[key] = input[key];
+  }
+  result.validationError = audioIntegrityErrors.has(input.validationError) ? input.validationError : 'integrity_failed';
+  if (audioIntegrityStages.has(input.validationStage)) result.validationStage = input.validationStage;
+  return result;
+}
 downloadReasons.add('retry_item_not_observed');
 downloadReasons.add('retry_source_missing');
 for(const code of ['manifest_lookup_rejected','manifest_lookup_failed','manifest_read_failed','manifest_too_large'])downloadReasons.add(code);
@@ -145,8 +158,10 @@ function safeDownloadTasks(input) {
       const reason=safeDownloadReason(item.errorCode);
       reasons[reason]=(reasons[reason]||0)+1;
       affected++;
+      const integrity = safeAudioIntegrity(item.audioIntegrity);
       if (items.length<64) items.push({position,status:item.status,reason,
-        ...(item.firstErrorCode ? {firstReason:safeDownloadReason(item.firstErrorCode)} : {})});
+        ...(item.firstErrorCode ? {firstReason:safeDownloadReason(item.firstErrorCode)} : {}),
+        ...(integrity ? {audioIntegrity:integrity} : {})});
     }
     return {status:downloadStates.has(job?.status)?job.status:'unknown',...counts,...(job?.errorCode?{reason:safeDownloadReason(job.errorCode)}:{}),reasons,items,omittedItems:affected-items.length,...(timed?{trackTimings,omittedTimings:timed-trackTimings.length}:{})};
   })};

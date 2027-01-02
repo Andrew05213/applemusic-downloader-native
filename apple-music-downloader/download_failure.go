@@ -23,6 +23,9 @@ func (e *downloadStageError) Error() string { return e.code + ": " + e.message }
 // downloadItemDiagnostic deliberately publishes only a fixed stage and outcome.
 // URLs, response bodies, subprocess output and credentials never enter items.
 func downloadItemDiagnostic(stage string, err error) (string, string) {
+	if diagnostic := audioIntegrityDiagnosticFrom(err); diagnostic != nil {
+		return "validation_failed", formatAudioIntegrityMessage(*diagnostic)
+	}
 	var safe *downloadStageError
 	if errors.As(err, &safe) {
 		return safe.code, safe.message

@@ -1007,7 +1007,7 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 			status = JobItemStatusInterrupted
 		}
 		transfer.Complete(ctx, string(status))
-		item := JobItemInput{SourceID: itemSourceID, Name: name, Status: status, Timing: meter.Snapshot()}
+		item := JobItemInput{SourceID: itemSourceID, Name: name, Status: status, Timing: meter.Snapshot(), AudioIntegrity: audioIntegrityDiagnosticFrom(failureErr)}
 		if status == JobItemStatusFailed || status == JobItemStatusInterrupted {
 			item.ErrorCode, item.ErrorMessage = downloadItemDiagnostic(stage, failureErr)
 		} else if status == JobItemStatusUnavailable {
@@ -1155,7 +1155,7 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 	fmt.Println(songName)
 	export, converting := ctx.Value(audioExportKey{}).(audioExport)
 	extension := ".m4a"
-	validate := validateMediaOutput
+	validate := func(file string) error { return validateMediaOutputContext(ctx, file, "publish") }
 	if converting {
 		extension = "." + export.format
 		validate = func(file string) error { return export.validate(ctx, file) }
@@ -1283,9 +1283,9 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 			return
 		}
 	}
-	// Validate the temporary output before any tagger observes it.  Cleanup is
-	// limited to this known temporary file, never the user's destination.
-	if err := validateMediaOutput(workPath); err != nil {
+	// Validate the temporary container before any tagger observes it. Full
+	// codec integrity is checked once at Commit/publish, or at conversion.
+	if err := validateMediaContainerPath(workPath); err != nil {
 		stage = "validation"
 		failureErr = err
 		fmt.Println("Downloaded file is empty or corrupted")
@@ -1328,9 +1328,14 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 	if converting {
 		stage = "conversion"
 		transfer.Phase(ctx, "processing")
-		if failureErr = export.convert(ctx, workPath, output.WorkPath); failureErr != nil {
+		proof, convertErr := export.convertWithProof(ctx, workPath, output.WorkPath)
+		failureErr = convertErr
+		if failureErr != nil {
 			counter.Error++
 			return failureErr
+		}
+		output.validate = func(file string) error {
+			return export.validateConverted(ctx, file, proof)
 		}
 	}
 	transfer.Phase(ctx, "publish")

@@ -96,7 +96,9 @@ func TestNativeTagsPreserveCompleteTimeline(t *testing.T) {
 		if err := writeNativeMediaTags(context.Background(), file, &mp4tag.MP4Tags{Title: "完整音频", Artist: "Test Artist"}, ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := validateMediaOutput(file); err != nil {
+		// These fixtures exercise container/description rewriting with synthetic
+		// samples, so only the structural validator applies.
+		if err := validateMediaContainerPath(file); err != nil {
 			t.Fatal(err)
 		}
 		after, err := os.ReadFile(file)
@@ -160,7 +162,8 @@ func TestFinalizedALACTagsLocalFixture(t *testing.T) {
 	if err := writeNativeMediaTags(context.Background(), output, &mp4tag.MP4Tags{Title: "Ordinary (Wedding Version)"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateMediaOutput(output); err != nil {
+	tools := audioTestTools(t)
+	if err := validateMediaOutputWithTools(context.Background(), output, "publish", tools); err != nil {
 		t.Fatal(err)
 	}
 	tagged, err := os.ReadFile(output)

@@ -675,16 +675,24 @@ func existingFileDecisionWithValidator(policy ExistingPolicy, path string, valid
 		return false, statErr
 	}
 	valid := info.Mode().IsRegular()
+	var validationErr error
 	if valid && validate != nil {
-		valid = validate(path) == nil
+		validationErr = validate(path)
+		valid = validationErr == nil
 	}
 	if !valid {
 		switch policy {
 		case ExistingPolicyOverwrite:
 			return false, nil
 		case ExistingPolicyFail:
+			if validationErr != nil {
+				return false, fmt.Errorf("%w: existing file is invalid: %w", errExistingOutputPolicy, validationErr)
+			}
 			return false, fmt.Errorf("%w: existing file is invalid: %s", errExistingOutputPolicy, path)
 		default:
+			if validationErr != nil {
+				return false, fmt.Errorf("%w: existing file is invalid; choose overwrite explicitly: %w", errExistingOutputPolicy, validationErr)
+			}
 			return false, fmt.Errorf("%w: existing file is invalid; choose overwrite explicitly: %s", errExistingOutputPolicy, path)
 		}
 	}

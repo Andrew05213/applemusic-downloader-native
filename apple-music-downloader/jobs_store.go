@@ -376,6 +376,15 @@ func (s *JobStore) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	var audioIntegrityColumn int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('job_items') WHERE name='audio_integrity'`).Scan(&audioIntegrityColumn); err != nil {
+		return err
+	}
+	if audioIntegrityColumn == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE job_items ADD COLUMN audio_integrity TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	if err := s.ensureJobDeletedAtColumn(ctx); err != nil {
 		return err
 	}
@@ -1044,6 +1053,7 @@ func (s *JobStore) retry(ctx context.Context, id string, expectedAttempt *int) (
 				items[index].ErrorCode = ""
 				items[index].Timing = nil
 				items[index].ErrorMessage = ""
+				items[index].AudioIntegrity = nil
 				items[index].UpdatedAt = now
 				retriedItems = append(retriedItems, items[index])
 			}
@@ -1053,7 +1063,7 @@ func (s *JobStore) retry(ctx context.Context, id string, expectedAttempt *int) (
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE job_items SET
 			first_error_code = CASE WHEN first_error_code='' THEN error_code ELSE first_error_code END,
-			status = ?, attempt = attempt + 1, error_code = '', error_message = '', timing = '', updated_at = ?
+			status = ?, attempt = attempt + 1, error_code = '', error_message = '', timing = '', audio_integrity = '', updated_at = ?
 			WHERE job_id = ? AND status IN (?, ?)`, JobItemStatusQueued, unixNano(now), id, JobItemStatusFailed, JobItemStatusInterrupted); err != nil {
 			return Job{}, err
 		}
@@ -1860,26 +1870,27 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
 			return JobItem{}, err
 		}
 		item := JobItem{
-			ID:           id,
-			Timing:       input.Timing,
-			JobID:        jobID,
-			SourceID:     input.SourceID,
-			Name:         input.Name,
-			Status:       input.Status,
-			Attempt:      max(1, input.Attempt),
-			ErrorCode:    input.ErrorCode,
-			ErrorMessage: input.ErrorMessage,
-			RelativePath: input.RelativePath,
-			CreatedAt:    now,
-			UpdatedAt:    now,
+			ID:             id,
+			Timing:         input.Timing,
+			AudioIntegrity: input.AudioIntegrity,
+			JobID:          jobID,
+			SourceID:       input.SourceID,
+			Name:           input.Name,
+			Status:         input.Status,
+			Attempt:        max(1, input.Attempt),
+			ErrorCode:      input.ErrorCode,
+			ErrorMessage:   input.ErrorMessage,
+			RelativePath:   input.RelativePath,
+			CreatedAt:      now,
+			UpdatedAt:      now,
 		}
 		if item.Status == JobItemStatusFailed {
 			item.FirstErrorCode = item.ErrorCode
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO job_items(
-			id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			item.ID, item.JobID, item.SourceID, item.Name, item.Status, item.Attempt, item.ErrorCode, item.ErrorMessage, item.RelativePath, unixNano(item.CreatedAt), unixNano(item.UpdatedAt), encodeTiming(item), item.FirstErrorCode); err != nil {
+			id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code, audio_integrity
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			item.ID, item.JobID, item.SourceID, item.Name, item.Status, item.Attempt, item.ErrorCode, item.ErrorMessage, item.RelativePath, unixNano(item.CreatedAt), unixNano(item.UpdatedAt), encodeTiming(item), item.FirstErrorCode, encodeAudioIntegrity(item)); err != nil {
 			return JobItem{}, err
 		}
 		return item, nil
@@ -1895,6 +1906,7 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
 	}
 	existing.Name = input.Name
 	existing.Timing = input.Timing
+	existing.AudioIntegrity = input.AudioIntegrity
 	existing.Status = input.Status
 	if existing.FirstErrorCode == "" && input.Status == JobItemStatusFailed {
 		existing.FirstErrorCode = input.ErrorCode
@@ -1905,8 +1917,8 @@ func upsertJobItemTx(ctx context.Context, tx *sql.Tx, jobID string, input JobIte
 	existing.UpdatedAt = now
 	existing.Attempt = max(existing.Attempt, input.Attempt)
 	if _, err := tx.ExecContext(ctx, `UPDATE job_items SET
-		name = ?, status = ?, error_code = ?, error_message = ?, relative_path = ?, updated_at = ?, attempt = ?, timing = ?, first_error_code = ? WHERE id = ?`,
-		existing.Name, existing.Status, existing.ErrorCode, existing.ErrorMessage, existing.RelativePath, unixNano(existing.UpdatedAt), existing.Attempt, encodeTiming(existing), existing.FirstErrorCode, existing.ID); err != nil {
+		name = ?, status = ?, error_code = ?, error_message = ?, relative_path = ?, updated_at = ?, attempt = ?, timing = ?, first_error_code = ?, audio_integrity = ? WHERE id = ?`,
+		existing.Name, existing.Status, existing.ErrorCode, existing.ErrorMessage, existing.RelativePath, unixNano(existing.UpdatedAt), existing.Attempt, encodeTiming(existing), existing.FirstErrorCode, encodeAudioIntegrity(existing), existing.ID); err != nil {
 		return JobItem{}, err
 	}
 	return existing, nil
@@ -1983,6 +1995,7 @@ func normalizeJobItemInput(input JobItemInput) (JobItemInput, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	input.ErrorCode = strings.TrimSpace(redactJobText(input.ErrorCode))
 	input.ErrorMessage = strings.TrimSpace(redactJobText(input.ErrorMessage))
+	input.AudioIntegrity = sanitizeAudioIntegrity(input.AudioIntegrity)
 	input.RelativePath = strings.TrimSpace(input.RelativePath)
 	if input.RelativePath != "" {
 		if err := validateRelativePath(input.RelativePath); err != nil {
@@ -1995,13 +2008,22 @@ func normalizeJobItemInput(input JobItemInput) (JobItemInput, error) {
 
 const jobSelect = `SELECT id, url, quality, existing_policy, status, attempt, total, succeeded, failed, skipped, unavailable, error_code, error_message, created_at, updated_at, started_at, finished_at, title, output_directory FROM jobs`
 
-const jobItemSelect = `SELECT id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code FROM job_items`
+const jobItemSelect = `SELECT id, job_id, source_id, name, status, attempt, error_code, error_message, relative_path, created_at, updated_at, timing, first_error_code, audio_integrity FROM job_items`
 
 func encodeTiming(item JobItem) string {
 	if item.Timing == nil {
 		return ""
 	}
 	payload, _ := json.Marshal(item.Timing)
+	return string(payload)
+}
+
+func encodeAudioIntegrity(item JobItem) string {
+	diagnostic := sanitizeAudioIntegrity(item.AudioIntegrity)
+	if diagnostic == nil {
+		return ""
+	}
+	payload, _ := json.Marshal(diagnostic)
 	return string(payload)
 }
 
@@ -2040,18 +2062,26 @@ func scanJob(scanner rowScanner, extra ...any) (Job, error) {
 
 func scanJobItem(scanner rowScanner) (JobItem, error) {
 	var item JobItem
-	var timing string
+	var timing, integrity string
 	var status string
 	var createdAt, updatedAt int64
 	if err := scanner.Scan(
 		&item.ID, &item.JobID, &item.SourceID, &item.Name, &status, &item.Attempt,
-		&item.ErrorCode, &item.ErrorMessage, &item.RelativePath, &createdAt, &updatedAt, &timing, &item.FirstErrorCode,
+		&item.ErrorCode, &item.ErrorMessage, &item.RelativePath, &createdAt, &updatedAt, &timing, &item.FirstErrorCode, &integrity,
 	); err != nil {
 		return JobItem{}, err
 	}
 	if timing != "" {
 		if err := json.Unmarshal([]byte(timing), &item.Timing); err != nil {
 			item.Timing = nil
+		}
+	}
+	if integrity != "" {
+		var diagnostic audioIntegrityDiagnostic
+		if err := json.Unmarshal([]byte(integrity), &diagnostic); err != nil {
+			item.AudioIntegrity = nil
+		} else {
+			item.AudioIntegrity = sanitizeAudioIntegrity(&diagnostic)
 		}
 	}
 	item.Status = JobItemStatus(status)

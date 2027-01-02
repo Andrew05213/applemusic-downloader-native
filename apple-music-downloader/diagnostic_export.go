@@ -25,11 +25,12 @@ type diagnosticJob struct {
 	OmittedTimings int              `json:"omittedTimings,omitempty"`
 }
 type diagnosticItem struct {
-	Position       int                   `json:"position"`
-	Status         JobItemStatus         `json:"status,omitempty"`
-	ErrorCode      string                `json:"errorCode,omitempty"`
-	FirstErrorCode string                `json:"firstErrorCode,omitempty"`
-	Timing         *transfer.TrackTiming `json:"timing,omitempty"`
+	Position       int                       `json:"position"`
+	Status         JobItemStatus             `json:"status,omitempty"`
+	ErrorCode      string                    `json:"errorCode,omitempty"`
+	FirstErrorCode string                    `json:"firstErrorCode,omitempty"`
+	Timing         *transfer.TrackTiming     `json:"timing,omitempty"`
+	AudioIntegrity *audioIntegrityDiagnostic `json:"audioIntegrity,omitempty"`
 }
 
 var diagnosticKey = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
@@ -76,7 +77,7 @@ func (s *JobStore) diagnosticJobs(ctx context.Context) ([]diagnosticJob, error) 
 }
 
 func (j *diagnosticJob) collect(ctx context.Context, tx *sql.Tx, timingLimit int) error {
-	rows, err := tx.QueryContext(ctx, `SELECT status,error_code,first_error_code,timing FROM job_items WHERE job_id=? ORDER BY created_at,id`, j.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT status,error_code,first_error_code,timing,audio_integrity FROM job_items WHERE job_id=? ORDER BY created_at,id`, j.ID)
 	if err != nil {
 		return err
 	}
@@ -85,8 +86,8 @@ func (j *diagnosticJob) collect(ctx context.Context, tx *sql.Tx, timingLimit int
 	details, timed := 0, 0
 	for pos := 1; rows.Next(); pos++ {
 		var status JobItemStatus
-		var code, first, timing string
-		if err := rows.Scan(&status, &code, &first, &timing); err != nil {
+		var code, first, timing, integrity string
+		if err := rows.Scan(&status, &code, &first, &timing, &integrity); err != nil {
 			return err
 		}
 		item := diagnosticItem{Position: pos}
@@ -110,7 +111,13 @@ func (j *diagnosticJob) collect(ctx context.Context, tx *sql.Tx, timingLimit int
 				timed++
 			}
 		}
-		if item.Status != "" || item.Timing != nil {
+		if item.Status != "" && integrity != "" && len(integrity) <= 2048 {
+			var diagnostic audioIntegrityDiagnostic
+			if json.Unmarshal([]byte(integrity), &diagnostic) == nil {
+				item.AudioIntegrity = sanitizeAudioIntegrity(&diagnostic)
+			}
+		}
+		if item.Status != "" || item.Timing != nil || item.AudioIntegrity != nil {
 			j.Items = append(j.Items, item)
 		}
 	}

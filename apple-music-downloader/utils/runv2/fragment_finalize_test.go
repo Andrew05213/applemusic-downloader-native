@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/Andrew05213/applemusic_downloader/internal/transfer"
@@ -203,6 +206,100 @@ func TestDownloadNormalizesEveryFragmentAndFinalizesHeader(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSyntheticALACFragmentRoundTripPreservesEveryPacket(t *testing.T) {
+	tools, err := filepath.Abs(filepath.Join("..", "..", "..", "electron", "bin", "audio-tools"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ffmpeg := filepath.Join(tools, "ffmpeg.exe")
+	ffprobe := filepath.Join(tools, "ffprobe.exe")
+	for _, path := range []string{ffmpeg, ffprobe} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			t.Skip("bundled Windows audio tools are not staged")
+		}
+	}
+	directory := t.TempDir()
+	input := filepath.Join(directory, "fragmented.m4a")
+	cmd := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.3", "-ac", "2", "-c:a", "alac", "-sample_fmt", "s32p", "-movflags", "frag_keyframe+empty_moov+default_base_moof", input)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate fragmented ALAC: %v: %s", err, output)
+	}
+	raw, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bytes.NewReader(raw)
+	_, offset, err := ReadInitSegment(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var segments []*m3u8.MediaSegment
+	for {
+		fragment, next, err := ReadNextFragment(reader, offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offset = next
+		if fragment == nil {
+			break
+		}
+		segments = append(segments, &m3u8.MediaSegment{URI: "synthetic"})
+	}
+	if len(segments) == 0 {
+		t.Fatal("fixture has no ALAC fragments")
+	}
+	output := filepath.Join(directory, "finalized.m4a")
+	if err := downloadAndDecryptFileContext(context.Background(), &bytes.Buffer{}, bytes.NewReader(raw), output, "synthetic", segments, int64(len(raw)), structs.ConfigSet{MaxMemoryLimit: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := alacPacketBytes(t, ffprobe, output); !bytes.Equal(got, alacPacketBytes(t, ffprobe, input)) {
+		t.Fatal("fragment remux changed encoded ALAC packets")
+	}
+	decode := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-i", output, "-map", "0:a:0", "-f", "null", "-")
+	if decoded, err := decode.CombinedOutput(); err != nil {
+		t.Fatalf("finalized ALAC did not decode cleanly: %v: %s", err, decoded)
+	}
+	if current, err := os.ReadFile(input); err != nil || !bytes.Equal(current, raw) {
+		t.Fatal("source fragment fixture changed")
+	}
+}
+
+func alacPacketBytes(t *testing.T, ffprobe, path string) []byte {
+	t.Helper()
+	cmd := exec.Command(ffprobe, "-v", "error", "-select_streams", "a:0", "-show_packets", "-show_entries", "packet=pos,size", "-of", "json", path)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("probe packets: %v", err)
+	}
+	var document struct {
+		Packets []struct {
+			Pos  string `json:"pos"`
+			Size string `json:"size"`
+		} `json:"packets"`
+	}
+	if err := json.Unmarshal(out, &document); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var joined []byte
+	for _, packet := range document.Packets {
+		pos, errPos := strconv.ParseInt(packet.Pos, 10, 64)
+		size, errSize := strconv.ParseInt(packet.Size, 10, 64)
+		if errPos != nil || errSize != nil || pos < 0 || size <= 0 || pos+size > int64(len(raw)) {
+			t.Fatalf("invalid packet range %q/%q", packet.Pos, packet.Size)
+		}
+		joined = append(joined, raw[pos:pos+size]...)
+	}
+	if len(joined) == 0 {
+		t.Fatal("fixture has no encoded packet bytes")
+	}
+	return joined
 }
 
 // Opt-in local acceptance test. The user fixture is an ALREADY DECRYPTED old
