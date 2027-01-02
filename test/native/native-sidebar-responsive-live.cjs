@@ -26,7 +26,7 @@ async function main(){
     if(p==='/api/v1/catalog/library')return {groups:[]};
     if(p==='/api/v1/jobs')return {jobs:[{id:'fixture',title:'Fixture Album',url:album.url,status:'running',total:3,succeeded:1,failed:0,skipped:0,unavailable:0}]};
     if(p==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{alac:{available:true}}};
-    if(p==='/api/v1/settings/download')return {settings:{downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}'}};
+    if(p==='/api/v1/settings/download')return {settings:{downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}',audioIntegrityPolicy:'compatible'}};
     if(p==='/api/v1/settings/download-concurrency')return {downloadConcurrency:3};
     if(p==='/api/native/state')return {runtime:{phase:'ready'},downloadDirectory:'synthetic only'};
     throw Error('fixture_route_unhandled: '+p);

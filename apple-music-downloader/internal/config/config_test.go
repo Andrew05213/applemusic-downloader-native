@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,5 +134,33 @@ func TestDownloadConcurrencyRejectsValuesOutsideOneToEight(t *testing.T) {
 		if err == nil {
 			t.Fatalf("value %q was accepted", value)
 		}
+	}
+}
+
+func TestAudioIntegrityPolicyDefaultsAndHonorsPreferenceSnapshot(t *testing.T) {
+	loaded, _, err := Load(LoadOptions{WorkDir: t.TempDir(), Env: map[string]string{}})
+	if err != nil || loaded.AudioIntegrityPolicy != AudioIntegrityCompatible {
+		t.Fatalf("default audio integrity policy = %q, err=%v", loaded.AudioIntegrityPolicy, err)
+	}
+	configPath := filepath.Join(t.TempDir(), "downloader.yaml")
+	if err := os.WriteFile(configPath, []byte("audio-integrity-policy: strict_lossless\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err = Load(LoadOptions{ConfigPath: configPath, Env: map[string]string{}})
+	if err != nil || loaded.AudioIntegrityPolicy != AudioIntegrityStrictLossless {
+		t.Fatalf("YAML audio integrity policy = %q, err=%v", loaded.AudioIntegrityPolicy, err)
+	}
+	p := PreferencesFromConfig(Defaults())
+	p.AudioIntegrityPolicy = AudioIntegrityCompatible
+	raw, _ := json.Marshal(p)
+	loaded, _, err = Load(LoadOptions{WorkDir: t.TempDir(), Env: map[string]string{PreferencesEnvironment: string(raw)}})
+	if err != nil || loaded.AudioIntegrityPolicy != AudioIntegrityCompatible {
+		t.Fatalf("preference snapshot audio integrity policy = %q, err=%v", loaded.AudioIntegrityPolicy, err)
+	}
+	if err := os.WriteFile(configPath, []byte("audio-integrity-policy: invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(LoadOptions{ConfigPath: configPath, Env: map[string]string{}}); err == nil {
+		t.Fatal("invalid audio integrity policy accepted")
 	}
 }

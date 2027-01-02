@@ -174,15 +174,19 @@ test('intermediate Store rejection survives preload and export before Retry with
 test('download diagnostics retain only allowlisted audio integrity fields',()=>{
  const {safeDownloadTasks}=require('../../electron/native-diagnostics');
  const integrity={codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:10000,decodedSamples:9000,invalidFrameCount:2,firstInvalidFrame:3,firstInvalidTimeMs:125000,validationStage:'publish',validationError:'alac_decode_failed',path:'PRIVATE_PATH',token:'PRIVATE_TOKEN'};
- const result=safeDownloadTasks({jobs:[{status:'failed',total:1,failed:1,items:[{position:1,status:'failed',errorCode:'validation_failed',audioIntegrity:integrity}]}]});
- assert.deepEqual(result.jobs[0].items[0].audioIntegrity,{codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:10000,decodedSamples:9000,invalidFrameCount:2,firstInvalidFrame:3,firstInvalidTimeMs:125000,validationError:'alac_decode_failed',validationStage:'publish'});
+ const repair={codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:12417600,decodedSamples:12417600,invalidFrameCount:5,firstInvalidFrame:807,firstInvalidTimeMs:68778,validationStage:'publish',validationError:'',integrityPolicy:'compatible',repairApplied:true,repairType:'alac_escape_end_marker',repairedFrameCount:5,potentiallyAffectedSamples:5,originalDecodedSamples:12397120,finalDecodedSamples:12417600,postRepairValidated:true,path:'PRIVATE_PATH'};
+ const result=safeDownloadTasks({jobs:[{status:'partial',total:2,succeeded:1,failed:1,items:[{position:1,status:'failed',errorCode:'validation_failed',audioIntegrity:integrity},{position:2,status:'succeeded',audioIntegrity:repair}]}]});
+ assert.deepEqual(result.jobs[0].items[0].audioIntegrity,{codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:10000,decodedSamples:9000,invalidFrameCount:2,firstInvalidFrame:3,firstInvalidTimeMs:125000,repairApplied:false,postRepairValidated:false,validationError:'alac_decode_failed',validationStage:'publish'});
+ assert.deepEqual(result.jobs[0].repairs[0],{position:2,status:'succeeded',audioIntegrity:{codec:'alac',sampleRate:48000,bitDepth:24,channels:2,expectedSamples:12417600,decodedSamples:12417600,invalidFrameCount:5,firstInvalidFrame:807,firstInvalidTimeMs:68778,repairedFrameCount:5,potentiallyAffectedSamples:5,originalDecodedSamples:12397120,finalDecodedSamples:12417600,repairApplied:true,postRepairValidated:true,repairType:'alac_escape_end_marker',integrityPolicy:'compatible',validationError:'',validationStage:'publish'}});
  assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
  const unsafe={codec:'PRIVATE_CODEC',sampleRate:-1,bitDepth:999,channels:-1,expectedSamples:-1,decodedSamples:'PRIVATE',invalidFrameCount:-1,firstInvalidFrame:-1,firstInvalidTimeMs:-1,validationStage:'PRIVATE_STAGE',validationError:'PRIVATE_ERROR'};
- assert.deepEqual(safeDownloadTasks({jobs:[{status:'failed',items:[{position:1,status:'failed',errorCode:'validation_failed',audioIntegrity:unsafe}]}]}).jobs[0].items[0].audioIntegrity,{validationError:'integrity_failed'});
+ assert.deepEqual(safeDownloadTasks({jobs:[{status:'failed',items:[{position:1,status:'failed',errorCode:'validation_failed',audioIntegrity:unsafe}]}]}).jobs[0].items[0].audioIntegrity,{repairApplied:false,postRepairValidated:false,validationError:'integrity_failed'});
 });
 
 test('renderer surfaces the bounded audio integrity failure time message',()=>{
  const source=fs.readFileSync(path.resolve(__dirname,'../../src/renderer/native-renderer.js'),'utf8');
  assert.match(source,/code==='validation_failed'&&\/\^音频完整性校验失败\/\.test\(message\)/);
  assert.match(source,/return message\.slice\(0,200\)/);
+ assert.match(source,/已兼容修复 /);
+ assert.match(source,/job-item-note/);
 });

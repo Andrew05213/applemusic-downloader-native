@@ -21,7 +21,8 @@
 .job-transfer:empty,.job-failure:empty{display:none}
 .job-transfer{margin-top:8px;color:#b7c9e6;font-variant-numeric:tabular-nums}
 .job-failure{margin-top:10px;color:#ff9bb0;overflow-wrap:anywhere}
-.job-item-failure{font-size:12px;color:#c8a9b1;line-height:1.5;margin:2px 0 8px;overflow-wrap:anywhere}
+.job-item-failure,.job-item-note{font-size:12px;color:#c8a9b1;line-height:1.5;margin:2px 0 8px;overflow-wrap:anywhere}
+.job-item-note{color:#aaaab4}
 .personal-mixes-heading{font-size:14px;font-weight:600;letter-spacing:0}
 .catalog-grid.personal-mixes{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:max(200px,calc((100% - 80px)/5));gap:20px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:thin;padding:4px;margin:14px -4px 32px;border-radius:12px}
 .personal-mix-card{position:relative;aspect-ratio:3/4;overflow:hidden;border:1px solid #ffffff26;border-radius:12px;isolation:isolate;scroll-snap-align:start;background:#34303d}

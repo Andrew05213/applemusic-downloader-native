@@ -45,19 +45,23 @@ func TestNativeFolderPreferenceRoundTripPreservesLegacyWebContract(t *testing.T)
 				if _, present := fields["folderFormat"]; present {
 					t.Fatal("legacy Web cannot accept the native folder template key")
 				}
+				if _, present := fields["audioIntegrityPolicy"]; present {
+					t.Fatal("legacy Web cannot accept the native audio integrity policy key")
+				}
 			}
 		}
 		return receipt.Settings
 	}
 	initial := call(native, http.MethodGet, nil)
 	initial["folderFormat"] = "{artist} - {album}"
+	initial["audioIntegrityPolicy"] = "strict_lossless"
 	call(native, http.MethodPut, initial)
 
 	webSave := call(web, http.MethodGet, nil)
 	webSave["downloadRegion"] = "cn"
 	call(web, http.MethodPut, webSave)
 	saved := call(native, http.MethodGet, nil)
-	if saved["folderFormat"] != "{artist} - {album}" || saved["downloadRegion"] != "cn" {
+	if saved["folderFormat"] != "{artist} - {album}" || saved["audioIntegrityPolicy"] != "strict_lossless" || saved["downloadRegion"] != "cn" {
 		t.Fatal("Web changed a native-only preference or failed to save its supported field")
 	}
 }

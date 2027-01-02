@@ -115,14 +115,22 @@ function safeDownloadReason(code) {
 }
 const audioIntegrityErrors = new Set(['integrity_failed','probe_failed','unsupported_codec','metadata_mismatch','alac_decode_failed','flac_decode_failed','decoded_sample_count_mismatch','invalid_timestamps','truncated_audio','sample_timeline_mismatch','sample_table_mismatch','pcm_mismatch']);
 const audioIntegrityStages = new Set(['download','publish','existing_file','conversion_source','conversion_output']);
+const audioIntegrityPolicies = new Set(['compatible','strict_lossless']);
+const audioIntegrityRepairTypes = new Set(['alac_escape_end_marker']);
 function safeAudioIntegrity(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
   const result = {};
   if (input.codec === 'alac' || input.codec === 'flac') result.codec = input.codec;
-  for (const [key, min, max] of [['sampleRate',0,1536000],['bitDepth',0,64],['channels',0,64],['expectedSamples',0,Number.MAX_SAFE_INTEGER],['decodedSamples',0,Number.MAX_SAFE_INTEGER],['invalidFrameCount',0,1000000000],['firstInvalidFrame',0,1000000000],['firstInvalidTimeMs',0,604800000]]) {
+  for (const [key, min, max] of [['sampleRate',0,1536000],['bitDepth',0,64],['channels',0,64],['expectedSamples',0,Number.MAX_SAFE_INTEGER],['decodedSamples',0,Number.MAX_SAFE_INTEGER],['invalidFrameCount',0,1000000000],['firstInvalidFrame',0,1000000000],['firstInvalidTimeMs',0,604800000],['repairedFrameCount',0,1000000000],['potentiallyAffectedSamples',0,1000000000],['originalDecodedSamples',0,Number.MAX_SAFE_INTEGER],['finalDecodedSamples',0,Number.MAX_SAFE_INTEGER]]) {
     if (Number.isSafeInteger(input[key]) && input[key] >= min && input[key] <= max) result[key] = input[key];
   }
-  result.validationError = audioIntegrityErrors.has(input.validationError) ? input.validationError : 'integrity_failed';
+  const repairApplied = input.repairApplied === true && input.postRepairValidated === true && audioIntegrityRepairTypes.has(input.repairType) && Number.isSafeInteger(input.repairedFrameCount) && input.repairedFrameCount > 0;
+  result.repairApplied = repairApplied;
+  result.postRepairValidated = repairApplied;
+  if (repairApplied) result.repairType = input.repairType;
+  if (input.integrityPolicy !== undefined && audioIntegrityPolicies.has(input.integrityPolicy)) result.integrityPolicy = input.integrityPolicy;
+  if (input.validationError === '' && repairApplied) result.validationError = '';
+  else result.validationError = audioIntegrityErrors.has(input.validationError) ? input.validationError : 'integrity_failed';
   if (audioIntegrityStages.has(input.validationStage)) result.validationStage = input.validationStage;
   return result;
 }
@@ -132,7 +140,7 @@ for(const code of ['manifest_lookup_rejected','manifest_lookup_failed','manifest
 function safeDownloadTasks(input) {
   if (!Array.isArray(input?.jobs)) return {available:false};
   return {available:true, jobs:input.jobs.slice(0,32).map(job=>{
-    const counts = {}, reasons = {}, items = [];
+    const counts = {}, reasons = {}, items = [], repairs = [];
     for (const key of ['total','succeeded','failed','skipped','unavailable']) {
       if (Number.isSafeInteger(job?.[key]) && job[key]>=0) counts[key]=job[key];
     }
@@ -154,16 +162,20 @@ function safeDownloadTasks(input) {
           ? {transportRequests:timing.transportRequests,...(Number.isSafeInteger(timing.batchRequests) && timing.batchRequests>=0 && timing.batchRequests<=timing.transportRequests ? {batchRequests:timing.batchRequests} : {})} : {};
         if(trackTimings.length<1024) trackTimings.push({position,...Object.fromEntries(keys.map(k=>[k,timing[k]])),...counts,...safeResumeMetrics(timing)});
       }
+      const integrity = safeAudioIntegrity(item.audioIntegrity);
+      if (item?.status==='succeeded' && integrity?.repairApplied) {
+        if (repairs.length<64) repairs.push({position,status:'succeeded',audioIntegrity:integrity});
+        continue;
+      }
       if (!['failed','unavailable','interrupted'].includes(item?.status) && !(item?.status==='skipped' && item.errorCode)) continue;
       const reason=safeDownloadReason(item.errorCode);
       reasons[reason]=(reasons[reason]||0)+1;
       affected++;
-      const integrity = safeAudioIntegrity(item.audioIntegrity);
       if (items.length<64) items.push({position,status:item.status,reason,
         ...(item.firstErrorCode ? {firstReason:safeDownloadReason(item.firstErrorCode)} : {}),
         ...(integrity ? {audioIntegrity:integrity} : {})});
     }
-    return {status:downloadStates.has(job?.status)?job.status:'unknown',...counts,...(job?.errorCode?{reason:safeDownloadReason(job.errorCode)}:{}),reasons,items,omittedItems:affected-items.length,...(timed?{trackTimings,omittedTimings:timed-trackTimings.length}:{})};
+    return {status:downloadStates.has(job?.status)?job.status:'unknown',...counts,...(job?.errorCode?{reason:safeDownloadReason(job.errorCode)}:{}),reasons,items,...(repairs.length?{repairs}: {}),omittedItems:affected-items.length,...(timed?{trackTimings,omittedTimings:timed-trackTimings.length}:{})};
   })};
 }
 function safeLookup(attempts) {

@@ -15,23 +15,33 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	runtimeconfig "github.com/Andrew05213/applemusic_downloader/internal/config"
 )
 
 // audioIntegrityDiagnostic is a deliberately small, credential-free summary
-// of one failed integrity check. It never contains paths, codec payloads or
-// subprocess output.
+// of an integrity decision or a completed compatibility repair. It never
+// contains paths, codec payloads or subprocess output.
 type audioIntegrityDiagnostic struct {
-	Codec              string `json:"codec"`
-	SampleRate         int    `json:"sampleRate"`
-	BitDepth           int    `json:"bitDepth"`
-	Channels           int    `json:"channels"`
-	ExpectedSamples    int64  `json:"expectedSamples"`
-	DecodedSamples     int64  `json:"decodedSamples"`
-	InvalidFrameCount  int    `json:"invalidFrameCount"`
-	FirstInvalidFrame  int    `json:"firstInvalidFrame"`
-	FirstInvalidTimeMs int64  `json:"firstInvalidTimeMs"`
-	ValidationStage    string `json:"validationStage"`
-	ValidationError    string `json:"validationError"`
+	Codec                      string `json:"codec"`
+	SampleRate                 int    `json:"sampleRate"`
+	BitDepth                   int    `json:"bitDepth"`
+	Channels                   int    `json:"channels"`
+	ExpectedSamples            int64  `json:"expectedSamples"`
+	DecodedSamples             int64  `json:"decodedSamples"`
+	InvalidFrameCount          int    `json:"invalidFrameCount"`
+	FirstInvalidFrame          int    `json:"firstInvalidFrame"`
+	FirstInvalidTimeMs         int64  `json:"firstInvalidTimeMs"`
+	ValidationStage            string `json:"validationStage"`
+	ValidationError            string `json:"validationError"`
+	IntegrityPolicy            string `json:"integrityPolicy,omitempty"`
+	RepairApplied              bool   `json:"repairApplied"`
+	RepairType                 string `json:"repairType,omitempty"`
+	RepairedFrameCount         int    `json:"repairedFrameCount,omitempty"`
+	PotentiallyAffectedSamples int    `json:"potentiallyAffectedSamples,omitempty"`
+	OriginalDecodedSamples     int64  `json:"originalDecodedSamples,omitempty"`
+	FinalDecodedSamples        int64  `json:"finalDecodedSamples,omitempty"`
+	PostRepairValidated        bool   `json:"postRepairValidated"`
 }
 
 type audioIntegrityError struct {
@@ -49,7 +59,7 @@ func newAudioIntegrityError(d audioIntegrityDiagnostic) error {
 	if d.ValidationStage == "" {
 		d.ValidationStage = "publish"
 	}
-	if d.ValidationError == "" {
+	if d.ValidationError == "" && !d.RepairApplied {
 		d.ValidationError = "integrity_failed"
 	}
 	return &audioIntegrityError{diagnostic: *sanitizeAudioIntegrity(&d)}
@@ -65,6 +75,24 @@ func withAudioIntegrityStage(err error, stage string) error {
 	return &copy
 }
 
+func withAudioIntegrityPolicy(err error, policy string) error {
+	var integrity *audioIntegrityError
+	if !errors.As(err, &integrity) || integrity == nil {
+		return err
+	}
+	copy := *integrity
+	if policy == runtimeconfig.AudioIntegrityCompatible || policy == runtimeconfig.AudioIntegrityStrictLossless {
+		copy.diagnostic.IntegrityPolicy = policy
+	}
+	if copy.diagnostic.OriginalDecodedSamples == 0 {
+		copy.diagnostic.OriginalDecodedSamples = copy.diagnostic.DecodedSamples
+	}
+	if copy.diagnostic.FinalDecodedSamples == 0 {
+		copy.diagnostic.FinalDecodedSamples = copy.diagnostic.DecodedSamples
+	}
+	return &copy
+}
+
 func audioIntegrityDiagnosticFrom(err error) *audioIntegrityDiagnostic {
 	var integrity *audioIntegrityError
 	if !errors.As(err, &integrity) || integrity == nil {
@@ -72,6 +100,17 @@ func audioIntegrityDiagnosticFrom(err error) *audioIntegrityDiagnostic {
 	}
 	copy := integrity.diagnostic
 	return sanitizeAudioIntegrity(&copy)
+}
+
+func decodeStoredAudioIntegrity(raw string) *audioIntegrityDiagnostic {
+	if raw == "" || len(raw) > 2048 {
+		return nil
+	}
+	var diagnostic audioIntegrityDiagnostic
+	if json.Unmarshal([]byte(raw), &diagnostic) != nil {
+		return nil
+	}
+	return sanitizeAudioIntegrity(&diagnostic)
 }
 
 var audioIntegrityStages = map[string]bool{
@@ -87,6 +126,8 @@ var audioIntegrityCodes = map[string]bool{
 	"sample_table_mismatch": true, "pcm_mismatch": true,
 }
 
+const audioIntegrityRepairEscapeEnd = "alac_escape_end_marker"
+
 func sanitizeAudioIntegrity(in *audioIntegrityDiagnostic) *audioIntegrityDiagnostic {
 	if in == nil {
 		return nil
@@ -96,7 +137,11 @@ func sanitizeAudioIntegrity(in *audioIntegrityDiagnostic) *audioIntegrityDiagnos
 		ExpectedSamples: in.ExpectedSamples, DecodedSamples: in.DecodedSamples,
 		InvalidFrameCount: in.InvalidFrameCount, FirstInvalidFrame: in.FirstInvalidFrame,
 		FirstInvalidTimeMs: in.FirstInvalidTimeMs, ValidationStage: in.ValidationStage,
-		ValidationError: in.ValidationError,
+		ValidationError: in.ValidationError, IntegrityPolicy: in.IntegrityPolicy,
+		RepairApplied: in.RepairApplied, RepairType: in.RepairType,
+		RepairedFrameCount: in.RepairedFrameCount, PotentiallyAffectedSamples: in.PotentiallyAffectedSamples,
+		OriginalDecodedSamples: in.OriginalDecodedSamples, FinalDecodedSamples: in.FinalDecodedSamples,
+		PostRepairValidated: in.PostRepairValidated,
 	}
 	switch strings.ToLower(strings.TrimSpace(in.Codec)) {
 	case "alac", "flac":
@@ -126,10 +171,41 @@ func sanitizeAudioIntegrity(in *audioIntegrityDiagnostic) *audioIntegrityDiagnos
 	if out.FirstInvalidTimeMs < 0 || out.FirstInvalidTimeMs > 7*24*60*60*1000 {
 		out.FirstInvalidTimeMs = 0
 	}
+	if out.IntegrityPolicy != runtimeconfig.AudioIntegrityCompatible && out.IntegrityPolicy != runtimeconfig.AudioIntegrityStrictLossless {
+		out.IntegrityPolicy = ""
+	}
+	if out.RepairType != audioIntegrityRepairEscapeEnd {
+		out.RepairType = ""
+	}
+	if out.RepairedFrameCount < 0 || out.RepairedFrameCount > 1_000_000_000 {
+		out.RepairedFrameCount = 0
+	}
+	if out.PotentiallyAffectedSamples < 0 || out.PotentiallyAffectedSamples > 1_000_000_000 {
+		out.PotentiallyAffectedSamples = 0
+	}
+	if out.OriginalDecodedSamples < 0 {
+		out.OriginalDecodedSamples = 0
+	}
+	if out.FinalDecodedSamples < 0 {
+		out.FinalDecodedSamples = 0
+	}
+	if !out.RepairApplied {
+		out.RepairType = ""
+		out.RepairedFrameCount = 0
+		out.PostRepairValidated = false
+	} else if out.RepairType == "" || out.RepairedFrameCount == 0 || !out.PostRepairValidated {
+		out.RepairApplied = false
+		out.RepairType = ""
+		out.RepairedFrameCount = 0
+		out.PostRepairValidated = false
+	}
 	if !audioIntegrityStages[out.ValidationStage] {
 		out.ValidationStage = ""
 	}
 	if !audioIntegrityCodes[out.ValidationError] {
+		out.ValidationError = "integrity_failed"
+	}
+	if out.ValidationError == "" && !(out.RepairApplied && out.PostRepairValidated) {
 		out.ValidationError = "integrity_failed"
 	}
 	return out
@@ -142,10 +218,10 @@ func formatAudioIntegrityMessage(d audioIntegrityDiagnostic) string {
 		if seconds < 0 {
 			seconds = 0
 		}
-		return fmt.Sprintf("%s，%02d:%02d 附近存在异常音频帧。", prefix, seconds/60, seconds%60)
+		return fmt.Sprintf("%s，%02d:%02d 附近检测到 %d 个异常音频帧。", prefix, seconds/60, seconds%60, d.InvalidFrameCount)
 	}
 	if d.InvalidFrameCount > 0 {
-		return prefix + "，存在异常音频帧。"
+		return fmt.Sprintf("%s，检测到 %d 个异常音频帧。", prefix, d.InvalidFrameCount)
 	}
 	return prefix + "，音频无法完整解码。"
 }
@@ -244,13 +320,17 @@ type audioInspectionExpectation struct {
 }
 
 type audioInspectionResult struct {
-	expectedSamples int64
-	decodedSamples  int64
-	fullSamples     int64
-	codec           string
-	sampleRate      int
-	bitDepth        int
-	channels        int
+	expectedSamples    int64
+	decodedSamples     int64
+	fullSamples        int64
+	codec              string
+	sampleRate         int
+	bitDepth           int
+	channels           int
+	packets            []*inspectedAudioPacket
+	extraFrameBad      int
+	reportedCodecError bool
+	declaration        *alacMediaDeclaration
 }
 
 type inspectedAudioPacket struct {
@@ -521,6 +601,7 @@ func inspectAudioIntegrity(ctx context.Context, tools audioTools, path string, e
 		_ = stdout.Close()
 	}
 	waitErr := cmd.Wait()
+	_ = stdout.Close()
 	if ctx.Err() != nil {
 		return audioInspectionResult{}, ctx.Err()
 	}
@@ -563,6 +644,7 @@ func inspectAudioIntegrity(ctx context.Context, tools audioTools, path string, e
 	}
 	result.fullSamples, result.expectedSamples = fullSamples, expectedSamples
 	result.decodedSamples = state.decodedSamples
+	result.packets, result.extraFrameBad = state.packets, state.extraFrameBad
 	diagnostic.ExpectedSamples, diagnostic.DecodedSamples = expectedSamples, state.decodedSamples
 
 	badCount := state.extraFrameBad
@@ -576,6 +658,7 @@ func inspectAudioIntegrity(ctx context.Context, tools audioTools, path string, e
 		}
 	}
 	reportedCodecError := expect.decode && audioDecoderReportedError(stderr.buf.String(), expect.codec)
+	result.reportedCodecError = reportedCodecError
 	if reportedCodecError && badCount == 0 {
 		badCount = 1
 	}
@@ -751,6 +834,20 @@ func audioPacketCoverageIssue(packets []*inspectedAudioPacket, mdats []tagSpan) 
 
 // alacMediaDeclaration is the container-level timeline for an intentional
 // single-track ALAC file. It is derived without decoding any audio payload.
+type alacCodecConfig struct {
+	FrameLength       uint32
+	CompatibleVersion byte
+	BitDepth          byte
+	HistoryMult       byte
+	InitialHistory    byte
+	RiceLimit         byte
+	Channels          byte
+	MaxRun            uint16
+	MaxFrameBytes     uint32
+	AvgBitRate        uint32
+	SampleRate        uint32
+}
+
 type alacMediaDeclaration struct {
 	trackID       uint32
 	timescale     uint32
@@ -760,6 +857,8 @@ type alacMediaDeclaration struct {
 	channels      int
 	sampleRate    int
 	mdatSpans     []tagSpan
+	configs       []alacCodecConfig
+	repairConfig  *alacCodecConfig
 }
 
 func parseMediaTimescaleDuration(box *tagBox) (uint32, uint64, error) {
@@ -775,54 +874,82 @@ func parseMediaTimescaleDuration(box *tagBox) (uint32, uint64, error) {
 	return binary.BigEndian.Uint32(box.data[20:24]), binary.BigEndian.Uint64(box.data[24:32]), nil
 }
 
-func parseALACSampleDescription(stsd *tagBox) (present bool, bitDepth, channels, sampleRate int, err error) {
+func validALACDepth(depth int) bool {
+	return depth == 16 || depth == 20 || depth == 24 || depth == 32
+}
+
+func parseALACConfig(config *tagBox) (alacCodecConfig, error) {
+	if config == nil || len(config.data) != 28 || binary.BigEndian.Uint32(config.data[:4]) != 0 {
+		return alacCodecConfig{}, errors.New("invalid ALAC configuration")
+	}
+	cfg := alacCodecConfig{
+		FrameLength:       binary.BigEndian.Uint32(config.data[4:8]),
+		CompatibleVersion: config.data[8],
+		BitDepth:          config.data[9],
+		HistoryMult:       config.data[10],
+		InitialHistory:    config.data[11],
+		RiceLimit:         config.data[12],
+		Channels:          config.data[13],
+		MaxRun:            binary.BigEndian.Uint16(config.data[14:16]),
+		MaxFrameBytes:     binary.BigEndian.Uint32(config.data[16:20]),
+		AvgBitRate:        binary.BigEndian.Uint32(config.data[20:24]),
+		SampleRate:        binary.BigEndian.Uint32(config.data[24:28]),
+	}
+	if cfg.FrameLength == 0 || cfg.FrameLength > 4096*4096 || !validALACDepth(int(cfg.BitDepth)) || cfg.Channels < 1 || cfg.Channels > 8 || cfg.SampleRate == 0 {
+		return alacCodecConfig{}, errors.New("inconsistent ALAC configuration")
+	}
+	return cfg, nil
+}
+
+func parseALACSampleDescription(stsd *tagBox) (present bool, configs []alacCodecConfig, err error) {
 	if stsd == nil || len(stsd.data) < 8 {
-		return false, 0, 0, 0, errors.New("missing sample descriptions")
+		return false, nil, errors.New("missing sample descriptions")
 	}
 	count := 0
 	entries, err := parseTagBoxes(stsd.data[8:], 0, &count)
 	if err != nil || len(entries) == 0 || uint64(len(entries)) != uint64(binary.BigEndian.Uint32(stsd.data[4:])) {
-		return false, 0, 0, 0, errors.New("invalid sample descriptions")
+		return false, nil, errors.New("invalid sample descriptions")
 	}
-	alac := false
+	alacCount := 0
 	for _, entry := range entries {
-		if entry.kind != "alac" {
-			continue
+		if entry.kind == "alac" {
+			alacCount++
 		}
-		alac = true
+	}
+	if alacCount == 0 {
+		return false, nil, nil
+	}
+	if alacCount != len(entries) {
+		return true, nil, errors.New("mixed ALAC sample descriptions")
+	}
+	configs = make([]alacCodecConfig, 0, len(entries))
+	for _, entry := range entries {
 		if len(entry.data) < 28 || binary.BigEndian.Uint16(entry.data[6:8]) != 1 || binary.BigEndian.Uint16(entry.data[8:10]) != 0 {
-			return true, 0, 0, 0, errors.New("unsupported ALAC sample entry")
+			return true, nil, errors.New("unsupported ALAC sample entry")
 		}
 		outerChannels := int(binary.BigEndian.Uint16(entry.data[16:18]))
 		outerDepth := int(binary.BigEndian.Uint16(entry.data[18:20]))
 		childCount := 0
 		children, err := parseTagBoxes(entry.data[28:], 0, &childCount)
 		if err != nil {
-			return true, 0, 0, 0, err
+			return true, nil, err
 		}
 		var config *tagBox
 		for _, child := range children {
 			if child.kind == "alac" {
 				if config != nil {
-					return true, 0, 0, 0, errors.New("duplicate ALAC configuration")
+					return true, nil, errors.New("duplicate ALAC configuration")
 				}
 				config = child
 			}
 		}
-		if config == nil || len(config.data) != 28 || binary.BigEndian.Uint32(config.data[:4]) != 0 {
-			return true, 0, 0, 0, errors.New("invalid ALAC configuration")
+		parsed, err := parseALACConfig(config)
+		if err != nil || int(parsed.Channels) != outerChannels || !validALACDepth(outerDepth) {
+			return true, nil, errors.New("inconsistent ALAC configuration")
 		}
-		bitDepth = int(config.data[9])
-		channels = int(config.data[13])
-		sampleRate = int(binary.BigEndian.Uint32(config.data[24:28]))
-		if (bitDepth != 16 && bitDepth != 20 && bitDepth != 24 && bitDepth != 32) || channels < 1 || channels > 8 || sampleRate <= 0 || channels != outerChannels || outerDepth != bitDepth {
-			return true, 0, 0, 0, errors.New("inconsistent ALAC configuration")
-		}
+		configs = append(configs, parsed)
 	}
-	if alac && len(entries) != 1 {
-		return true, 0, 0, 0, errors.New("unsupported multi-description ALAC track")
-	}
-	return alac, bitDepth, channels, sampleRate, nil
+	return true, configs, nil
 }
 
 func parseSampleSizeCount(box *tagBox) (int, error) {
@@ -921,7 +1048,7 @@ func inspectALACDeclaration(file *os.File, length int64) (*alacMediaDeclaration,
 	var declaration *alacMediaDeclaration
 	for _, track := range tracks {
 		stsd := compatibilityPath(track, "mdia", "minf", "stbl", "stsd")
-		present, depth, channels, rate, err := parseALACSampleDescription(stsd)
+		present, configs, err := parseALACSampleDescription(stsd)
 		if err != nil {
 			return nil, present, err
 		}
@@ -937,12 +1064,34 @@ func inspectALACDeclaration(file *os.File, length int64) (*alacMediaDeclaration,
 			return nil, true, errors.New("invalid ALAC track ID")
 		}
 		timescale, duration, err := parseMediaTimescaleDuration(compatibilityPath(track, "mdia", "mdhd"))
-		if err != nil || timescale == 0 || int(timescale) != rate || duration == 0 {
+		if err != nil || timescale == 0 || len(configs) == 0 || duration == 0 {
 			return nil, true, errors.New("invalid ALAC media header")
+		}
+		bitDepth, channels := int(configs[0].BitDepth), int(configs[0].Channels)
+		sameConfig := true
+		for _, cfg := range configs {
+			if cfg.SampleRate != timescale {
+				return nil, true, errors.New("invalid ALAC media header")
+			}
+			if cfg != configs[0] {
+				sameConfig = false
+			}
+			if cfg.BitDepth != configs[0].BitDepth {
+				bitDepth = 0
+			}
+			if cfg.Channels != configs[0].Channels {
+				channels = 0
+			}
+		}
+		var repairConfig *alacCodecConfig
+		if sameConfig {
+			copy := configs[0]
+			repairConfig = &copy
 		}
 		declaration = &alacMediaDeclaration{
 			trackID: trackID, timescale: timescale, mediaDuration: duration,
-			bitDepth: depth, channels: channels, sampleRate: rate, mdatSpans: mdatSpans,
+			bitDepth: bitDepth, channels: channels, sampleRate: int(timescale), mdatSpans: mdatSpans,
+			configs: configs, repairConfig: repairConfig,
 		}
 		if len(moofSpans) == 0 {
 			stbl := compatibilityPath(track, "mdia", "minf", "stbl")
@@ -983,104 +1132,27 @@ func stszOrNil(track *tagBox) *tagBox {
 }
 
 func validateMediaOutputContext(ctx context.Context, path, stage string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("inspect downloaded media: %w", err)
-	}
-	info, statErr := file.Stat()
-	if statErr != nil {
-		_ = file.Close()
-		return fmt.Errorf("inspect downloaded media: %w", statErr)
-	}
-	if !info.Mode().IsRegular() || info.Size() < 4096 {
-		_ = file.Close()
-		return errors.New("downloaded media is empty or corrupted")
-	}
-	if err := validateMediaContainer(file, info.Size()); err != nil {
-		_ = file.Close()
-		return err
-	}
-	declaration, found, err := inspectALACDeclaration(file, info.Size())
-	closeErr := file.Close()
-	if err != nil {
-		return newAudioIntegrityError(audioIntegrityDiagnostic{ValidationStage: stage, ValidationError: "sample_table_mismatch"})
-	}
-	if !found {
-		return closeErr
-	}
-	tools, err := bundledAudioTools()
-	if err != nil {
-		return err
-	}
-	_, err = inspectAudioIntegrity(ctx, tools, path, audioInspectionExpectation{
-		stage: stage, codec: QualityALAC, sampleRate: declaration.sampleRate,
-		bitDepth: declaration.bitDepth, channels: declaration.channels,
-		declaredMediaSamples: int64(declaration.mediaDuration), declaredSampleCount: declaration.sampleCount,
-		mdatSpans: declaration.mdatSpans, decode: true,
-	})
+	_, err := processALACFileWithTools(ctx, nil, path, "", stage, false)
 	return err
 }
 
 func validateMediaOutputWithTools(ctx context.Context, path, stage string, tools audioTools) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("inspect downloaded media: %w", err)
-	}
-	info, statErr := file.Stat()
-	if statErr != nil {
-		_ = file.Close()
-		return fmt.Errorf("inspect downloaded media: %w", statErr)
-	}
-	if !info.Mode().IsRegular() || info.Size() < 4096 {
-		_ = file.Close()
-		return errors.New("downloaded media is empty or corrupted")
-	}
-	if err := validateMediaContainer(file, info.Size()); err != nil {
-		_ = file.Close()
-		return err
-	}
-	declaration, found, err := inspectALACDeclaration(file, info.Size())
-	_ = file.Close()
-	if err != nil {
-		return newAudioIntegrityError(audioIntegrityDiagnostic{ValidationStage: stage, ValidationError: "sample_table_mismatch"})
-	}
-	if !found {
-		return nil
-	}
-	_, err = inspectAudioIntegrity(ctx, tools, path, audioInspectionExpectation{
-		stage: stage, codec: QualityALAC, sampleRate: declaration.sampleRate,
-		bitDepth: declaration.bitDepth, channels: declaration.channels,
-		declaredMediaSamples: int64(declaration.mediaDuration), declaredSampleCount: declaration.sampleCount,
-		mdatSpans: declaration.mdatSpans, decode: true,
-	})
+	_, err := processALACFileWithTools(ctx, &tools, path, "", stage, false)
 	return err
 }
 
 func inspectALACTimeline(ctx context.Context, tools audioTools, path string, stage string) (audioInspectionResult, error) {
-	file, err := os.Open(path)
+	_, result, found, err := inspectALACWithTools(ctx, tools, path, stage, false)
 	if err != nil {
+		if found {
+			return audioInspectionResult{}, errAudioSource
+		}
 		return audioInspectionResult{}, err
 	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return audioInspectionResult{}, err
-	}
-	if err := validateMediaContainer(file, info.Size()); err != nil {
-		_ = file.Close()
-		return audioInspectionResult{}, err
-	}
-	declaration, found, err := inspectALACDeclaration(file, info.Size())
-	_ = file.Close()
-	if err != nil || !found || declaration == nil {
+	if !found {
 		return audioInspectionResult{}, errAudioSource
 	}
-	return inspectAudioIntegrity(ctx, tools, path, audioInspectionExpectation{
-		stage: stage, codec: QualityALAC, sampleRate: declaration.sampleRate,
-		bitDepth: declaration.bitDepth, channels: declaration.channels,
-		declaredMediaSamples: int64(declaration.mediaDuration), declaredSampleCount: declaration.sampleCount,
-		mdatSpans: declaration.mdatSpans, decode: false,
-	})
+	return result, nil
 }
 
 type digestByteCounter struct {
@@ -1095,10 +1167,17 @@ func (d *digestByteCounter) Write(p []byte) (int, error) {
 }
 func (d *digestByteCounter) digest() string { return hex.EncodeToString(d.hash.Sum(nil)) }
 
-func decodePCMDigest(ctx context.Context, tools audioTools, path, format string, channels int) (string, int64, error) {
+type pcmDigestResult struct {
+	digest       string
+	bytes        int64
+	exitErr      error
+	decoderError bool
+}
+
+func decodePCMDigest(ctx context.Context, tools audioTools, path, format string, channels int) (pcmDigestResult, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return "", 0, err
+		return pcmDigestResult{exitErr: err}, nil
 	}
 	count := newDigestByteCounter()
 	cmd := tools.command(ctx, "ffmpeg.exe", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "file", "-f", format, "-i", path, "-map", "0:a:0", "-c:a", "pcm_s32le", "-f", "s32le", "pipe:1")
@@ -1106,14 +1185,31 @@ func decodePCMDigest(ctx context.Context, tools audioTools, path, format string,
 	stderr.limit = 64 << 10
 	cmd.Stdout = count
 	cmd.Stderr = &stderr
-	err = cmd.Run()
+	runErr := cmd.Run()
 	if ctx.Err() != nil {
-		return "", 0, ctx.Err()
+		return pcmDigestResult{}, ctx.Err()
 	}
-	if err != nil || count.bytes == 0 || channels <= 0 {
-		return "", 0, errors.New("audio decode failed")
+	result := pcmDigestResult{
+		bytes: count.bytes, exitErr: runErr,
+		decoderError: channels <= 0 || audioDecoderReportedError(stderr.buf.String(), QualityFLAC),
 	}
-	return count.digest(), count.bytes, nil
+	if count.bytes > 0 {
+		result.digest = count.digest()
+	}
+	return result, nil
+}
+
+func classifyPCMDigest(result pcmDigestResult, decodedSamples, expectedSamples int64, expectedHash string) string {
+	if result.exitErr != nil || result.decoderError {
+		return "flac_decode_failed"
+	}
+	if result.bytes <= 0 || decodedSamples != expectedSamples {
+		return "decoded_sample_count_mismatch"
+	}
+	if result.digest != expectedHash {
+		return "pcm_mismatch"
+	}
+	return ""
 }
 
 func pcmSamples(bytes int64, channels int) int64 {

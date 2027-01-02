@@ -26,7 +26,7 @@ if(!process.versions.electron){
    if(u.pathname==='/api/v1/catalog/artist-albums')return {groups:[{type:'albums',items:[album,other]}]};
    if(u.pathname==='/api/v1/jobs')return {jobs:[{id:'job-fixture',title:'Fixture Album',url:album.url,status:'running',total:10,succeeded:2,failed:0,skipped:0,unavailable:0,transfer:{at:Date.now(),bytes:4096,bytesPerSecond:2097152,phase:'downloading'}}]};
    if(target==='/api/v1/capabilities')return {queue:{state:'ready'},jobExecutorConfigured:true,qualities:{'aac-lc':{available:true}}};
-   if(target==='/api/v1/settings/download')return {settings:{downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}'}};
+   if(target==='/api/v1/settings/download')return {settings:{downloadRegion:'',metadataRegion:'',lyricsRegion:'',language:'',saveLyrics:false,embedLyrics:true,lyricsType:'lyrics',lyricsFormat:'lrc',embedCover:true,coverFormat:'jpg',coverSize:'500x500',saveArtistCover:false,saveAnimatedArtwork:false,useSongInfoForPlaylist:false,alacMax:192000,songFileFormat:'{title}',audioIntegrityPolicy:'compatible'}};
    if(target==='/api/v1/settings/download-concurrency')return {downloadConcurrency:3};
    if(target==='/api/native/state')return {runtime:{phase:'ready'},downloadDirectory:'fixture only'};
    throw Error('unhandled fixture route');

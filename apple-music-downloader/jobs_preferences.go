@@ -71,6 +71,7 @@ type legacyWebJobSettings struct{ *JobManager }
 func (s legacyWebJobSettings) DownloadPreferences(ctx context.Context) (DownloadPreferencesSetting, error) {
 	result, err := s.JobManager.DownloadPreferences(ctx)
 	result.Settings.FolderFormat, result.Defaults.FolderFormat = "", ""
+	result.Settings.AudioIntegrityPolicy, result.Defaults.AudioIntegrityPolicy = "", ""
 	return result, err
 }
 
@@ -82,6 +83,7 @@ func (s legacyWebJobSettings) SetDownloadPreferences(ctx context.Context, p runt
 		return err
 	}
 	p.FolderFormat = current.Settings.FolderFormat
+	p.AudioIntegrityPolicy = current.Settings.AudioIntegrityPolicy
 	return s.setDownloadPreferencesLocked(ctx, p)
 }
 

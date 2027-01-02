@@ -602,8 +602,13 @@ func writeNativeMediaTags(ctx context.Context, path string, tags *mp4tag.MP4Tags
 	if err != nil {
 		return err
 	}
+	outClosed := false
 	defer os.Remove(out.Name())
-	defer out.Close()
+	defer func() {
+		if !outClosed {
+			_ = out.Close()
+		}
+	}()
 	copyBuffer := make([]byte, 256<<10)
 	for _, s := range spans {
 		if err := ctx.Err(); err != nil {
@@ -650,11 +655,12 @@ func writeNativeMediaTags(ctx context.Context, path string, tags *mp4tag.MP4Tags
 	if err := out.Close(); err != nil {
 		return err
 	}
+	outClosed = true
 	if err := file.Close(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return os.Rename(out.Name(), path)
+	return renamePublishedFile(out.Name(), path)
 }

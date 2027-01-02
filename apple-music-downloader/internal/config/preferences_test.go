@@ -8,6 +8,9 @@ import (
 
 func TestPreferencesRoundTripAndStrictValidation(t *testing.T) {
 	p := PreferencesFromConfig(Defaults())
+	if p.AudioIntegrityPolicy != AudioIntegrityCompatible {
+		t.Fatal("new installs must default to compatible audio integrity policy")
+	}
 	p.DownloadRegion = "cn"
 	p.MetadataRegion = "us"
 	p.LyricsRegion = "jp"
@@ -23,6 +26,31 @@ func TestPreferencesRoundTripAndStrictValidation(t *testing.T) {
 	p.Apply(&cfg)
 	if cfg.SaveLrcFile || cfg.EmbedLrc || cfg.MediaUserToken != "sentinel-secret" || cfg.DownloadRegion != "cn" {
 		t.Fatal("snapshot not applied or secret modified")
+	}
+	if cfg.AudioIntegrityPolicy != AudioIntegrityCompatible {
+		t.Fatal("audio integrity policy not applied")
+	}
+	p.AudioIntegrityPolicy = AudioIntegrityStrictLossless
+	strictData, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed, err := ParseDownloadPreferences(string(strictData)); err != nil || parsed.AudioIntegrityPolicy != AudioIntegrityStrictLossless {
+		t.Fatalf("strict policy round trip = %+v, %v", parsed, err)
+	}
+	var legacy map[string]any
+	if json.Unmarshal(data, &legacy) != nil {
+		t.Fatal("decode preference fixture")
+	}
+	delete(legacy, "audioIntegrityPolicy")
+	legacyData, _ := json.Marshal(legacy)
+	if parsed, err := ParseDownloadPreferences(string(legacyData)); err != nil || parsed.AudioIntegrityPolicy != AudioIntegrityCompatible {
+		t.Fatalf("legacy preferences without policy = %+v, %v", parsed, err)
+	}
+	legacy["audioIntegrityPolicy"] = "invalid"
+	badPolicy, _ := json.Marshal(legacy)
+	if _, err := ParseDownloadPreferences(string(badPolicy)); err == nil {
+		t.Fatal("invalid audio integrity policy accepted")
 	}
 	for _, raw := range []string{`{}`, `null`, string(data) + ` {}`, strings.Replace(string(data), `"cn"`, `"cn/evil"`, 1), strings.TrimSuffix(string(data), "}") + `,"mediaUserToken":"sentinel-secret"}`} {
 		if _, err := ParseDownloadPreferences(raw); err == nil {

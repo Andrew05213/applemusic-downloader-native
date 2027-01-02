@@ -44,3 +44,5 @@ use-songinfo-for-playlist: true
 dl-albumcover-for-playlist: false
 mv-audio-type: atmos
 mv-max: 2160
+# Compatible repairs known ALAC escape-frame tail anomalies; strict-lossless rejects them.
+audio-integrity-policy: compatible

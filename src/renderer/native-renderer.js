@@ -943,6 +943,8 @@
             row.append(node('span',item.name||item.sourceId),node('span',' · '+(paused?'等待会话恢复':statusNames[item.status]||item.status),'job-item-status'));
             if(['failed','unavailable','interrupted'].includes(item.status)||(item.status==='skipped'&&item.errorCode==='duplicate_track'))
               row.append(node('p',paused?'恢复后自动续跑未完成的曲目。':downloadFailure(item),'job-item-failure'));
+            if(item.status==='succeeded'&&item.audioIntegrity?.repairApplied&&item.audioIntegrity.repairedFrameCount>0)
+              row.append(node('p','已兼容修复 '+item.audioIntegrity.repairedFrameCount+' 个异常音频帧','job-item-note'));
             fragment.append(row);
           }
           rows.replaceChildren(fragment);rows.scrollTop=scroll;signature=newSignature;
@@ -1121,10 +1123,10 @@
   // Reuse the built-in catalog storefronts, before session-specific options can be appended.
   const regionChoices = { '': '自动', ...Object.fromEntries([...$('region').options].map(option => [option.value, option.textContent])) };
   const regionValues = Object.keys(regionChoices);
-  const fields = [['downloadRegion','下载地区',regionValues],['metadataRegion','元数据匹配地区',regionValues],['lyricsRegion','歌词地区',regionValues],['language','元数据语言',['','zh-CN','zh-TW','en-US','ja']],['lyricsType','歌词类型',['lyrics','syllable-lyrics']],['lyricsFormat','歌词格式',['lrc','ttml']],['coverFormat','封面格式',['jpg','png']],['coverSize','封面尺寸',['500x500','1000x1000','3000x3000','5000x5000']],['alacMax','ALAC 采样率上限',[44100,48000,96000,192000]],['saveLyrics','保存歌词文件'],['embedLyrics','嵌入歌词'],['embedCover','嵌入封面'],['saveArtistCover','保存艺人封面'],['saveAnimatedArtwork','保存动态封面'],['useSongInfoForPlaylist','歌单保留原专辑标签和曲序']];
-  const preferenceChoices={downloadRegion:regionChoices,metadataRegion:{...regionChoices,'':'自动 · 跟随账号地区'},lyricsRegion:regionChoices,language:{'':'自动 · 跟随歌曲语言','zh-CN':'简体中文','zh-TW':'繁体中文','en-US':'英语',ja:'日语'},lyricsType:{lyrics:'逐行歌词','syllable-lyrics':'逐字歌词'},lyricsFormat:{lrc:'LRC',ttml:'TTML'},coverFormat:{jpg:'JPG',png:'PNG'},coverSize:{'500x500':'500 × 500 px','1000x1000':'1000 × 1000 px','3000x3000':'3000 × 3000 px','5000x5000':'5000 × 5000 px'},alacMax:{44100:'44.1 kHz',48000:'48 kHz',96000:'96 kHz',192000:'192 kHz'}};
+  const fields = [['downloadRegion','下载地区',regionValues],['metadataRegion','元数据匹配地区',regionValues],['lyricsRegion','歌词地区',regionValues],['language','元数据语言',['','zh-CN','zh-TW','en-US','ja']],['lyricsType','歌词类型',['lyrics','syllable-lyrics']],['lyricsFormat','歌词格式',['lrc','ttml']],['coverFormat','封面格式',['jpg','png']],['coverSize','封面尺寸',['500x500','1000x1000','3000x3000','5000x5000']],['alacMax','ALAC 采样率上限',[44100,48000,96000,192000]],['audioIntegrityPolicy','音频完整性',['compatible','strict_lossless']],['saveLyrics','保存歌词文件'],['embedLyrics','嵌入歌词'],['embedCover','嵌入封面'],['saveArtistCover','保存艺人封面'],['saveAnimatedArtwork','保存动态封面'],['useSongInfoForPlaylist','歌单保留原专辑标签和曲序']];
+  const preferenceChoices={downloadRegion:regionChoices,metadataRegion:{...regionChoices,'':'自动 · 跟随账号地区'},lyricsRegion:regionChoices,language:{'':'自动 · 跟随歌曲语言','zh-CN':'简体中文','zh-TW':'繁体中文','en-US':'英语',ja:'日语'},lyricsType:{lyrics:'逐行歌词','syllable-lyrics':'逐字歌词'},lyricsFormat:{lrc:'LRC',ttml:'TTML'},coverFormat:{jpg:'JPG',png:'PNG'},coverSize:{'500x500':'500 × 500 px','1000x1000':'1000 × 1000 px','3000x3000':'3000 × 3000 px','5000x5000':'5000 × 5000 px'},alacMax:{44100:'44.1 kHz',48000:'48 kHz',96000:'96 kHz',192000:'192 kHz'},audioIntegrityPolicy:{compatible:'兼容模式（默认）',strict_lossless:'严格无损'}};
   const preferenceLabel=(key,value)=>Object.hasOwn(preferenceChoices[key]||{},String(value))?preferenceChoices[key][String(value)]:String(value);
-  function drawPreferences(value) { state.preferences = value; $('preference-fields').replaceChildren(); for (const [key, label, options] of fields) { const field = node('label', label, options ? '' : 'check'); const control = node(options ? 'select' : 'input'); control.dataset.preference = key; if (options) { for (const choice of options) { const option = node('option', preferenceLabel(key,choice)); option.value = String(choice); control.append(option); } if (![...control.options].some(option => option.value === String(value[key]))) { const option = node('option', preferenceLabel(key,value[key])); option.value = String(value[key]); control.append(option); } control.value = String(value[key]); } else { control.type = 'checkbox'; control.checked = value[key]; } field.append(control); $('preference-fields').append(field); } $('filename').value = value.songFileFormat;
+  function drawPreferences(value) { value = {...value,audioIntegrityPolicy:value.audioIntegrityPolicy==='strict_lossless'?'strict_lossless':'compatible'}; state.preferences = value; $('preference-fields').replaceChildren(); for (const [key, label, options] of fields) { const field = node('label', label, options ? '' : 'check'); const control = node(options ? 'select' : 'input'); control.dataset.preference = key; if (options) { for (const choice of options) { const option = node('option', preferenceLabel(key,choice)); option.value = String(choice); control.append(option); } if (![...control.options].some(option => option.value === String(value[key]))) { const option = node('option', preferenceLabel(key,value[key])); option.value = String(value[key]); control.append(option); } control.value = String(value[key]); } else { control.type = 'checkbox'; control.checked = value[key]; } field.append(control); $('preference-fields').append(field); } $('filename').value = value.songFileFormat;
     const albumTags = $('preference-fields').querySelector('[data-preference="useSongInfoForPlaylist"]');
     const hint = node('p', '关闭后，歌单名称和排序会替代原专辑名和曲序。文件名排序不受影响。');
     hint.id = 'playlist-tag-hint';
@@ -1132,6 +1134,14 @@
     $('preference-fields').append(hint);
     albumTags.onchange = () => { hint.hidden = albumTags.checked; };
     albumTags.onchange();
+    const audioIntegrity = $('preference-fields').querySelector('[data-preference="audioIntegrityPolicy"]');
+    const audioHint = node('p');
+    audioHint.id = 'audio-integrity-hint';
+    const syncAudioHint = () => { audioHint.textContent = audioIntegrity.value === 'strict_lossless' ? '检测到音频数据异常时停止保存，不执行兼容修复。' : '自动修复已知的音频帧格式异常，尽可能保证完整播放。'; };
+    audioIntegrity.setAttribute('aria-describedby', audioHint.id);
+    audioIntegrity.addEventListener('change', syncAudioHint);
+    syncAudioHint();
+    $('preference-fields').append(audioHint);
     $('folder-format').value = value.folderFormat ?? '';
     $('folder-format').setCustomValidity('');
   }

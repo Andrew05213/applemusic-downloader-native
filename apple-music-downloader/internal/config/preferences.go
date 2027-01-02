@@ -13,6 +13,12 @@ import (
 
 const PreferencesEnvironment = "AMDL_DOWNLOAD_PREFERENCES"
 
+const (
+	AudioIntegrityCompatible     = "compatible"
+	AudioIntegrityStrictLossless = "strict_lossless"
+	DefaultAudioIntegrityPolicy  = AudioIntegrityCompatible
+)
+
 // DownloadPreferences is an exhaustive non-secret allowlist, never ConfigSet.
 // A worker snapshots it before execution; running jobs cannot observe edits.
 type DownloadPreferences struct {
@@ -34,6 +40,7 @@ type DownloadPreferences struct {
 	MVMax                  int    `json:"mvMax"`
 	SongFileFormat         string `json:"songFileFormat"`
 	FolderFormat           string `json:"folderFormat,omitempty"`
+	AudioIntegrityPolicy   string `json:"audioIntegrityPolicy,omitempty"`
 }
 
 var preferenceRegion = regexp.MustCompile(`^[a-z]{2}$`)
@@ -67,13 +74,16 @@ func PreferencesFromConfig(c structs.ConfigSet) DownloadPreferences {
 	if c.MVMax <= 0 {
 		c.MVMax = defaults.MVMax
 	}
+	if c.AudioIntegrityPolicy != AudioIntegrityStrictLossless {
+		c.AudioIntegrityPolicy = AudioIntegrityCompatible
+	}
 	return DownloadPreferences{
 		DownloadRegion: c.DownloadRegion, MetadataRegion: c.MetadataRegion, LyricsRegion: c.LyricsRegion, Language: c.Language,
 		SaveLyrics: c.SaveLrcFile, EmbedLyrics: c.EmbedLrc, LyricsType: c.LrcType, LyricsFormat: c.LrcFormat,
 		EmbedCover: c.EmbedCover, CoverFormat: c.CoverFormat, CoverSize: c.CoverSize,
 		SaveArtistCover: c.SaveArtistCover, SaveAnimatedArtwork: c.SaveAnimatedArtwork,
 		UseSongInfoForPlaylist: c.UseSongInfoForPlaylist, AlacMax: c.AlacMax, MVMax: c.MVMax,
-		SongFileFormat: c.SongFileFormat, FolderFormat: c.FolderFormat,
+		SongFileFormat: c.SongFileFormat, FolderFormat: c.FolderFormat, AudioIntegrityPolicy: c.AudioIntegrityPolicy,
 	}
 }
 
@@ -104,6 +114,9 @@ func (p DownloadPreferences) Validate() error {
 	if p.AlacMax < 8000 || p.AlacMax > 384000 || p.MVMax < 1 || p.MVMax > 4320 {
 		return ErrDownloadPreferences
 	}
+	if p.AudioIntegrityPolicy != AudioIntegrityCompatible && p.AudioIntegrityPolicy != AudioIntegrityStrictLossless {
+		return ErrDownloadPreferences
+	}
 	return nil
 }
 
@@ -111,7 +124,7 @@ func (p DownloadPreferences) Validate() error {
 func ParseDownloadPreferences(raw string) (DownloadPreferences, error) {
 	// Naming options were added after the initial preference schema. Supply
 	// their defaults without discarding the rest of an older saved document.
-	p := DownloadPreferences{SongFileFormat: Defaults().SongFileFormat}
+	p := DownloadPreferences{SongFileFormat: Defaults().SongFileFormat, AudioIntegrityPolicy: DefaultAudioIntegrityPolicy}
 	if len(raw) > 4096 {
 		return p, ErrDownloadPreferences
 	}
@@ -148,7 +161,7 @@ func ParseDownloadPreferences(raw string) (DownloadPreferences, error) {
 	_ = json.Unmarshal(expected, &keys)
 	// The empty default is omitted on the wire, but the field is still allowed.
 	keys["folderFormat"] = nil
-	for _, key := range []string{"songFileFormat", "folderFormat"} {
+	for _, key := range []string{"songFileFormat", "folderFormat", "audioIntegrityPolicy"} {
 		if _, present := fields[key]; !present {
 			delete(keys, key)
 		}
@@ -181,4 +194,5 @@ func (p DownloadPreferences) Apply(c *structs.ConfigSet) {
 	c.AlacMax, c.MVMax = p.AlacMax, p.MVMax
 	c.SongFileFormat = p.SongFileFormat
 	c.FolderFormat = p.FolderFormat
+	c.AudioIntegrityPolicy = p.AudioIntegrityPolicy
 }

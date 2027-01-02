@@ -100,6 +100,7 @@ func Defaults() structs.ConfigSet {
 		MVAudioType:             "atmos",
 		MVMax:                   2160,
 		DownloadConcurrency:     DefaultDownloadConcurrency,
+		AudioIntegrityPolicy:    DefaultAudioIntegrityPolicy,
 	}
 }
 
@@ -305,6 +306,9 @@ func validate(config *structs.ConfigSet) error {
 	}
 	if config.DownloadConcurrency < MinDownloadConcurrency || config.DownloadConcurrency > MaxDownloadConcurrency {
 		return fmt.Errorf("download-concurrency must be between %d and %d", MinDownloadConcurrency, MaxDownloadConcurrency)
+	}
+	if config.AudioIntegrityPolicy != AudioIntegrityCompatible && config.AudioIntegrityPolicy != AudioIntegrityStrictLossless {
+		return fmt.Errorf("audio-integrity-policy must be %q or %q", AudioIntegrityCompatible, AudioIntegrityStrictLossless)
 	}
 	return nil
 }

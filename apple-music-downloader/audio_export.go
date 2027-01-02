@@ -142,8 +142,8 @@ func (t audioExport) validate(ctx context.Context, file string) error {
 			return errAudioFormat
 		}
 		total, sizeErr := declaredExportSize(f, QualityFLAC)
-		_ = f.Close()
-		if sizeErr != nil || total <= 0 {
+		closeErr := f.Close()
+		if sizeErr != nil || closeErr != nil || total <= 0 {
 			return errAudioFormat
 		}
 		rate, _ := strconv.Atoi(s.Rate)
@@ -210,22 +210,84 @@ func (t audioExport) convertWithProof(ctx context.Context, src, dst string) (aud
 		return audioConversionProof{}, errAudioSource
 	}
 	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-y", "-protocol_whitelist", "file", "-f", "mov", "-i", src, "-map", "0:a:0", "-map", "0:v?", "-map_metadata", "0", "-c:v", "copy"}
+	var timeline audioInspectionResult
+	if t.format == QualityFLAC {
+		if bits, _ := strconv.Atoi(source.Bits); bits < 4 || bits > 32 {
+			return audioConversionProof{}, errAudioSource
+		}
+		timeline, err = inspectALACTimeline(ctx, audioTools{t.dir}, src, "conversion_source")
+		if err != nil {
+			if ctx.Err() != nil {
+				return audioConversionProof{}, ctx.Err()
+			}
+			if audioIntegrityDiagnosticFrom(err) != nil {
+				return audioConversionProof{}, err
+			}
+			return audioConversionProof{}, errAudioSource
+		}
+	}
+	return t.convertPrepared(ctx, src, dst, source, args, timeline)
+}
+
+func (t audioExport) convertWithPolicy(ctx context.Context, src, dst, policy string) (audioConversionProof, *audioIntegrityDiagnostic, error) {
+	src, err := filepath.Abs(src)
+	if err != nil {
+		return audioConversionProof{}, nil, err
+	}
+	dst, err = filepath.Abs(dst)
+	if err != nil {
+		return audioConversionProof{}, nil, err
+	}
+	source, err := t.probe(ctx, src)
+	if ctx.Err() != nil {
+		return audioConversionProof{}, nil, ctx.Err()
+	}
+	if err != nil || source.Codec != QualityALAC {
+		return audioConversionProof{}, nil, errAudioSource
+	}
+	if t.format == QualityFLAC {
+		if bits, _ := strconv.Atoi(source.Bits); bits < 4 || bits > 32 {
+			return audioConversionProof{}, nil, errAudioSource
+		}
+	}
+	tools := audioTools{t.dir}
+	timeline, err := inspectALACTimeline(ctx, tools, src, "conversion_source")
+	if err != nil {
+		if ctx.Err() != nil {
+			return audioConversionProof{}, nil, ctx.Err()
+		}
+		if audioIntegrityDiagnosticFrom(err) != nil {
+			return audioConversionProof{}, nil, withAudioIntegrityPolicy(err, policy)
+		}
+		return audioConversionProof{}, nil, errAudioSource
+	}
+	var applied *audioIntegrityDiagnostic
+	if scanKnownALACEscapeCandidates(src, timeline) {
+		repaired, repairErr := processALACFileWithTools(ctx, &tools, src, policy, "conversion_source", true)
+		if repairErr != nil {
+			if ctx.Err() != nil {
+				return audioConversionProof{}, nil, ctx.Err()
+			}
+			return audioConversionProof{}, nil, withAudioIntegrityPolicy(repairErr, policy)
+		}
+		if repaired != nil && repaired.RepairApplied {
+			applied = repaired
+		}
+	}
+	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-y", "-protocol_whitelist", "file", "-f", "mov", "-i", src, "-map", "0:a:0", "-map", "0:v?", "-map_metadata", "0", "-c:v", "copy"}
+	proof, err := t.convertPrepared(ctx, src, dst, source, args, timeline)
+	if err != nil && recordPolicy(policy) {
+		if diagnostic := audioIntegrityDiagnosticFrom(err); diagnostic != nil {
+			err = withAudioIntegrityPolicy(err, policy)
+		}
+	}
+	return proof, applied, err
+}
+
+func (t audioExport) convertPrepared(ctx context.Context, src, dst string, source audioStream, args []string, timeline audioInspectionResult) (audioConversionProof, error) {
 	var proof audioConversionProof
 	switch t.format {
 	case QualityFLAC:
-		if bits, _ := strconv.Atoi(source.Bits); bits < 4 || bits > 32 {
-			return proof, errAudioSource
-		}
-		timeline, err := inspectALACTimeline(ctx, audioTools{t.dir}, src, "conversion_source")
-		if err != nil {
-			if ctx.Err() != nil {
-				return proof, ctx.Err()
-			}
-			if audioIntegrityDiagnosticFrom(err) != nil {
-				return proof, err
-			}
-			return proof, errAudioSource
-		}
 		args = append(args, "-c:a", "flac", "-bits_per_raw_sample", source.Bits, "-f", QualityFLAC, dst,
 			"-map", "0:a:0", "-c:a", "pcm_s32le", "-f", "hash", "-hash", "sha256", "pipe:1")
 		cmd := t.command(ctx, "ffmpeg.exe", args...)
@@ -256,8 +318,8 @@ func (t audioExport) convertWithProof(ctx context.Context, src, dst string) (aud
 			return proof, errAudioFormat
 		}
 		declared, err := declaredExportSize(f, QualityFLAC)
-		_ = f.Close()
-		if err != nil || declared != timeline.expectedSamples {
+		closeErr := f.Close()
+		if err != nil || closeErr != nil || declared != timeline.expectedSamples {
 			return proof, newAudioIntegrityError(audioIntegrityDiagnostic{
 				Codec: QualityFLAC, SampleRate: parsePositiveInt(out.Rate), BitDepth: parsePositiveInt(out.Bits),
 				Channels: out.Channels, ExpectedSamples: timeline.expectedSamples, DecodedSamples: declared,
@@ -323,45 +385,47 @@ func (t audioExport) validateConverted(ctx context.Context, file string, proof a
 		return errAudioFormat
 	}
 	declared, sizeErr := declaredExportSize(f, QualityFLAC)
-	_ = f.Close()
-	if sizeErr != nil || declared != proof.expectedSamples {
+	closeErr := f.Close()
+	if sizeErr != nil || closeErr != nil || declared != proof.expectedSamples {
 		return newAudioIntegrityError(audioIntegrityDiagnostic{
 			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
 			ExpectedSamples: proof.expectedSamples, DecodedSamples: declared,
 			ValidationStage: "conversion_output", ValidationError: "sample_timeline_mismatch",
 		})
 	}
-	digest, bytes, err := decodePCMDigest(ctx, audioTools{t.dir}, file, QualityFLAC, s.Channels)
+	decoded, err := decodePCMDigest(ctx, audioTools{t.dir}, file, QualityFLAC, s.Channels)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil {
+	if err != nil || decoded.exitErr != nil || decoded.decoderError || pcmSamples(decoded.bytes, s.Channels) != proof.expectedSamples || decoded.digest != proof.pcmHash {
 		_, inspectionErr := inspectAudioIntegrity(ctx, audioTools{t.dir}, file, audioInspectionExpectation{
 			stage: "conversion_output", codec: QualityFLAC, sampleRate: parsePositiveInt(s.Rate),
 			bitDepth: parsePositiveInt(s.Bits), channels: s.Channels,
 			declaredMediaSamples: proof.expectedSamples, decode: true,
 		})
-		if audioIntegrityDiagnosticFrom(inspectionErr) != nil {
+		inspection := audioIntegrityDiagnosticFrom(inspectionErr)
+		classification := classifyPCMDigest(decoded, pcmSamples(decoded.bytes, s.Channels), proof.expectedSamples, proof.pcmHash)
+		if err != nil && classification == "" {
+			classification = "flac_decode_failed"
+		}
+		if inspection != nil && inspection.ValidationError == "flac_decode_failed" {
 			return inspectionErr
+		}
+		if inspection != nil && classification == "decoded_sample_count_mismatch" && inspection.ValidationError == "decoded_sample_count_mismatch" {
+			return inspectionErr
+		}
+		if classification == "" {
+			classification = "flac_decode_failed"
+		}
+		decodedSamples := pcmSamples(decoded.bytes, s.Channels)
+		invalidFrames := 0
+		if classification == "flac_decode_failed" {
+			invalidFrames = 1
 		}
 		return newAudioIntegrityError(audioIntegrityDiagnostic{
 			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
-			ExpectedSamples: proof.expectedSamples, ValidationStage: "conversion_output", ValidationError: "flac_decode_failed", InvalidFrameCount: 1,
-		})
-	}
-	decoded := pcmSamples(bytes, s.Channels)
-	if decoded != proof.expectedSamples {
-		return newAudioIntegrityError(audioIntegrityDiagnostic{
-			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
-			ExpectedSamples: proof.expectedSamples, DecodedSamples: decoded,
-			ValidationStage: "conversion_output", ValidationError: "decoded_sample_count_mismatch",
-		})
-	}
-	if digest != proof.pcmHash {
-		return newAudioIntegrityError(audioIntegrityDiagnostic{
-			Codec: QualityFLAC, SampleRate: parsePositiveInt(s.Rate), BitDepth: parsePositiveInt(s.Bits), Channels: s.Channels,
-			ExpectedSamples: proof.expectedSamples, DecodedSamples: decoded,
-			ValidationStage: "conversion_output", ValidationError: "pcm_mismatch",
+			ExpectedSamples: proof.expectedSamples, DecodedSamples: decodedSamples, InvalidFrameCount: invalidFrames,
+			ValidationStage: "conversion_output", ValidationError: classification,
 		})
 	}
 	return nil

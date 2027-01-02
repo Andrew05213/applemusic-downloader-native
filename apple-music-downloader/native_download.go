@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -29,8 +28,8 @@ func initializeNativeChild() error {
 	applyInheritedProcessCredentials(&Config)
 	resolvedConfigPath = ""
 	if raw := os.Getenv(runtimeconfig.PreferencesEnvironment); raw != "" {
-		var preferences runtimeconfig.DownloadPreferences
-		if json.Unmarshal([]byte(raw), &preferences) != nil || preferences.Validate() != nil {
+		preferences, err := runtimeconfig.ParseDownloadPreferences(raw)
+		if err != nil {
 			return errors.New("native_preferences_invalid")
 		}
 		preferences.Apply(&Config)

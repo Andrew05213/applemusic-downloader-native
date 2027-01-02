@@ -136,7 +136,7 @@ func (output *mediaOutput) Commit() error {
 	if err := workFile.Close(); err != nil {
 		return fmt.Errorf("close synchronized temporary media: %w", err)
 	}
-	if err := os.Rename(output.WorkPath, output.FinalPath); err != nil {
+	if err := renamePublishedFile(output.WorkPath, output.FinalPath); err != nil {
 		return fmt.Errorf("atomically replace existing media: %w", err)
 	}
 	if err := syncOutputDirectory(filepath.Dir(output.FinalPath)); err != nil {

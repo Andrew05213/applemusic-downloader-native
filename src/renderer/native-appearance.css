@@ -53,8 +53,8 @@
     & .theme-picker input:checked+span {background:white}
     & .theme-picker label:hover span, & #open-update {color:var(--accent)}
     & .theme-picker label {color:var(--ink)}
-    & :is(#playlist-tag-hint,#download-directory,#notice,.job ul,.job-details summary,.job-page-controls span,
-      .job-folder-button,.job-folder-feedback,.job-item-failure) {color:var(--muted)}
+    & :is(#playlist-tag-hint,#audio-integrity-hint,#download-directory,#notice,.job ul,.job-details summary,.job-page-controls span,
+      .job-folder-button,.job-folder-feedback,.job-item-failure,.job-item-note) {color:var(--muted)}
     & :is(.error,.job-failure) {color:#b51c37}
     @media(prefers-reduced-transparency:reduce) {
       & .window-brand {background:var(--surface)}

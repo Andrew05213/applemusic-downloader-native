@@ -86,21 +86,29 @@ func (j *diagnosticJob) collect(ctx context.Context, tx *sql.Tx, timingLimit int
 	details, timed := 0, 0
 	for pos := 1; rows.Next(); pos++ {
 		var status JobItemStatus
-		var code, first, timing, integrity string
-		if err := rows.Scan(&status, &code, &first, &timing, &integrity); err != nil {
+		var code, first, timing, integrityRaw string
+		if err := rows.Scan(&status, &code, &first, &timing, &integrityRaw); err != nil {
 			return err
 		}
 		item := diagnosticItem{Position: pos}
+		integrity := decodeStoredAudioIntegrity(integrityRaw)
 		if status == JobItemStatusFailed || status == JobItemStatusUnavailable || status == JobItemStatusInterrupted || (status == JobItemStatusSkipped && code != "") {
 			code = diagnosticCode(code)
 			if details < 64 {
 				item.Status, item.ErrorCode, item.FirstErrorCode = status, code, diagnosticCode(first)
+				item.AudioIntegrity = integrity
 				details++
 			} else {
 				if _, ok := j.OmittedReasons[code]; !ok && len(j.OmittedReasons) >= 64 {
 					code = "unknown"
 				}
 				j.OmittedReasons[code]++
+			}
+		} else if status == JobItemStatusSucceeded && integrity != nil && integrity.RepairApplied {
+			if details < 64 {
+				item.Status = status
+				item.AudioIntegrity = integrity
+				details++
 			}
 		}
 		if timing != "" {
@@ -109,12 +117,6 @@ func (j *diagnosticJob) collect(ctx context.Context, tx *sql.Tx, timingLimit int
 				j.OmittedTimings++
 			} else {
 				timed++
-			}
-		}
-		if item.Status != "" && integrity != "" && len(integrity) <= 2048 {
-			var diagnostic audioIntegrityDiagnostic
-			if json.Unmarshal([]byte(integrity), &diagnostic) == nil {
-				item.AudioIntegrity = sanitizeAudioIntegrity(&diagnostic)
 			}
 		}
 		if item.Status != "" || item.Timing != nil || item.AudioIntegrity != nil {

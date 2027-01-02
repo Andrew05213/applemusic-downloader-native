@@ -999,6 +999,7 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 	before := counter
 	stage := "metadata"
 	var failureErr error
+	var appliedIntegrity *audioIntegrityDiagnostic
 	name := track.Resp.Attributes.Name
 	emitLegacyJobItem(JobItemInput{SourceID: itemSourceID, Name: name, Status: JobItemStatusRunning})
 	defer func() {
@@ -1007,7 +1008,11 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 			status = JobItemStatusInterrupted
 		}
 		transfer.Complete(ctx, string(status))
-		item := JobItemInput{SourceID: itemSourceID, Name: name, Status: status, Timing: meter.Snapshot(), AudioIntegrity: audioIntegrityDiagnosticFrom(failureErr)}
+		integrity := audioIntegrityDiagnosticFrom(failureErr)
+		if status == JobItemStatusSucceeded || status == JobItemStatusSkipped {
+			integrity = appliedIntegrity
+		}
+		item := JobItemInput{SourceID: itemSourceID, Name: name, Status: status, Timing: meter.Snapshot(), AudioIntegrity: integrity}
 		if status == JobItemStatusFailed || status == JobItemStatusInterrupted {
 			item.ErrorCode, item.ErrorMessage = downloadItemDiagnostic(stage, failureErr)
 		} else if status == JobItemStatusUnavailable {
@@ -1154,8 +1159,12 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 	songName := trackFilename(Config.SongFileFormat, track, Quality, Tag_string)
 	fmt.Println(songName)
 	export, converting := ctx.Value(audioExportKey{}).(audioExport)
+	integrityPolicy := configuredAudioIntegrityPolicy()
 	extension := ".m4a"
-	validate := func(file string) error { return validateMediaOutputContext(ctx, file, "publish") }
+	validate := func(file string) error {
+		_, err := processALACFileWithTools(ctx, nil, file, integrityPolicy, "existing_file", false)
+		return err
+	}
 	if converting {
 		extension = "." + export.format
 		validate = func(file string) error { return export.validate(ctx, file) }
@@ -1284,7 +1293,7 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 		}
 	}
 	// Validate the temporary container before any tagger observes it. Full
-	// codec integrity is checked once at Commit/publish, or at conversion.
+	// codec integrity is checked once after tagging, or before conversion.
 	if err := validateMediaContainerPath(workPath); err != nil {
 		stage = "validation"
 		failureErr = err
@@ -1325,17 +1334,30 @@ func ripPreparedTrackContext(ctx context.Context, track *task.Track, token, medi
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !converting {
+		stage = "validation"
+		appliedIntegrity, err = processALACFileWithTools(ctx, nil, workPath, integrityPolicy, "publish", true)
+		failureErr = err
+		if failureErr != nil {
+			counter.Error++
+			return failureErr
+		}
+		// The full codec check just ran once on this temporary file. Commit only
+		// rechecks structural safety immediately before the atomic rename.
+		output.validate = validateMediaContainerPath
+	}
 	if converting {
 		stage = "conversion"
 		transfer.Phase(ctx, "processing")
-		proof, convertErr := export.convertWithProof(ctx, workPath, output.WorkPath)
+		proof, repaired, convertErr := export.convertWithPolicy(ctx, workPath, output.WorkPath, integrityPolicy)
+		appliedIntegrity = repaired
 		failureErr = convertErr
 		if failureErr != nil {
 			counter.Error++
 			return failureErr
 		}
 		output.validate = func(file string) error {
-			return export.validateConverted(ctx, file, proof)
+			return withAudioIntegrityPolicy(export.validateConverted(ctx, file, proof), integrityPolicy)
 		}
 	}
 	transfer.Phase(ctx, "publish")

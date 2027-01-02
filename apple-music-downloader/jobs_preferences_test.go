@@ -50,6 +50,7 @@ func TestDownloadPreferencesPersistResetAndStrictAPI(t *testing.T) {
 	p.UseSongInfoForPlaylist = false // an explicit opt-out survives a restart
 	p.DownloadRegion = "cn"
 	p.MetadataRegion = "us"
+	p.AudioIntegrityPolicy = runtimeconfig.AudioIntegrityStrictLossless
 	p.SaveLyrics = false
 	p.SongFileFormat = "{artist} - {title}"
 	p.FolderFormat = "{artist} - {album}"
@@ -90,8 +91,36 @@ func TestDownloadPreferencesPersistResetAndStrictAPI(t *testing.T) {
 	res = httptest.NewRecorder()
 	api.handleDownloadPreferences(res, req)
 	result, err = manager.DownloadPreferences(context.Background())
-	if res.Code != 200 || err != nil || result.Overridden || result.Settings != result.Defaults {
+	if res.Code != 200 || err != nil || result.Overridden || result.Settings != result.Defaults || result.Settings.AudioIntegrityPolicy != runtimeconfig.AudioIntegrityCompatible {
 		t.Fatal("reset failed")
+	}
+}
+
+func TestStoredLegacyDownloadPreferencesDefaultToCompatibleIntegrity(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenJobStore(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	p := runtimeconfig.PreferencesFromConfig(runtimeconfig.Defaults())
+	data, _ := json.Marshal(p)
+	var fields map[string]any
+	if json.Unmarshal(data, &fields) != nil {
+		t.Fatal("decode legacy preference fixture")
+	}
+	delete(fields, "audioIntegrityPolicy")
+	legacy, _ := json.Marshal(fields)
+	if err := store.SetServiceSetting(ctx, downloadPreferencesKey, string(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := NewJobManager(store, completedJobExecutor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := manager.DownloadPreferences(ctx)
+	if err != nil || !result.Overridden || result.Settings.AudioIntegrityPolicy != runtimeconfig.AudioIntegrityCompatible {
+		t.Fatalf("legacy stored preferences = %+v err=%v", result, err)
 	}
 }
 
@@ -110,6 +139,7 @@ func TestPreferencesSnapshotDoesNotChangeRunningJob(t *testing.T) {
 	p.DownloadRegion = "cn"
 	p.SongFileFormat = "{tracknum:02d}. {title}"
 	p.FolderFormat = "{album}"
+	p.AudioIntegrityPolicy = runtimeconfig.AudioIntegrityStrictLossless
 	if err = manager.SetDownloadPreferences(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -132,16 +162,17 @@ func TestPreferencesSnapshotDoesNotChangeRunningJob(t *testing.T) {
 	p.DownloadRegion = "jp"
 	p.SongFileFormat = "{artist} - {title}"
 	p.FolderFormat = "{artist} - {year}"
+	p.AudioIntegrityPolicy = runtimeconfig.AudioIntegrityCompatible
 	if err = manager.SetDownloadPreferences(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	if first.DownloadRegion != "cn" || first.SongFileFormat != "{tracknum:02d}. {title}" || first.FolderFormat != "{album}" {
+	if first.DownloadRegion != "cn" || first.SongFileFormat != "{tracknum:02d}. {title}" || first.FolderFormat != "{album}" || first.AudioIntegrityPolicy != runtimeconfig.AudioIntegrityStrictLossless {
 		t.Fatal("running snapshot changed")
 	}
 	recorder.release <- struct{}{}
 	select {
 	case second := <-recorder.seen:
-		if second.DownloadRegion != "jp" || second.SongFileFormat != "{artist} - {title}" || second.FolderFormat != p.FolderFormat {
+		if second.DownloadRegion != "jp" || second.SongFileFormat != "{artist} - {title}" || second.FolderFormat != p.FolderFormat || second.AudioIntegrityPolicy != runtimeconfig.AudioIntegrityCompatible {
 			t.Fatal("next job used stale settings")
 		}
 	case <-time.After(3 * time.Second):

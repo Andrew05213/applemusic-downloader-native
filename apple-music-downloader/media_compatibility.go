@@ -588,8 +588,13 @@ func prepareCompatibleAudioContext(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	outClosed := false
 	defer os.Remove(out.Name())
-	defer out.Close()
+	defer func() {
+		if !outClosed {
+			_ = out.Close()
+		}
+	}()
 	if _, err = out.Write(ftyp); err != nil {
 		return err
 	}
@@ -627,11 +632,12 @@ func prepareCompatibleAudioContext(ctx context.Context, path string) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
+	outClosed = true
 	if err := file.Close(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return os.Rename(out.Name(), path)
+	return renamePublishedFile(out.Name(), path)
 }

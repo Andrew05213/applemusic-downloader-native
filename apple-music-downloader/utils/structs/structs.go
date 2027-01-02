@@ -43,6 +43,7 @@ type ConfigSet struct {
 	MVAudioType             string `yaml:"mv-audio-type"`
 	MVMax                   int    `yaml:"mv-max"`
 	DownloadConcurrency     int    `yaml:"download-concurrency"`
+	AudioIntegrityPolicy    string `yaml:"audio-integrity-policy"`
 }
 
 type Counter struct {

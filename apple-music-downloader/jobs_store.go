@@ -2077,12 +2077,7 @@ func scanJobItem(scanner rowScanner) (JobItem, error) {
 		}
 	}
 	if integrity != "" {
-		var diagnostic audioIntegrityDiagnostic
-		if err := json.Unmarshal([]byte(integrity), &diagnostic); err != nil {
-			item.AudioIntegrity = nil
-		} else {
-			item.AudioIntegrity = sanitizeAudioIntegrity(&diagnostic)
-		}
+		item.AudioIntegrity = decodeStoredAudioIntegrity(integrity)
 	}
 	item.Status = JobItemStatus(status)
 	item.CreatedAt = fromUnixNano(createdAt)
